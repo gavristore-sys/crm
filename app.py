@@ -1,7 +1,11 @@
+import hmac
+
 import pandas as pd
 import streamlit as st
 from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
+from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
+                  masuk, tambah_pengguna, ws_pengguna)
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
 
@@ -25,13 +29,26 @@ def rapikan(df):
 
 
 @st.cache_resource
-def sambung():
-    """Worksheet 'Pelanggan' di Google Sheets, atau None (mode lokal)."""
+def buka_sheet():
+    """File Google Sheet, atau None (mode lokal)."""
     if "gcp_service_account" not in st.secrets:
         return None
     import gspread
     gc = gspread.service_account_from_dict(dict(st.secrets["gcp_service_account"]))
-    return gc.open_by_key(st.secrets["sheet_id"]).worksheet("Pelanggan")
+    return gc.open_by_key(st.secrets["sheet_id"])
+
+
+@st.cache_resource
+def sambung():
+    """Tab 'Pelanggan', atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else sh.worksheet("Pelanggan")
+
+
+@st.cache_resource
+def sambung_pengguna():
+    """Tab 'Pengguna' (dibuat otomatis jika belum ada)."""
+    return ws_pengguna(buka_sheet())
 
 
 @st.cache_data(ttl=300)  # baca ulang dari Sheets paling cepat tiap 5 menit (hemat kuota API)
@@ -42,6 +59,95 @@ def muat():
     # mode lokal (tanpa Google): pakai file hasil `python crm_data.py cust.xls`
     return rapikan(pd.read_excel("pelanggan_bersih.xlsx", dtype=str))
 
+
+def pengaturan_awal(ws_p):
+    st.subheader("Pengaturan awal: buat admin")
+    kode = str(st.secrets.get("kode_setup", ""))
+    if len(kode) < 12:
+        st.info('Tambahkan baris `kode_setup = "teks-acak-minimal-12-karakter"` di Secrets '
+                '(di atas baris [gcp_service_account]), lalu reboot aplikasi.')
+        return
+    with st.form("awal"):
+        k = st.text_input("Kode setup", type="password")
+        u = st.text_input("Username admin")
+        n = st.text_input("Nama")
+        s1 = st.text_input("Kata sandi", type="password")
+        s2 = st.text_input("Ulangi kata sandi", type="password")
+        if st.form_submit_button("Buat admin"):
+            if not hmac.compare_digest(k.encode(), kode.encode()):
+                st.error("Kode setup salah.")
+            elif s1 != s2:
+                st.error("Kata sandi tidak sama.")
+            else:
+                try:
+                    tambah_pengguna(ws_p, u, n, "admin", s1)
+                except ValueError as e:
+                    st.error(str(e))
+                except Exception as e:
+                    st.error(f"Gagal menyimpan: {e}")
+                else:
+                    st.session_state["pesan"] = "Admin dibuat. Silakan masuk."
+                    st.rerun()
+
+
+def halaman_masuk(ws_p):
+    st.title("CRM Pelanggan")
+    if "pesan" in st.session_state:
+        st.success(st.session_state.pop("pesan"))
+    if not ada_admin_aktif(baca(ws_p)):
+        pengaturan_awal(ws_p)
+        st.stop()
+    with st.form("masuk"):
+        u = st.text_input("Username")
+        s = st.text_input("Kata sandi", type="password")
+        kirim = st.form_submit_button("Masuk")
+    if kirim:
+        try:
+            p, pesan = masuk(ws_p, u, s)
+        except Exception as e:
+            st.error(f"Gagal memeriksa login: {e}")
+        else:
+            if p:
+                st.session_state["pengguna"] = {"username": p["username"],
+                                                "nama": p["nama"] or p["username"], "peran": p["peran"]}
+                st.rerun()
+            st.error(pesan)
+    st.stop()
+
+
+# ---- gerbang login: semua data di bawah baris ini hanya untuk pengguna yang sudah masuk ----
+ws_p = sambung_pengguna() if sambung() is not None else None
+if ws_p is None:  # mode lokal (tanpa Google Sheets): tanpa login
+    pengguna = {"username": "lokal", "nama": "Mode lokal", "peran": "admin"}
+else:
+    pengguna = st.session_state.get("pengguna")
+    if pengguna is None:
+        halaman_masuk(ws_p)
+bisa_ubah = pengguna["peran"] in ("admin", "staf")
+
+with st.sidebar:
+    st.markdown(f"**{pengguna['nama']}**  \n{pengguna['peran']}")
+    if ws_p is not None:
+        with st.expander("Ganti kata sandi"):
+            with st.form("form_ganti_sandi"):
+                lama = st.text_input("Kata sandi lama", type="password")
+                baru = st.text_input("Kata sandi baru", type="password")
+                ulang = st.text_input("Ulangi kata sandi baru", type="password")
+                if st.form_submit_button("Simpan"):
+                    if baru != ulang:
+                        st.error("Kata sandi baru tidak sama.")
+                    else:
+                        try:
+                            ganti_sandi_sendiri(ws_p, pengguna["username"], lama, baru)
+                        except ValueError as e:
+                            st.error(str(e))
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            st.success("Kata sandi diganti.")
+        if st.button("Keluar"):
+            st.session_state.clear()
+            st.rerun()
 
 df = muat()
 cust = ringkas_customer(df)
@@ -57,7 +163,9 @@ b.metric("Jobsite / cabang", len(df))
 c.metric("Grup", len(grup))
 d.metric("Total plafon", rp(cust["plafon"].sum()))
 
-tab1, tab2, tab3 = st.tabs(["Pelanggan", "Grup", "Tambah pelanggan"])
+nama_tab = ["Pelanggan", "Grup", "Tambah pelanggan"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+tabs = st.tabs(nama_tab)
+tab1, tab2, tab3 = tabs[:3]
 
 with tab1:
     k1, k2, k3, k5, k4 = st.columns([3, 2, 2, 2, 1])
@@ -110,7 +218,9 @@ with tab1:
 
         with st.expander("Ubah status / catatan"):
             ws = sambung()
-            if ws is None:
+            if not bisa_ubah:
+                st.info("Peran Anda hanya dapat melihat data.")
+            elif ws is None:
                 st.info("Mode lokal: pengeditan aktif setelah aplikasi terhubung ke Google Sheets.")
             else:
                 serumpun = df[df["nama_customer"].map(kunci_nama) == kunci_nama(r["nama_customer"])]["id"].tolist()
@@ -148,7 +258,9 @@ with tab2:
 
 with tab3:
     ws = sambung()
-    if ws is None:
+    if not bisa_ubah:
+        st.info("Peran Anda hanya dapat melihat data.")
+    elif ws is None:
         st.info("Mode lokal: penambahan pelanggan aktif setelah aplikasi terhubung ke Google Sheets.")
     else:
         # key berubah setelah sukses supaya isian form kosong lagi
@@ -202,3 +314,61 @@ with tab3:
                         st.session_state["n_tambah"] = st.session_state.get("n_tambah", 0) + 1
                         st.session_state["pesan"] = f"Pelanggan ditambahkan (kode {kode_baru})."
                         st.rerun()
+
+if len(tabs) > 3:  # tab khusus admin
+    with tabs[3]:
+        if ws_p is None:
+            st.info("Manajemen pengguna aktif setelah aplikasi terhubung ke Google Sheets.")
+        else:
+            users = pd.DataFrame(baca(ws_p))
+            st.dataframe(users[["username", "nama", "peran", "aktif", "gagal", "terkunci_hingga", "dibuat"]],
+                         hide_index=True, width="stretch")
+
+            st.markdown("**Tambah pengguna**")
+            with st.form(f"user_baru_{st.session_state.get('n_user', 0)}"):
+                c1, c2, c3 = st.columns(3)
+                u = c1.text_input("Username")
+                n = c2.text_input("Nama")
+                r = c3.selectbox("Peran", PERAN, index=1)
+                s = st.text_input("Kata sandi awal (minimal 8 karakter)", type="password")
+                if st.form_submit_button("Tambah pengguna"):
+                    try:
+                        tambah_pengguna(ws_p, u, n, r, s)
+                    except ValueError as e:
+                        st.error(str(e))
+                    except Exception as e:
+                        st.error(f"Gagal menyimpan: {e}")
+                    else:
+                        st.session_state["n_user"] = st.session_state.get("n_user", 0) + 1
+                        st.session_state["pesan"] = f"Pengguna {u.strip().lower()} ditambahkan."
+                        st.rerun()
+
+            st.markdown("**Ubah pengguna**")
+            pilih = st.selectbox("Pengguna", users["username"].tolist())
+            kini = users[users["username"] == pilih].iloc[0]
+            with st.form(f"ubah_{pilih}"):
+                peran_b = st.selectbox("Peran", PERAN,
+                                       index=PERAN.index(kini["peran"]) if kini["peran"] in PERAN else 1)
+                aktif_b = st.checkbox("Aktif", value=str(kini["aktif"]).strip().lower() == "ya")
+                buka = st.checkbox("Buka kunci akun (hapus hitungan salah sandi)")
+                sandi_b = st.text_input("Kata sandi baru (kosongkan jika tidak diganti)", type="password")
+                if st.form_submit_button("Simpan perubahan"):
+                    if pilih == pengguna["username"] and (peran_b != "admin" or not aktif_b):
+                        st.error("Anda tidak dapat menurunkan atau menonaktifkan akun Anda sendiri.")
+                    else:
+                        try:
+                            if sandi_b:
+                                cek_kekuatan(sandi_b)
+                            isi = {"peran": peran_b, "aktif": "ya" if aktif_b else "tidak"}
+                            if buka:
+                                isi.update({"gagal": 0, "terkunci_hingga": ""})
+                            edit_kolom(ws_p, [pilih], isi, kolom_kunci="username")
+                            if sandi_b:
+                                ganti_sandi(ws_p, pilih, sandi_b)
+                        except ValueError as e:
+                            st.error(str(e))
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            st.session_state["pesan"] = f"Perubahan untuk {pilih} tersimpan."
+                            st.rerun()
