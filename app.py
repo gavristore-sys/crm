@@ -11,6 +11,8 @@ from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, tambah_interaksi, ws_inte
 from interaksi import baca as baca_interaksi
 from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ws_tugas
 from tugas import baca as baca_tugas
+from deal import KOLOM as KOLOM_DEAL, TAHAP, TERTUTUP, tambah_deal, ubah_deal, ws_deal
+from deal import baca as baca_deal
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
 
@@ -72,6 +74,13 @@ def sambung_tugas():
     return None if sh is None else ws_tugas(sh)
 
 
+@st.cache_resource
+def sambung_deal():
+    """Tab 'Deal' (dibuat otomatis jika belum ada), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else ws_deal(sh)
+
+
 @st.cache_data(ttl=300)  # baca ulang dari Sheets paling cepat tiap 5 menit (hemat kuota API)
 def muat():
     ws = sambung()
@@ -99,6 +108,27 @@ def muat_tugas():
     d["kunci"] = d["nama_customer"].map(kunci_nama)
     d["tempo"] = pd.to_datetime(d["jatuh_tempo"], errors="coerce")
     return d
+
+
+@st.cache_data(ttl=120)
+def muat_deal():
+    ws = sambung_deal()
+    d = pd.DataFrame(baca_deal(ws)) if ws is not None else pd.DataFrame()
+    d = d.reindex(columns=KOLOM_DEAL).fillna("").astype(str)
+    d["kunci"] = d["nama_customer"].map(kunci_nama)
+    d["nilai_n"] = pd.to_numeric(d["nilai"], errors="coerce").fillna(0).astype("int64")
+    return d
+
+
+def pindah_tahap_cb(id_deal):
+    """Dipanggil saat dropdown tahap pada kartu diubah."""
+    try:
+        ubah_deal(sambung_deal(), id_deal, {"tahap": st.session_state[f"tahap_{id_deal}"]})
+    except Exception as e:
+        st.session_state["galat_deal"] = str(e)
+    else:
+        muat_deal.clear()
+        st.session_state["pesan"] = "Tahap peluang diperbarui."
 
 
 @st.cache_data(ttl=300)
@@ -224,9 +254,9 @@ b.metric("Jobsite / cabang", len(df))
 c.metric("Grup", len(grup))
 d.metric("Total plafon", rp(cust["plafon"].sum()))
 
-nama_tab = ["Pelanggan", "Grup", "Tambah pelanggan", "Tugas"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+nama_tab = ["Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Pipeline"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
 tabs = st.tabs(nama_tab)
-tab1, tab2, tab3, tab_tugas = tabs[:4]
+tab1, tab2, tab3, tab_tugas, tab_pipeline = tabs[:5]
 
 with tab1:
     k1, k2, k3, k5, k6, k4 = st.columns([3, 2, 2, 2, 2, 1])
@@ -371,6 +401,38 @@ with tab1:
                             st.session_state["pesan"] = "Tugas tersimpan."
                             st.rerun()
 
+        ws_d = sambung_deal()
+        dl_c = muat_deal()
+        dl_c = dl_c[(dl_c["kunci"] == kunci_r) & (~dl_c["tahap"].isin(TERTUTUP))]
+        if not dl_c.empty:
+            st.markdown("**Peluang penjualan terbuka**")
+            for _, d_ in dl_c.iterrows():
+                st.write(f"{d_['nama_deal']} · {d_['tahap']} · {rp(d_['nilai_n'])}"
+                         f" (closing {d_['tgl_closing_perkiraan'] or '-'})")
+        if bisa_ubah and ws_d is not None:
+            with st.expander("Buat peluang penjualan"):
+                with st.form(f"deal_{st.session_state.get('n_deal', 0)}"):
+                    nama_d = st.text_input("Nama peluang (misalnya: pengadaan paket B)")
+                    e1, e2, e3 = st.columns(3)
+                    nilai_d = e1.number_input("Nilai (Rp)", min_value=0, step=1_000_000)
+                    tahap_d = e2.selectbox("Tahap", [t for t in TAHAP if t not in TERTUTUP])
+                    tempo_d = e3.date_input("Perkiraan closing", value=hari_ini() + timedelta(days=30))
+                    if st.form_submit_button("Simpan peluang"):
+                        try:
+                            tambah_deal(ws_d, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
+                                               "nama_deal": nama_d.strip(), "tahap": tahap_d,
+                                               "nilai": int(nilai_d), "tgl_closing_perkiraan": tempo_d.isoformat(),
+                                               "dibuat_oleh": pengguna["username"]})
+                        except ValueError as e:
+                            st.error(str(e))
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            muat_deal.clear()
+                            st.session_state["n_deal"] = st.session_state.get("n_deal", 0) + 1
+                            st.session_state["pesan"] = "Peluang penjualan tersimpan."
+                            st.rerun()
+
         with st.expander("Ubah status / catatan"):
             ws = sambung()
             if not bisa_ubah:
@@ -494,8 +556,8 @@ with tab3:
                         st.session_state["pesan"] = f"Pelanggan ditambahkan (kode {kode_baru})."
                         st.rerun()
 
-if len(tabs) > 4:  # tab khusus admin
-    with tabs[4]:
+if len(tabs) > 5:  # tab khusus admin
+    with tabs[5]:
         if ws_p is None:
             st.info("Manajemen pengguna aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
@@ -636,3 +698,53 @@ with tab2:
             st.dataframe(ringkas, hide_index=True, width="stretch",
                          column_config={"total_plafon": st.column_config.NumberColumn(
                              "Total plafon", format="Rp %d")})
+
+with tab_pipeline:
+    if sambung_deal() is None:
+        st.info("Mode lokal: pipeline aktif setelah aplikasi terhubung ke Google Sheets.")
+    else:
+        kunci_ok = df["nama_customer"].map(kunci_nama)
+        peta_mk = df.assign(kunci=kunci_ok).drop_duplicates("kunci").set_index("kunci")["marketing"]
+        dl = muat_deal()
+        dl = dl[dl["kunci"].isin(set(kunci_ok))]  # hanya customer yang boleh dilihat (admin: semua)
+        dl = dl.assign(marketing=dl["kunci"].map(peta_mk).fillna(""))
+        if pengguna["peran"] == "admin":
+            mk_p = st.multiselect("Marketing", sorted(x for x in dl["marketing"].unique() if x), key="mk_pipeline")
+            if mk_p:
+                dl = dl[dl["marketing"].isin(mk_p)]
+
+        terbuka = dl[~dl["tahap"].isin(TERTUTUP)]
+        menang = dl[dl["tahap"] == "Menang"]
+        selesai = len(menang) + int((dl["tahap"] == "Kalah").sum())
+        bulan = hari_ini().isoformat()[:7]
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("Peluang terbuka", len(terbuka))
+        q2.metric("Nilai pipeline", rp(terbuka["nilai_n"].sum()))
+        q3.metric("Menang bulan ini", rp(menang[menang["tgl_diperbarui"].str[:7] == bulan]["nilai_n"].sum()))
+        q4.metric("Win rate", f"{len(menang) / selesai:.0%}" if selesai else "-")
+
+        galat = st.session_state.pop("galat_deal", None)
+        if galat:
+            st.error(f"Gagal menyimpan: {galat}")
+        if dl.empty:
+            st.caption("Belum ada peluang penjualan. Buat dari halaman detail pelanggan (tab Pelanggan).")
+        semua_k = st.checkbox("Tampilkan semua kartu", value=False)
+        for kol, tahap in zip(st.columns(len(TAHAP)), TAHAP):
+            g = dl[dl["tahap"] == tahap]
+            g = (g.sort_values("tgl_diperbarui", ascending=False) if tahap in TERTUTUP
+                 else g.sort_values("tgl_closing_perkiraan"))
+            kol.markdown(f"**{tahap}**")
+            kol.caption(f"{len(g)} · {rp(g['nilai_n'].sum())}")
+            for _, d_ in (g if semua_k else g.head(10)).iterrows():
+                with kol.container(border=True):
+                    st.markdown(f"**{d_['nama_deal']}**")
+                    st.caption(d_["nama_customer"] + (f" · {d_['marketing']}"
+                               if pengguna["peran"] == "admin" and d_["marketing"] else ""))
+                    st.write(rp(d_["nilai_n"]) + (f" · closing {d_['tgl_closing_perkiraan']}"
+                             if d_["tgl_closing_perkiraan"] and tahap not in TERTUTUP else ""))
+                    kunci_w = f"tahap_{d_['id']}"
+                    st.session_state[kunci_w] = tahap  # data di Sheet adalah acuan
+                    st.selectbox("Tahap", TAHAP, key=kunci_w, label_visibility="collapsed",
+                                 disabled=not bisa_ubah, on_change=pindah_tahap_cb, args=(d_["id"],))
+            if not semua_k and len(g) > 10:
+                kol.caption(f"+{len(g) - 10} lainnya")
