@@ -123,7 +123,8 @@ def muat_deal():
 def pindah_tahap_cb(id_deal):
     """Dipanggil saat dropdown tahap pada kartu diubah."""
     try:
-        ubah_deal(sambung_deal(), id_deal, {"tahap": st.session_state[f"tahap_{id_deal}"]})
+        ubah_deal(sambung_deal(), id_deal, {"tahap": st.session_state[f"tahap_{id_deal}"]},
+                  st.session_state.get("pengguna", {}).get("username", ""))
     except Exception as e:
         st.session_state["galat_deal"] = str(e)
     else:
@@ -502,12 +503,51 @@ with tab1:
 
         ws_d = sambung_deal()
         dl_c = muat_deal()
-        dl_c = dl_c[(dl_c["kunci"] == kunci_r) & (~dl_c["tahap"].isin(TERTUTUP))]
+        dl_semua = dl_c[dl_c["kunci"] == kunci_r]
+        dl_c = dl_semua[~dl_semua["tahap"].isin(TERTUTUP)]
         if not dl_c.empty:
             st.markdown("**Peluang penjualan terbuka**")
             for _, d_ in dl_c.iterrows():
                 st.write(f"{d_['nama_deal']} · {d_['tahap']} · {rp(d_['nilai_n'])}"
                          f" (closing {d_['tgl_closing_perkiraan'] or '-'})")
+        dl_tutup = dl_semua[dl_semua["tahap"].isin(TERTUTUP)].sort_values("tgl_diperbarui", ascending=False)
+        if not dl_tutup.empty:
+            with st.expander(f"Peluang selesai ({len(dl_tutup)})"):
+                for _, d_ in dl_tutup.head(20).iterrows():
+                    st.write(f"{'✓' if d_['tahap'] == 'Menang' else '✗'} {d_['nama_deal']} · {d_['tahap']} · "
+                             f"{rp(d_['nilai_n'])} · {d_['tgl_diperbarui'] or '-'}"
+                             + (f" · diubah oleh {d_['diubah_oleh']}" if d_["diubah_oleh"] else ""))
+
+        if bisa_ubah and ws_d is not None and not dl_semua.empty:
+            dl_urut = dl_semua.assign(_tutup=dl_semua["tahap"].isin(TERTUTUP)).sort_values(["_tutup", "tgl_closing_perkiraan"])
+            with st.expander("Ubah peluang"):
+                label_d = {i: f"{n[:40]} · {t} · {rp(v)}" for i, n, t, v in
+                           zip(dl_urut["id"], dl_urut["nama_deal"], dl_urut["tahap"], dl_urut["nilai_n"])}
+                id_d = st.selectbox("Pilih peluang", list(label_d), format_func=lambda i: label_d[i],
+                                    key=f"pilih_deal_{r['id']}")
+                d_e = dl_urut[dl_urut["id"] == id_d].iloc[0]
+                closing0 = pd.to_datetime(d_e["tgl_closing_perkiraan"], errors="coerce")
+                with st.form(f"ubah_deal_{id_d}"):
+                    nama_e = st.text_input("Nama peluang", value=d_e["nama_deal"])
+                    h1, h2, h3 = st.columns(3)
+                    nilai_e = h1.number_input("Nilai (Rp)", min_value=0, step=1_000_000, value=int(d_e["nilai_n"]))
+                    tahap_e = h2.selectbox("Tahap", TAHAP, index=TAHAP.index(d_e["tahap"]) if d_e["tahap"] in TAHAP else 0)
+                    closing_e = h3.date_input("Perkiraan closing",
+                                              value=hari_ini() if pd.isna(closing0) else closing0.date())
+                    if st.form_submit_button("Simpan perubahan"):
+                        try:
+                            ubah_deal(ws_d, id_d, {"nama_deal": nama_e.strip(), "nilai": int(nilai_e),
+                                                   "tahap": tahap_e, "tgl_closing_perkiraan": closing_e.isoformat()},
+                                      pengguna["username"])
+                        except ValueError as e:
+                            st.error(str(e))
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            muat_deal.clear()
+                            st.session_state["pesan"] = "Peluang diperbarui."
+                            st.rerun()
+
         if bisa_ubah and ws_d is not None:
             with st.expander("Buat peluang penjualan"):
                 with st.form(f"deal_{st.session_state.get('n_deal', 0)}"):
