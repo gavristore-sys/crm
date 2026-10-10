@@ -1,4 +1,5 @@
 import hmac
+from datetime import date
 
 import pandas as pd
 import streamlit as st
@@ -6,6 +7,8 @@ from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
                   masuk, tambah_pengguna, ws_pengguna)
+from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, tambah_interaksi, ws_interaksi
+from interaksi import baca as baca_interaksi
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
 
@@ -51,6 +54,13 @@ def sambung_pengguna():
     return ws_pengguna(buka_sheet())
 
 
+@st.cache_resource
+def sambung_interaksi():
+    """Tab 'Interaksi' (dibuat otomatis jika belum ada), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else ws_interaksi(sh)
+
+
 @st.cache_data(ttl=300)  # baca ulang dari Sheets paling cepat tiap 5 menit (hemat kuota API)
 def muat():
     ws = sambung()
@@ -58,6 +68,16 @@ def muat():
         return rapikan(pd.DataFrame(ws.get_all_records(numericise_ignore=["all"])))
     # mode lokal (tanpa Google): pakai file hasil `python crm_data.py cust.xls`
     return rapikan(pd.read_excel("pelanggan_bersih.xlsx", dtype=str))
+
+
+@st.cache_data(ttl=300)
+def muat_interaksi():
+    ws = sambung_interaksi()
+    d = pd.DataFrame(baca_interaksi(ws)) if ws is not None else pd.DataFrame()
+    d = d.reindex(columns=KOLOM_INTERAKSI).fillna("").astype(str)
+    d["kunci"] = d["nama_customer"].map(kunci_nama)
+    d["_n"] = pd.to_numeric(d["id"], errors="coerce")
+    return d.sort_values(["tanggal", "_n"], ascending=False).drop(columns="_n")
 
 
 def pengaturan_awal(ws_p):
@@ -190,7 +210,8 @@ with tab1:
 
     st.caption(f"{len(f)} dari {len(df)} baris. Klik satu baris untuk melihat detail.")
     sel = st.dataframe(
-        f[["id", "nama_customer", "nama_jobsite", "kota", "cara_bayar", "plafon", "jt_tempo", "kd_group"]],
+        f[["id", "nama_customer", "nama_jobsite", "kota", "cara_bayar", "plafon", "jt_tempo",
+           "terakhir_dihubungi", "kd_group"]],
         hide_index=True, width="stretch", on_select="rerun",
         selection_mode="single-row", column_config=PLAFON)
 
@@ -215,6 +236,59 @@ with tab1:
                          hide_index=True, width="stretch", column_config=PLAFON)
         else:
             st.caption(f"Tidak ada customer lain dalam grup {r['kd_group']}.")
+
+        st.markdown("**Riwayat interaksi**")
+        kunci_r = kunci_nama(r["nama_customer"])
+        serumpun_df = df[df["nama_customer"].map(kunci_nama) == kunci_r]
+        inter = muat_interaksi()
+        riwayat = inter[inter["kunci"] == kunci_r]
+        if riwayat.empty:
+            st.caption("Belum ada interaksi tercatat untuk customer ini.")
+        semua_inter = st.checkbox(f"Tampilkan semua ({len(riwayat)})", key="semua_inter") \
+            if len(riwayat) > 10 else False
+        for _, it in (riwayat if semua_inter else riwayat.head(10)).iterrows():
+            st.markdown(f"**{it['tanggal']}** · {it['jenis']} · {it['dicatat_oleh']}")
+            st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else ""))
+
+        ws_i = sambung_interaksi()
+        if bisa_ubah and ws_i is not None:
+            with st.expander("Catat interaksi baru"):
+                ids_site = serumpun_df["id"].tolist()
+                nama_site = dict(zip(serumpun_df["id"], serumpun_df["nama_jobsite"]))
+                with st.form(f"inter_{st.session_state.get('n_inter', 0)}"):
+                    a1, a2, a3 = st.columns(3)
+                    tgl_i = a1.date_input("Tanggal", value=date.today())
+                    jenis = a2.selectbox("Jenis", JENIS)
+                    site = a3.selectbox("Jobsite", ids_site, index=ids_site.index(r["id"]),
+                                        format_func=lambda i: nama_site[i])
+                    ringkasan = st.text_area("Ringkasan")
+                    hasil = st.text_input("Hasil / tindak lanjut (opsional)")
+                    if st.form_submit_button("Simpan interaksi"):
+                        try:
+                            tambah_interaksi(ws_i, {
+                                "tanggal": tgl_i.isoformat(), "id_pelanggan": site,
+                                "nama_customer": r["nama_customer"], "jenis": jenis,
+                                "ringkasan": ringkasan.strip(), "hasil": hasil.strip(),
+                                "dicatat_oleh": pengguna["username"]})
+                        except ValueError as e:
+                            st.error(str(e))
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            pesan = "Interaksi tersimpan."
+                            try:  # perbarui 'terakhir dihubungi' di semua jobsite customer ini bila lebih baru
+                                terbaru = max([x for x in serumpun_df["terakhir_dihubungi"] if x] + [""])
+                                if tgl_i.isoformat() > terbaru:
+                                    edit_kolom(sambung(), ids_site, {"terakhir_dihubungi": tgl_i.isoformat()})
+                            except Exception as e:
+                                pesan = f"Interaksi tersimpan, tetapi gagal memperbarui 'terakhir dihubungi': {e}"
+                            muat.clear()
+                            muat_interaksi.clear()
+                            st.session_state["n_inter"] = st.session_state.get("n_inter", 0) + 1
+                            st.session_state["pesan"] = pesan
+                            st.rerun()
+        elif ws_i is None:
+            st.caption("Mode lokal: pencatatan interaksi aktif setelah terhubung ke Google Sheets.")
 
         with st.expander("Ubah status / catatan"):
             ws = sambung()
