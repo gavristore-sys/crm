@@ -9,7 +9,7 @@ from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti
                   masuk, tambah_pengguna, ws_pengguna)
 from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
-from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ws_tugas
+from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
 from tugas import baca as baca_tugas
 from deal import KOLOM as KOLOM_DEAL, TAHAP, TERTUTUP, tambah_deal, ubah_deal, ws_deal
 from deal import baca as baca_deal
@@ -410,11 +410,67 @@ with tab1:
 
         ws_t = sambung_tugas()
         tg_c = muat_tugas()
-        tg_c = tg_c[(tg_c["kunci"] == kunci_r) & (tg_c["status"] != "selesai")]
+        tg_semua = tg_c[tg_c["kunci"] == kunci_r]
+        tg_c = tg_semua[tg_semua["status"] != "selesai"]
         if not tg_c.empty:
             st.markdown("**Tugas terbuka**")
             for _, t in tg_c.sort_values("tempo").iterrows():
                 st.write(f"{t['jatuh_tempo'] or 'tanpa tanggal'} · {t['judul']} (untuk {t['ditugaskan_ke'] or '-'})")
+        tg_selesai = tg_semua[tg_semua["status"] == "selesai"].sort_values("selesai_pada", ascending=False)
+        if not tg_selesai.empty:
+            with st.expander(f"Tugas selesai ({len(tg_selesai)})"):
+                for _, t in tg_selesai.head(20).iterrows():
+                    st.write(f"✓ {t['judul']} · jatuh tempo {t['jatuh_tempo'] or '-'} · "
+                             f"selesai {t['selesai_pada'][:10] or '-'} (untuk {t['ditugaskan_ke'] or '-'})"
+                             + (f" · diubah oleh {t['diubah_oleh']}" if t["diubah_oleh"] else ""))
+
+        if bisa_ubah and ws_t is not None and not tg_semua.empty:
+            if pengguna["peran"] == "admin":
+                tg_bisa = tg_semua
+            else:  # non-admin: tugas yang ia buat atau yang ditugaskan kepadanya
+                tg_bisa = tg_semua[(tg_semua["dibuat_oleh"] == pengguna["username"])
+                                   | (tg_semua["ditugaskan_ke"] == pengguna["username"])]
+            if not tg_bisa.empty:
+                tg_bisa = tg_bisa.assign(_selesai=tg_bisa["status"] == "selesai").sort_values(["_selesai", "tempo"])
+                with st.expander("Ubah tugas"):
+                    if len(tg_bisa) < len(tg_semua):
+                        st.caption("Anda hanya dapat mengubah tugas yang Anda buat atau yang ditugaskan kepada Anda.")
+                    label_t = {i: ("✓ " if s == "selesai" else "") + f"{j or 'tanpa tanggal'} · {u[:40]}"
+                               for i, j, u, s in zip(tg_bisa["id"], tg_bisa["jatuh_tempo"],
+                                                     tg_bisa["judul"], tg_bisa["status"])}
+                    id_t = st.selectbox("Pilih tugas", list(label_t), format_func=lambda i: label_t[i],
+                                        key=f"pilih_tugas_{r['id']}")
+                    t_e = tg_bisa[tg_bisa["id"] == id_t].iloc[0]
+                    opsi_e = sorted(muat_user_aktif()) if pengguna["peran"] == "admin" else [pengguna["username"]]
+                    if t_e["ditugaskan_ke"] and t_e["ditugaskan_ke"] not in opsi_e:
+                        opsi_e.append(t_e["ditugaskan_ke"])
+                    opsi_e = opsi_e or [pengguna["username"]]
+                    tempo0 = pd.to_datetime(t_e["jatuh_tempo"], errors="coerce")
+                    with st.form(f"ubah_tugas_{id_t}"):
+                        judul_e = st.text_input("Judul tugas", value=t_e["judul"])
+                        g1, g2, g3 = st.columns(3)
+                        tempo_e = g1.date_input("Jatuh tempo", value=hari_ini() if pd.isna(tempo0) else tempo0.date())
+                        pemilik_e = g2.selectbox("Ditugaskan ke", opsi_e,
+                                                 index=opsi_e.index(t_e["ditugaskan_ke"])
+                                                 if t_e["ditugaskan_ke"] in opsi_e else 0)
+                        status_e = g3.selectbox("Status", ["belum", "selesai"],
+                                                index=1 if t_e["status"] == "selesai" else 0)
+                        if st.form_submit_button("Simpan perubahan"):
+                            isi_t = {"judul": judul_e.strip(), "jatuh_tempo": tempo_e.isoformat(),
+                                     "ditugaskan_ke": pemilik_e}
+                            if status_e != t_e["status"]:
+                                isi_t["status"] = status_e
+                            try:
+                                ubah_tugas(ws_t, id_t, isi_t, pengguna["username"])
+                            except ValueError as e:
+                                st.error(str(e))
+                            except Exception as e:
+                                st.error(f"Gagal menyimpan: {e}")
+                            else:
+                                muat_tugas.clear()
+                                st.session_state["pesan"] = "Tugas diperbarui."
+                                st.rerun()
+
         if bisa_ubah and ws_t is not None:
             with st.expander("Buat tugas follow-up"):
                 peta_user = muat_user_aktif()  # {username: marketing}
