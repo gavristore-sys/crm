@@ -23,12 +23,14 @@ def rp(x):
 
 def rapikan(df):
     df = df.copy()
+    if "marketing" not in df.columns:  # sheet lama tanpa kolom marketing
+        df["marketing"] = ""
     df["plafon"] = pd.to_numeric(df["plafon"], errors="coerce").fillna(0).astype("int64")
     df["jt_tempo"] = pd.to_numeric(df["jt_tempo"], errors="coerce").fillna(0).astype(int)
     for c in df.columns.difference(["plafon", "jt_tempo"]):
         df[c] = df[c].fillna("").astype(str)
     df["cara_bayar"] = df["tk"].map(label_bayar)
-    cari = ["id", "nama_customer", "nama_jobsite", "alamat", "kontak", "telp"]
+    cari = ["id", "nama_customer", "nama_jobsite", "alamat", "kontak", "telp", "marketing"]
     df["_teks"] = df[cari].agg(" ".join, axis=1).str.lower()
     return df
 
@@ -215,11 +217,12 @@ tabs = st.tabs(nama_tab)
 tab1, tab2, tab3, tab_tugas = tabs[:4]
 
 with tab1:
-    k1, k2, k3, k5, k4 = st.columns([3, 2, 2, 2, 1])
-    cari = k1.text_input("Cari nama, alamat, kontak, telepon, kode")
+    k1, k2, k3, k5, k6, k4 = st.columns([3, 2, 2, 2, 2, 1])
+    cari = k1.text_input("Cari nama, alamat, kontak, telepon, kode, marketing")
     wil = k2.multiselect("Wilayah", sorted(x for x in df["wilayah"].unique() if x))
     kota = k3.multiselect("Kota", sorted(x for x in df["kota"].unique() if x))
     cb = k5.multiselect("Cara bayar", ["Tunai", "Kredit"])
+    mk = k6.multiselect("Marketing", sorted(x for x in df["marketing"].unique() if x))
     ada = k4.checkbox("Punya plafon")
 
     f = df
@@ -229,6 +232,8 @@ with tab1:
         f = f[f["wilayah"].isin(wil)]
     if kota:
         f = f[f["kota"].isin(kota)]
+    if mk:
+        f = f[f["marketing"].isin(mk)]
     if cb:
         f = f[f["cara_bayar"].isin(cb)]
     if ada:
@@ -237,7 +242,7 @@ with tab1:
 
     st.caption(f"{len(f)} dari {len(df)} baris. Klik satu baris untuk melihat detail.")
     sel = st.dataframe(
-        f[["id", "nama_customer", "nama_jobsite", "kota", "cara_bayar", "plafon", "jt_tempo",
+        f[["id", "nama_customer", "nama_jobsite", "kota", "marketing", "cara_bayar", "plafon", "jt_tempo",
            "terakhir_dihubungi", "kd_group"]],
         hide_index=True, width="stretch", on_select="rerun",
         selection_mode="single-row", column_config=PLAFON)
@@ -254,7 +259,8 @@ with tab1:
         y.markdown(f"**Kontak:** {r['kontak'] or '-'}  ·  **Telp:** {r['telp'] or '-'}\n\n"
                    f"**NPWP:** {r['npwp'] or '-'}\n\n"
                    f"**Cara bayar:** {r['cara_bayar']}  ·  **Jatuh tempo:** {r['jt_tempo']} hari\n\n"
-                   f"**Plafon kredit (per customer):** {rp(r['plafon'])}")
+                   f"**Plafon kredit (per customer):** {rp(r['plafon'])}\n\n"
+                   f"**Marketing:** {r['marketing'] or '-'}")
         anggota = cust[cust["kd_group"] == r["kd_group"]]
         if len(anggota) > 1:
             st.markdown(f"**Satu grup (kode {r['kd_group']}):** {len(anggota)} customer, "
@@ -363,6 +369,11 @@ with tab1:
                     status = st.selectbox("Status", opsi, index=opsi.index(r["status"]))
                     tgl = st.date_input("Terakhir dihubungi", value=None if pd.isna(tgl0) else tgl0.date())
                     catatan = st.text_area("Catatan", value=r["catatan"])
+                    daftar_mk = sorted(x for x in df["marketing"].unique() if x)
+                    opsi_mk = [""] + daftar_mk
+                    mk_pilih = st.selectbox("Marketing (berlaku untuk semua jobsite customer ini)", opsi_mk,
+                                            index=opsi_mk.index(r["marketing"]))
+                    mk_baru = st.text_input("Marketing baru (isi hanya jika namanya belum ada di daftar)")
                     semua = st.checkbox(f"Terapkan ke semua jobsite customer ini ({len(serumpun)} baris)")
                     if st.form_submit_button("Simpan"):
                         ids = serumpun if semua else [r["id"]]
@@ -373,7 +384,14 @@ with tab1:
                             st.error(f"Gagal menyimpan: {e}")
                         else:
                             muat.clear()
-                            st.session_state["pesan"] = f"Tersimpan untuk {len(ids)} baris."
+                            mk_final = mk_baru.strip() or mk_pilih
+                            pesan_mk = ""
+                            if mk_final != r["marketing"]:
+                                try:
+                                    edit_kolom(ws, serumpun, {"marketing": mk_final})
+                                except Exception as e:
+                                    pesan_mk = f" Marketing gagal disimpan: {e}"
+                            st.session_state["pesan"] = f"Tersimpan untuk {len(ids)} baris." + pesan_mk
                             st.rerun()
 
 with tab2:
@@ -417,6 +435,10 @@ with tab3:
             c12, c13 = st.columns([1, 2])
             status = c12.selectbox("Status", STATUS)
             kode = c13.text_input("Kode customer (kosong = dibuat otomatis, CRM-0001 dst.)")
+            daftar_mk = sorted(x for x in df["marketing"].unique() if x)
+            m1, m2 = st.columns(2)
+            mk_pilih = m1.selectbox("Marketing", [""] + daftar_mk)
+            mk_baru = m2.text_input("Marketing baru (jika namanya belum ada di daftar)")
             catatan = st.text_area("Catatan")
 
             if st.form_submit_button("Tambah"):
@@ -437,7 +459,8 @@ with tab3:
                            "jobsite": j, "telp": telp.strip(), "kontak": kontak.strip(),
                            "npwp": npwp.strip(), "tk": "T" if cb == "Tunai" else "K",
                            "jt_tempo": int(jt), "plafon": int(plafon), "kd_group": grup_in.strip(),
-                           "status": status, "catatan": catatan.strip(), "terakhir_dihubungi": ""}
+                           "status": status, "catatan": catatan.strip(), "terakhir_dihubungi": "",
+                           "marketing": mk_baru.strip() or mk_pilih}
                     try:
                         kode_baru = tambah_pelanggan(ws, rec)
                     except Exception as e:
@@ -562,3 +585,20 @@ with tab_tugas:
             st.dataframe(lama.sort_values("plafon", ascending=False)
                          [["nama_customer", "terakhir_dihubungi", "hari_sejak", "plafon"]],
                          hide_index=True, width="stretch", column_config=PLAFON)
+
+with tab2:
+    with st.expander("Ringkasan per marketing"):
+        if df["marketing"].eq("").all():
+            st.caption("Kolom marketing belum terisi.")
+        else:
+            dm = df.assign(kunci=df["nama_customer"].map(kunci_nama),
+                           marketing=df["marketing"].replace("", "(belum ada)"))
+            per = dm.groupby(["marketing", "kunci"], as_index=False).agg(
+                plafon=("plafon", "max"), jobsite=("id", "count"))
+            ringkas = (per.groupby("marketing", as_index=False)
+                          .agg(customer=("kunci", "count"), jobsite=("jobsite", "sum"),
+                               total_plafon=("plafon", "sum"))
+                          .sort_values("total_plafon", ascending=False))
+            st.dataframe(ringkas, hide_index=True, width="stretch",
+                         column_config={"total_plafon": st.column_config.NumberColumn(
+                             "Total plafon", format="Rp %d")})

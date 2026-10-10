@@ -8,7 +8,7 @@ import pandas as pd
 
 KOLOM = ["id", "nama_customer", "nama_jobsite", "alamat", "wilayah", "kota", "jobsite",
          "telp", "kontak", "npwp", "tk", "jt_tempo", "plafon", "kd_group",
-         "status", "catatan", "terakhir_dihubungi"]
+         "status", "catatan", "terakhir_dihubungi", "marketing"]
 
 
 CARA_BAYAR = {"T": "Tunai", "K": "Kredit"}
@@ -45,7 +45,7 @@ def bersihkan(raw):
         "jt_tempo": pd.to_numeric(d["jt_tempo"], errors="coerce").fillna(0).astype(int),
         "plafon": pd.to_numeric(d["limit"], errors="coerce").fillna(0).astype("int64"),
         "kd_group": d["kd_group"],
-        "status": "", "catatan": "", "terakhir_dihubungi": "",
+        "status": "", "catatan": "", "terakhir_dihubungi": "", "marketing": "",
     })
     return out.drop_duplicates(subset="id").reset_index(drop=True)[KOLOM]
 
