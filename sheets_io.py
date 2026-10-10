@@ -41,3 +41,16 @@ def tambah_pelanggan(ws, rec):
         rec["kd_group"] = rec["id"]
     ws.append_row([rec.get(k, "") for k in header], value_input_option="RAW")
     return rec["id"]
+
+
+def pastikan_kolom(ws, kolom):
+    """Tambahkan kolom yang belum ada di baris header (di ujung kanan). Dipakai saat sheet lama
+    perlu kolom baru, tanpa mengubah data yang sudah ada."""
+    header = list(ws.row_values(1))
+    for k in kolom:
+        if k not in header:
+            n = len(header) + 1
+            if getattr(ws, "col_count", n) < n:
+                ws.add_cols(n - ws.col_count)
+            ws.update(range_name=f"{_huruf(n)}1", values=[[k]], value_input_option="RAW")
+            header.append(k)

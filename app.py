@@ -7,7 +7,7 @@ from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
                   masuk, tambah_pengguna, ws_pengguna)
-from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, tambah_interaksi, ws_interaksi
+from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
 from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ws_tugas
 from tugas import baca as baca_tugas
@@ -323,7 +323,8 @@ with tab1:
             if len(riwayat) > 10 else False
         for _, it in (riwayat if semua_inter else riwayat.head(10)).iterrows():
             st.markdown(f"**{it['tanggal']}** · {it['jenis']} · {it['dicatat_oleh']}")
-            st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else ""))
+            st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else "")
+                     + (f"  \n*(diubah oleh {it['diubah_oleh']}, {it['diubah_pada'][:10]})*" if it["diubah_oleh"] else ""))
 
         ws_i = sambung_interaksi()
         if bisa_ubah and ws_i is not None:
@@ -364,6 +365,48 @@ with tab1:
                             st.rerun()
         elif ws_i is None:
             st.caption("Mode lokal: pencatatan interaksi aktif setelah terhubung ke Google Sheets.")
+
+        if bisa_ubah and ws_i is not None and not riwayat.empty:
+            bisa = riwayat if pengguna["peran"] == "admin" else riwayat[riwayat["dicatat_oleh"] == pengguna["username"]]
+            if not bisa.empty:
+                with st.expander("Ubah interaksi"):
+                    if len(bisa) < len(riwayat):
+                        st.caption("Anda hanya dapat mengubah interaksi yang Anda catat sendiri.")
+                    label = {i: f"{t} · {j} · {s[:40]}" for i, t, j, s in
+                             zip(bisa["id"], bisa["tanggal"], bisa["jenis"], bisa["ringkasan"])}
+                    id_pilih = st.selectbox("Pilih interaksi", list(label), format_func=lambda i: label[i],
+                                            key=f"pilih_inter_{r['id']}")
+                    it_e = bisa[bisa["id"] == id_pilih].iloc[0]
+                    tg0 = pd.to_datetime(it_e["tanggal"], errors="coerce")
+                    with st.form(f"ubah_inter_{id_pilih}"):
+                        f1, f2 = st.columns(2)
+                        tgl_e = f1.date_input("Tanggal", value=hari_ini() if pd.isna(tg0) else tg0.date())
+                        jenis_e = f2.selectbox("Jenis", JENIS, index=JENIS.index(it_e["jenis"])
+                                               if it_e["jenis"] in JENIS else len(JENIS) - 1)
+                        ringkasan_e = st.text_area("Ringkasan", value=it_e["ringkasan"])
+                        hasil_e = st.text_input("Hasil / tindak lanjut (opsional)", value=it_e["hasil"])
+                        if st.form_submit_button("Simpan perubahan"):
+                            try:
+                                ubah_interaksi(ws_i, id_pilih, {"tanggal": tgl_e.isoformat(), "jenis": jenis_e,
+                                                                "ringkasan": ringkasan_e.strip(),
+                                                                "hasil": hasil_e.strip()}, pengguna["username"])
+                            except ValueError as e:
+                                st.error(str(e))
+                            except Exception as e:
+                                st.error(f"Gagal menyimpan: {e}")
+                            else:
+                                pesan = "Interaksi diperbarui."
+                                try:  # 'terakhir dihubungi' ikut maju bila tanggal baru lebih baru dari yang tercatat
+                                    ids_semua = serumpun_df["id"].tolist()
+                                    terbaru = max([x for x in serumpun_df["terakhir_dihubungi"] if x] + [""])
+                                    if tgl_e.isoformat() > terbaru:
+                                        edit_kolom(sambung(), ids_semua, {"terakhir_dihubungi": tgl_e.isoformat()})
+                                except Exception as e:
+                                    pesan = f"Interaksi diperbarui, tetapi gagal memperbarui 'terakhir dihubungi': {e}"
+                                muat.clear()
+                                muat_interaksi.clear()
+                                st.session_state["pesan"] = pesan
+                                st.rerun()
 
         ws_t = sambung_tugas()
         tg_c = muat_tugas()
