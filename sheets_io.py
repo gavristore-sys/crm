@@ -14,11 +14,11 @@ def edit_kolom(ws, ids, nilai, kolom_kunci="id"):
     """Isi kolom-kolom di `nilai` ({kolom: isi}) pada semua baris dengan id di `ids`.
     Satu kali baca + satu kali tulis, jadi hemat kuota API."""
     header = ws.row_values(1)
-    posisi = {v: i + 1 for i, v in enumerate(ws.col_values(header.index(kolom_kunci) + 1))}
-    hilang = [i for i in ids if i not in posisi]
+    posisi = {str(v): i + 1 for i, v in enumerate(ws.col_values(header.index(kolom_kunci) + 1))}
+    hilang = [i for i in ids if str(i) not in posisi]
     if hilang:
-        raise KeyError(f"id tidak ditemukan di sheet: {', '.join(hilang)}")
-    data = [{"range": f"{_huruf(header.index(k) + 1)}{posisi[i]}", "values": [[v]]}
+        raise KeyError(f"id tidak ditemukan di sheet: {', '.join(map(str, hilang))}")
+    data = [{"range": f"{_huruf(header.index(k) + 1)}{posisi[str(i)]}", "values": [[v]]}
             for i in ids for k, v in nilai.items()]
     ws.batch_update(data, value_input_option="RAW")
 

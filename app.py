@@ -1,5 +1,5 @@
 import hmac
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
@@ -9,6 +9,8 @@ from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti
                   masuk, tambah_pengguna, ws_pengguna)
 from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, tambah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
+from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ws_tugas
+from tugas import baca as baca_tugas
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
 
@@ -61,6 +63,13 @@ def sambung_interaksi():
     return None if sh is None else ws_interaksi(sh)
 
 
+@st.cache_resource
+def sambung_tugas():
+    """Tab 'Tugas' (dibuat otomatis jika belum ada), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else ws_tugas(sh)
+
+
 @st.cache_data(ttl=300)  # baca ulang dari Sheets paling cepat tiap 5 menit (hemat kuota API)
 def muat():
     ws = sambung()
@@ -78,6 +87,24 @@ def muat_interaksi():
     d["kunci"] = d["nama_customer"].map(kunci_nama)
     d["_n"] = pd.to_numeric(d["id"], errors="coerce")
     return d.sort_values(["tanggal", "_n"], ascending=False).drop(columns="_n")
+
+
+@st.cache_data(ttl=120)
+def muat_tugas():
+    ws = sambung_tugas()
+    d = pd.DataFrame(baca_tugas(ws)) if ws is not None else pd.DataFrame()
+    d = d.reindex(columns=KOLOM_TUGAS).fillna("").astype(str)
+    d["kunci"] = d["nama_customer"].map(kunci_nama)
+    d["tempo"] = pd.to_datetime(d["jatuh_tempo"], errors="coerce")
+    return d
+
+
+@st.cache_data(ttl=300)
+def muat_user_aktif():
+    ws = sambung_pengguna()
+    if ws is None:
+        return []
+    return sorted(str(u["username"]) for u in baca(ws) if str(u["aktif"]).strip().lower() == "ya")
 
 
 def pengaturan_awal(ws_p):
@@ -183,9 +210,9 @@ b.metric("Jobsite / cabang", len(df))
 c.metric("Grup", len(grup))
 d.metric("Total plafon", rp(cust["plafon"].sum()))
 
-nama_tab = ["Pelanggan", "Grup", "Tambah pelanggan"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+nama_tab = ["Pelanggan", "Grup", "Tambah pelanggan", "Tugas"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
 tabs = st.tabs(nama_tab)
-tab1, tab2, tab3 = tabs[:3]
+tab1, tab2, tab3, tab_tugas = tabs[:4]
 
 with tab1:
     k1, k2, k3, k5, k4 = st.columns([3, 2, 2, 2, 1])
@@ -257,7 +284,7 @@ with tab1:
                 nama_site = dict(zip(serumpun_df["id"], serumpun_df["nama_jobsite"]))
                 with st.form(f"inter_{st.session_state.get('n_inter', 0)}"):
                     a1, a2, a3 = st.columns(3)
-                    tgl_i = a1.date_input("Tanggal", value=date.today())
+                    tgl_i = a1.date_input("Tanggal", value=hari_ini())
                     jenis = a2.selectbox("Jenis", JENIS)
                     site = a3.selectbox("Jobsite", ids_site, index=ids_site.index(r["id"]),
                                         format_func=lambda i: nama_site[i])
@@ -289,6 +316,38 @@ with tab1:
                             st.rerun()
         elif ws_i is None:
             st.caption("Mode lokal: pencatatan interaksi aktif setelah terhubung ke Google Sheets.")
+
+        ws_t = sambung_tugas()
+        tg_c = muat_tugas()
+        tg_c = tg_c[(tg_c["kunci"] == kunci_r) & (tg_c["status"] != "selesai")]
+        if not tg_c.empty:
+            st.markdown("**Tugas terbuka**")
+            for _, t in tg_c.sort_values("tempo").iterrows():
+                st.write(f"{t['jatuh_tempo'] or 'tanpa tanggal'} · {t['judul']} (untuk {t['ditugaskan_ke'] or '-'})")
+        if bisa_ubah and ws_t is not None:
+            with st.expander("Buat tugas follow-up"):
+                opsi_user = muat_user_aktif() or [pengguna["username"]]
+                with st.form(f"tugas_{st.session_state.get('n_tugas', 0)}"):
+                    judul_t = st.text_input("Judul tugas (misalnya: telepon untuk penawaran)")
+                    b1, b2 = st.columns(2)
+                    tempo_t = b1.date_input("Jatuh tempo", value=hari_ini() + timedelta(days=3))
+                    pemilik = b2.selectbox("Ditugaskan ke", opsi_user,
+                                           index=opsi_user.index(pengguna["username"])
+                                           if pengguna["username"] in opsi_user else 0)
+                    if st.form_submit_button("Simpan tugas"):
+                        try:
+                            tambah_tugas(ws_t, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
+                                                "judul": judul_t.strip(), "jatuh_tempo": tempo_t.isoformat(),
+                                                "ditugaskan_ke": pemilik, "dibuat_oleh": pengguna["username"]})
+                        except ValueError as e:
+                            st.error(str(e))
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            muat_tugas.clear()
+                            st.session_state["n_tugas"] = st.session_state.get("n_tugas", 0) + 1
+                            st.session_state["pesan"] = "Tugas tersimpan."
+                            st.rerun()
 
         with st.expander("Ubah status / catatan"):
             ws = sambung()
@@ -389,8 +448,8 @@ with tab3:
                         st.session_state["pesan"] = f"Pelanggan ditambahkan (kode {kode_baru})."
                         st.rerun()
 
-if len(tabs) > 3:  # tab khusus admin
-    with tabs[3]:
+if len(tabs) > 4:  # tab khusus admin
+    with tabs[4]:
         if ws_p is None:
             st.info("Manajemen pengguna aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
@@ -446,3 +505,60 @@ if len(tabs) > 3:  # tab khusus admin
                         else:
                             st.session_state["pesan"] = f"Perubahan untuk {pilih} tersimpan."
                             st.rerun()
+
+with tab_tugas:
+    ws_t = sambung_tugas()
+    hari = pd.Timestamp(hari_ini())
+    if ws_t is None:
+        st.info("Mode lokal: tugas aktif setelah aplikasi terhubung ke Google Sheets.")
+    else:
+        tg = muat_tugas()
+        saya = st.checkbox("Hanya tugas saya", value=True)
+        buka = tg[tg["status"] != "selesai"]
+        if saya:
+            buka = buka[buka["ditugaskan_ke"] == pengguna["username"]]
+        buka = buka.assign(selisih=(buka["tempo"] - hari).dt.days).sort_values(["tempo", "id"])
+
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Terlambat", int((buka["selisih"] < 0).sum()))
+        m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
+        m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
+        if buka.empty:
+            st.caption("Tidak ada tugas terbuka. Buat tugas dari halaman detail pelanggan (tab Pelanggan).")
+
+        kelompok = [("Terlambat", buka["selisih"] < 0), ("Hari ini", buka["selisih"] == 0),
+                    ("7 hari ke depan", (buka["selisih"] > 0) & (buka["selisih"] <= 7)),
+                    ("Lebih dari 7 hari / tanpa tanggal", ~(buka["selisih"] <= 7))]
+        for nama_k, mask in kelompok:
+            g = buka[mask]
+            if g.empty:
+                continue
+            st.markdown(f":red[**{nama_k}**] ({len(g)})" if nama_k == "Terlambat" else f"**{nama_k}** ({len(g)})")
+            for _, t in g.iterrows():
+                c1, c2 = st.columns([6, 1])
+                c1.markdown(f"{t['judul']} · **{t['nama_customer']}**  \n"
+                            f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}")
+                if bisa_ubah and c2.button("Selesai", key=f"selesai_{t['id']}"):
+                    try:
+                        selesaikan(ws_t, t["id"])
+                    except Exception as e:
+                        st.error(f"Gagal menyimpan: {e}")
+                    else:
+                        muat_tugas.clear()
+                        st.session_state["pesan"] = "Tugas ditandai selesai."
+                        st.rerun()
+
+        with st.expander("Pelanggan yang lama tidak dihubungi"):
+            batas = st.slider("Lebih dari (hari)", 7, 180, 30)
+            hanya_plafon = st.checkbox("Hanya yang punya plafon", value=True)
+            cu = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).groupby("kunci", as_index=False)
+                    .agg(nama_customer=("nama_customer", "first"),
+                         terakhir_dihubungi=("terakhir_dihubungi", "max"), plafon=("plafon", "max")))
+            cu["hari_sejak"] = (hari - pd.to_datetime(cu["terakhir_dihubungi"], errors="coerce")).dt.days
+            lama = cu[(cu["hari_sejak"] > batas) | cu["hari_sejak"].isna()]
+            if hanya_plafon:
+                lama = lama[lama["plafon"] > 0]
+            st.caption(f"{len(lama)} customer. Kolom tanggal kosong = belum pernah ada interaksi tercatat.")
+            st.dataframe(lama.sort_values("plafon", ascending=False)
+                         [["nama_customer", "terakhir_dihubungi", "hari_sejak", "plafon"]],
+                         hide_index=True, width="stretch", column_config=PLAFON)
