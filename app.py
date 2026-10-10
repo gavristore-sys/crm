@@ -7,7 +7,7 @@ from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
                   masuk, tambah_pengguna, ws_pengguna)
-from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, tambah_interaksi, ubah_interaksi, ws_interaksi
+from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, info_kontak, tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
 from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
 from tugas import baca as baca_tugas
@@ -324,6 +324,9 @@ with tab1:
             if len(riwayat) > 10 else False
         for _, it in (riwayat if semua_inter else riwayat.head(10)).iterrows():
             st.markdown(f"**{it['tanggal']}** · {it['jenis']} · {it['dicatat_oleh']}")
+            info = info_kontak(it["nama_pic"], it["jabatan_pic"], it["lokasi"])
+            if info:
+                st.caption(info)
             st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else "")
                      + (f"  \n*(diubah oleh {it['diubah_oleh']}, {it['diubah_pada'][:10]})*" if it["diubah_oleh"] else ""))
 
@@ -338,6 +341,10 @@ with tab1:
                     jenis = a2.selectbox("Jenis", JENIS)
                     site = a3.selectbox("Jobsite", ids_site, index=ids_site.index(r["id"]),
                                         format_func=lambda i: nama_site[i])
+                    p1, p2, p3 = st.columns(3)
+                    pic_n = p1.text_input("Nama PIC customer")
+                    pic_j = p2.text_input("Jabatan PIC")
+                    lokasi_i = p3.text_input("Lokasi interaksi")
                     ringkasan = st.text_area("Ringkasan")
                     hasil = st.text_input("Hasil / tindak lanjut (opsional)")
                     if st.form_submit_button("Simpan interaksi"):
@@ -346,6 +353,7 @@ with tab1:
                                 "tanggal": tgl_i.isoformat(), "id_pelanggan": site,
                                 "nama_customer": r["nama_customer"], "jenis": jenis,
                                 "ringkasan": ringkasan.strip(), "hasil": hasil.strip(),
+                                "nama_pic": pic_n.strip(), "jabatan_pic": pic_j.strip(), "lokasi": lokasi_i.strip(),
                                 "dicatat_oleh": pengguna["username"]})
                         except ValueError as e:
                             st.error(str(e))
@@ -386,11 +394,17 @@ with tab1:
                                                if it_e["jenis"] in JENIS else len(JENIS) - 1)
                         ringkasan_e = st.text_area("Ringkasan", value=it_e["ringkasan"])
                         hasil_e = st.text_input("Hasil / tindak lanjut (opsional)", value=it_e["hasil"])
+                        w1, w2, w3 = st.columns(3)
+                        pic_n_e = w1.text_input("Nama PIC customer", value=it_e["nama_pic"])
+                        pic_j_e = w2.text_input("Jabatan PIC", value=it_e["jabatan_pic"])
+                        lokasi_e = w3.text_input("Lokasi interaksi", value=it_e["lokasi"])
                         if st.form_submit_button("Simpan perubahan"):
                             try:
                                 ubah_interaksi(ws_i, id_pilih, {"tanggal": tgl_e.isoformat(), "jenis": jenis_e,
                                                                 "ringkasan": ringkasan_e.strip(),
-                                                                "hasil": hasil_e.strip()}, pengguna["username"])
+                                                                "hasil": hasil_e.strip(), "nama_pic": pic_n_e.strip(),
+                                                                "jabatan_pic": pic_j_e.strip(), "lokasi": lokasi_e.strip()},
+                                          pengguna["username"])
                             except ValueError as e:
                                 st.error(str(e))
                             except Exception as e:

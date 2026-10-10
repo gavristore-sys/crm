@@ -5,13 +5,26 @@ from datetime import date, datetime, timezone
 import gspread
 from sheets_io import edit_kolom, pastikan_kolom
 
-KOLOM = ["id", "tanggal", "id_pelanggan", "nama_customer", "jenis", "ringkasan", "hasil",
-         "dicatat_oleh", "dibuat", "diubah_oleh", "diubah_pada"]
+KOLOM = ["id", "tanggal", "id_pelanggan", "nama_customer", "jenis", "nama_pic", "jabatan_pic", "lokasi",
+         "ringkasan", "hasil", "dicatat_oleh", "dibuat", "diubah_oleh", "diubah_pada"]
 JENIS = ["Telepon", "WhatsApp", "Email", "Kunjungan", "Rapat", "Lainnya"]
 
 
 def _sekarang():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def info_kontak(nama_pic, jabatan_pic, lokasi):
+    """Teks ringkas, mis. 'PIC: Budi (Manajer) · Lokasi: Kantor Bekasi'. Kosong jika semuanya kosong."""
+    nama, jabatan, tempat = str(nama_pic).strip(), str(jabatan_pic).strip(), str(lokasi).strip()
+    bagian = []
+    if nama:
+        bagian.append(f"PIC: {nama}" + (f" ({jabatan})" if jabatan else ""))
+    elif jabatan:
+        bagian.append(f"Jabatan PIC: {jabatan}")
+    if tempat:
+        bagian.append(f"Lokasi: {tempat}")
+    return " · ".join(bagian)
 
 
 def ws_interaksi(sh):
@@ -31,7 +44,8 @@ def baca(ws):
 
 
 def tambah_interaksi(ws, rec):
-    """rec: tanggal (teks YYYY-MM-DD), id_pelanggan, nama_customer, jenis, ringkasan, hasil, dicatat_oleh."""
+    """rec: tanggal (YYYY-MM-DD), id_pelanggan, nama_customer, jenis, ringkasan, hasil, dicatat_oleh,
+    serta (opsional) nama_pic, jabatan_pic, lokasi."""
     if not str(rec.get("ringkasan", "")).strip():
         raise ValueError("Ringkasan wajib diisi.")
     if rec.get("jenis") not in JENIS:
@@ -45,8 +59,8 @@ def tambah_interaksi(ws, rec):
 
 
 def ubah_interaksi(ws, id_interaksi, isi, oleh):
-    """Ubah tanggal / jenis / ringkasan / hasil. Siapa dan kapan mengubah dicatat di sheet."""
-    boleh = {"tanggal", "jenis", "ringkasan", "hasil"}
+    """Ubah tanggal / jenis / PIC / jabatan / lokasi / ringkasan / hasil. Siapa dan kapan mengubah dicatat."""
+    boleh = {"tanggal", "jenis", "nama_pic", "jabatan_pic", "lokasi", "ringkasan", "hasil"}
     if set(isi) - boleh:
         raise ValueError("Kolom tidak boleh diubah: " + ", ".join(sorted(set(isi) - boleh)))
     if "ringkasan" in isi and not str(isi["ringkasan"]).strip():
