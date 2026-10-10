@@ -105,8 +105,9 @@ def muat_tugas():
 def muat_user_aktif():
     ws = sambung_pengguna()
     if ws is None:
-        return []
-    return sorted(str(u["username"]) for u in baca(ws) if str(u["aktif"]).strip().lower() == "ya")
+        return {}
+    return {str(u["username"]): str(u.get("marketing", "")) for u in baca(ws)
+            if str(u["aktif"]).strip().lower() == "ya"}
 
 
 def pengaturan_awal(ws_p):
@@ -158,7 +159,8 @@ def halaman_masuk(ws_p):
         else:
             if p:
                 st.session_state["pengguna"] = {"username": p["username"],
-                                                "nama": p["nama"] or p["username"], "peran": p["peran"]}
+                                                "nama": p["nama"] or p["username"], "peran": p["peran"],
+                                                "marketing": p.get("marketing", "")}
                 st.rerun()
             st.error(pesan)
     st.stop()
@@ -167,7 +169,7 @@ def halaman_masuk(ws_p):
 # ---- gerbang login: semua data di bawah baris ini hanya untuk pengguna yang sudah masuk ----
 ws_p = sambung_pengguna() if sambung() is not None else None
 if ws_p is None:  # mode lokal (tanpa Google Sheets): tanpa login
-    pengguna = {"username": "lokal", "nama": "Mode lokal", "peran": "admin"}
+    pengguna = {"username": "lokal", "nama": "Mode lokal", "peran": "admin", "marketing": ""}
 else:
     pengguna = st.session_state.get("pengguna")
     if pengguna is None:
@@ -175,7 +177,7 @@ else:
 bisa_ubah = pengguna["peran"] in ("admin", "staf")
 
 with st.sidebar:
-    st.markdown(f"**{pengguna['nama']}**  \n{pengguna['peran']}")
+    st.markdown(f"**{pengguna['nama']}**  \n{pengguna['peran']}" + (f" · {pengguna['marketing']}" if pengguna.get("marketing") else ""))
     if ws_p is not None:
         with st.expander("Ganti kata sandi"):
             with st.form("form_ganti_sandi"):
@@ -198,7 +200,17 @@ with st.sidebar:
             st.session_state.clear()
             st.rerun()
 
-df = muat()
+if pengguna["peran"] != "admin" and not pengguna.get("marketing", "").strip():
+    st.warning("Akun Anda belum dihubungkan ke marketing, jadi belum ada data yang dapat ditampilkan. "
+               "Hubungi admin.")
+    st.stop()
+
+df_semua = muat()
+if pengguna["peran"] == "admin":
+    df = df_semua  # admin melihat semua customer
+else:  # marketing hanya melihat customer miliknya
+    mk_saya = pengguna["marketing"].strip().lower()
+    df = df_semua[df_semua["marketing"].str.strip().str.lower() == mk_saya]
 cust = ringkas_customer(df)
 grup = ringkas_grup(cust)
 PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="Rp %d")}
@@ -332,14 +344,18 @@ with tab1:
                 st.write(f"{t['jatuh_tempo'] or 'tanpa tanggal'} · {t['judul']} (untuk {t['ditugaskan_ke'] or '-'})")
         if bisa_ubah and ws_t is not None:
             with st.expander("Buat tugas follow-up"):
-                opsi_user = muat_user_aktif() or [pengguna["username"]]
+                peta_user = muat_user_aktif()  # {username: marketing}
+                opsi_user = (sorted(peta_user) if pengguna["peran"] == "admin" else []) or [pengguna["username"]]
+                pemilik_awal = next((u for u, m in peta_user.items()
+                                     if r["marketing"] and m.strip().lower() == r["marketing"].strip().lower()),
+                                    pengguna["username"])
                 with st.form(f"tugas_{st.session_state.get('n_tugas', 0)}"):
                     judul_t = st.text_input("Judul tugas (misalnya: telepon untuk penawaran)")
                     b1, b2 = st.columns(2)
                     tempo_t = b1.date_input("Jatuh tempo", value=hari_ini() + timedelta(days=3))
                     pemilik = b2.selectbox("Ditugaskan ke", opsi_user,
-                                           index=opsi_user.index(pengguna["username"])
-                                           if pengguna["username"] in opsi_user else 0)
+                                           index=opsi_user.index(pemilik_awal)
+                                           if pemilik_awal in opsi_user else 0)
                     if st.form_submit_button("Simpan tugas"):
                         try:
                             tambah_tugas(ws_t, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
@@ -369,11 +385,13 @@ with tab1:
                     status = st.selectbox("Status", opsi, index=opsi.index(r["status"]))
                     tgl = st.date_input("Terakhir dihubungi", value=None if pd.isna(tgl0) else tgl0.date())
                     catatan = st.text_area("Catatan", value=r["catatan"])
-                    daftar_mk = sorted(x for x in df["marketing"].unique() if x)
-                    opsi_mk = [""] + daftar_mk
-                    mk_pilih = st.selectbox("Marketing (berlaku untuk semua jobsite customer ini)", opsi_mk,
-                                            index=opsi_mk.index(r["marketing"]))
-                    mk_baru = st.text_input("Marketing baru (isi hanya jika namanya belum ada di daftar)")
+                    mk_pilih, mk_baru = r["marketing"], ""
+                    if pengguna["peran"] == "admin":
+                        daftar_mk = sorted(x for x in df["marketing"].unique() if x)
+                        opsi_mk = [""] + daftar_mk
+                        mk_pilih = st.selectbox("Marketing (berlaku untuk semua jobsite customer ini)", opsi_mk,
+                                                index=opsi_mk.index(r["marketing"]))
+                        mk_baru = st.text_input("Marketing baru (isi hanya jika namanya belum ada di daftar)")
                     semua = st.checkbox(f"Terapkan ke semua jobsite customer ini ({len(serumpun)} baris)")
                     if st.form_submit_button("Simpan"):
                         ids = serumpun if semua else [r["id"]]
@@ -435,17 +453,22 @@ with tab3:
             c12, c13 = st.columns([1, 2])
             status = c12.selectbox("Status", STATUS)
             kode = c13.text_input("Kode customer (kosong = dibuat otomatis, CRM-0001 dst.)")
-            daftar_mk = sorted(x for x in df["marketing"].unique() if x)
-            m1, m2 = st.columns(2)
-            mk_pilih = m1.selectbox("Marketing", [""] + daftar_mk)
-            mk_baru = m2.text_input("Marketing baru (jika namanya belum ada di daftar)")
+            mk_pilih, mk_baru = pengguna.get("marketing", ""), ""
+            if pengguna["peran"] == "admin":
+                daftar_mk = sorted(x for x in df["marketing"].unique() if x)
+                m1, m2 = st.columns(2)
+                mk_pilih = m1.selectbox("Marketing", [""] + daftar_mk)
+                mk_baru = m2.text_input("Marketing baru (jika namanya belum ada di daftar)")
             catatan = st.text_area("Catatan")
 
             if st.form_submit_button("Tambah"):
                 nama = nama.strip()
                 ada = df[df["nama_customer"].map(kunci_nama) == kunci_nama(nama)]
+                ada_lain = ada.empty and not df_semua[df_semua["nama_customer"].map(kunci_nama) == kunci_nama(nama)].empty
                 if not nama:
                     st.error("Nama customer wajib diisi.")
+                elif ada_lain:
+                    st.error("Nama customer ini sudah terdaftar atas marketing lain. Hubungi admin.")
                 elif cb == "Tunai" and plafon > 0:
                     st.error("Plafon hanya untuk pembayaran kredit.")
                 elif cb == "Kredit" and not ada.empty and ada["plafon"].max() not in (0, plafon):
@@ -477,7 +500,9 @@ if len(tabs) > 4:  # tab khusus admin
             st.info("Manajemen pengguna aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
             users = pd.DataFrame(baca(ws_p))
-            st.dataframe(users[["username", "nama", "peran", "aktif", "gagal", "terkunci_hingga", "dibuat"]],
+            if "marketing" not in users.columns:
+                users["marketing"] = ""
+            st.dataframe(users[["username", "nama", "peran", "marketing", "aktif", "gagal", "terkunci_hingga", "dibuat"]],
                          hide_index=True, width="stretch")
 
             st.markdown("**Tambah pengguna**")
@@ -486,10 +511,12 @@ if len(tabs) > 4:  # tab khusus admin
                 u = c1.text_input("Username")
                 n = c2.text_input("Nama")
                 r = c3.selectbox("Peran", PERAN, index=1)
+                mk_u = st.selectbox("Marketing (wajib untuk non-admin, agar bisa melihat customernya)",
+                                    [""] + sorted(x for x in df_semua["marketing"].unique() if x))
                 s = st.text_input("Kata sandi awal (minimal 8 karakter)", type="password")
                 if st.form_submit_button("Tambah pengguna"):
                     try:
-                        tambah_pengguna(ws_p, u, n, r, s)
+                        tambah_pengguna(ws_p, u, n, r, s, mk_u)
                     except ValueError as e:
                         st.error(str(e))
                     except Exception as e:
@@ -506,6 +533,11 @@ if len(tabs) > 4:  # tab khusus admin
                 peran_b = st.selectbox("Peran", PERAN,
                                        index=PERAN.index(kini["peran"]) if kini["peran"] in PERAN else 1)
                 aktif_b = st.checkbox("Aktif", value=str(kini["aktif"]).strip().lower() == "ya")
+                opsi_mkb = [""] + sorted(x for x in df_semua["marketing"].unique() if x)
+                mk_awal = str(kini.get("marketing", ""))
+                if mk_awal not in opsi_mkb:
+                    opsi_mkb.append(mk_awal)
+                mk_b = st.selectbox("Marketing", opsi_mkb, index=opsi_mkb.index(mk_awal))
                 buka = st.checkbox("Buka kunci akun (hapus hitungan salah sandi)")
                 sandi_b = st.text_input("Kata sandi baru (kosongkan jika tidak diganti)", type="password")
                 if st.form_submit_button("Simpan perubahan"):
@@ -515,7 +547,7 @@ if len(tabs) > 4:  # tab khusus admin
                         try:
                             if sandi_b:
                                 cek_kekuatan(sandi_b)
-                            isi = {"peran": peran_b, "aktif": "ya" if aktif_b else "tidak"}
+                            isi = {"peran": peran_b, "aktif": "ya" if aktif_b else "tidak", "marketing": mk_b}
                             if buka:
                                 isi.update({"gagal": 0, "terkunci_hingga": ""})
                             edit_kolom(ws_p, [pilih], isi, kolom_kunci="username")
@@ -536,6 +568,8 @@ with tab_tugas:
         st.info("Mode lokal: tugas aktif setelah aplikasi terhubung ke Google Sheets.")
     else:
         tg = muat_tugas()
+        if pengguna["peran"] != "admin":  # hanya tugas untuk customer yang boleh dilihat
+            tg = tg[tg["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
         saya = st.checkbox("Hanya tugas saya", value=True)
         buka = tg[tg["status"] != "selesai"]
         if saya:

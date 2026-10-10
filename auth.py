@@ -7,9 +7,9 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 import gspread
-from sheets_io import edit_kolom
+from sheets_io import _huruf, edit_kolom
 
-KOLOM = ["username", "nama", "peran", "password_hash", "aktif", "gagal", "terkunci_hingga", "dibuat"]
+KOLOM = ["username", "nama", "peran", "password_hash", "aktif", "gagal", "terkunci_hingga", "dibuat", "marketing"]
 PERAN = ["admin", "staf", "lihat"]  # admin: semua + kelola pengguna | staf: lihat & ubah | lihat: baca saja
 MAKS_GAGAL = 5      # salah sandi berturut-turut sebelum akun dikunci
 KUNCI_MENIT = 15
@@ -54,14 +54,28 @@ def cek_sandi(sandi, tersimpan):
 _PALSU = hash_sandi("palsu")  # agar waktu respons sama untuk username yang tidak ada
 
 
+def _pastikan_kolom(ws):
+    """Sheet 'Pengguna' lama (tanpa kolom baru) ditambah kolomnya di ujung kanan."""
+    header = list(ws.row_values(1))
+    for k in KOLOM:
+        if k not in header:
+            n = len(header) + 1
+            if getattr(ws, "col_count", n) < n:
+                ws.add_cols(n - ws.col_count)
+            ws.update(range_name=f"{_huruf(n)}1", values=[[k]], value_input_option="RAW")
+            header.append(k)
+
+
 def ws_pengguna(sh):
     """Tab 'Pengguna'; dibuat otomatis (hanya header) jika belum ada."""
     try:
-        return sh.worksheet("Pengguna")
+        ws = sh.worksheet("Pengguna")
     except gspread.WorksheetNotFound:
         ws = sh.add_worksheet("Pengguna", rows=100, cols=len(KOLOM))
         ws.update(range_name="A1", values=[KOLOM], value_input_option="RAW")
         return ws
+    _pastikan_kolom(ws)
+    return ws
 
 
 def baca(ws):
@@ -102,7 +116,7 @@ def masuk(ws, username, sandi):
     return None, "Username atau kata sandi salah."
 
 
-def tambah_pengguna(ws, username, nama, peran, sandi):
+def tambah_pengguna(ws, username, nama, peran, sandi, marketing=""):
     username = username.strip().lower()
     if not re.fullmatch(r"[a-z0-9._-]{3,30}", username):
         raise ValueError("Username 3-30 karakter: huruf kecil, angka, titik, garis bawah, atau strip.")
@@ -111,8 +125,11 @@ def tambah_pengguna(ws, username, nama, peran, sandi):
     cek_kekuatan(sandi)
     if username in [str(u).strip().lower() for u in ws.col_values(1)[1:]]:
         raise ValueError("Username sudah dipakai.")
-    ws.append_row([username, nama.strip(), peran, hash_sandi(sandi), "ya", 0, "",
-                   _sekarang().isoformat(timespec="seconds")], value_input_option="RAW")
+    isi = {"username": username, "nama": nama.strip(), "peran": peran, "password_hash": hash_sandi(sandi),
+           "aktif": "ya", "gagal": 0, "terkunci_hingga": "",
+           "dibuat": _sekarang().isoformat(timespec="seconds"), "marketing": marketing.strip()}
+    header = ws.row_values(1)
+    ws.append_row([isi.get(k, "") for k in header], value_input_option="RAW")
 
 
 def ganti_sandi(ws, username, sandi_baru):
