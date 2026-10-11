@@ -6,7 +6,8 @@ import streamlit as st
 from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
-                  masuk, tambah_pengguna, ws_pengguna)
+                  masuk, tambah_pengguna, ubah_nomor_wa, ws_pengguna)
+from wa import normalisasi_nomor, samarkan
 from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, info_kontak, tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
 from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
@@ -133,6 +134,12 @@ def pindah_tahap_cb(id_deal):
 
 
 @st.cache_data(ttl=300)
+def muat_no_wa():
+    ws = sambung_pengguna()
+    return {} if ws is None else {str(u["username"]): str(u.get("no_wa", "")) for u in baca(ws)}
+
+
+@st.cache_data(ttl=300)
 def muat_user_aktif():
     ws = sambung_pengguna()
     if ws is None:
@@ -227,6 +234,23 @@ with st.sidebar:
                             st.error(f"Gagal menyimpan: {e}")
                         else:
                             st.success("Kata sandi diganti.")
+        with st.expander("Nomor WhatsApp pengingat"):
+            tersimpan = muat_no_wa().get(pengguna["username"], "")
+            st.caption(f"Tersimpan: {samarkan(tersimpan)}" if tersimpan else "Belum ada nomor tersimpan.")
+            with st.form("form_no_wa"):
+                nomor_baru = st.text_input("Nomor WhatsApp (contoh: 0812xxxxxxx)")
+                if st.form_submit_button("Simpan nomor"):
+                    try:
+                        ubah_nomor_wa(ws_p, pengguna["username"], nomor_baru)
+                    except ValueError as e:
+                        st.error(str(e))
+                    except Exception as e:
+                        st.error(f"Gagal menyimpan: {e}")
+                    else:
+                        muat_no_wa.clear()
+                        st.session_state["pesan"] = "Nomor WhatsApp tersimpan." if nomor_baru.strip() else "Nomor WhatsApp dihapus."
+                        st.rerun()
+            st.caption("Kosongkan lalu simpan untuk berhenti menerima pengingat.")
         if st.button("Keluar"):
             st.session_state.clear()
             st.rerun()
@@ -717,7 +741,9 @@ if len(tabs) > 5:  # tab khusus admin
             users = pd.DataFrame(baca(ws_p))
             if "marketing" not in users.columns:
                 users["marketing"] = ""
-            st.dataframe(users[["username", "nama", "peran", "marketing", "aktif", "gagal", "terkunci_hingga", "dibuat"]],
+            if "no_wa" not in users.columns:
+                users["no_wa"] = ""
+            st.dataframe(users[["username", "nama", "peran", "marketing", "no_wa", "aktif", "gagal", "terkunci_hingga", "dibuat"]],
                          hide_index=True, width="stretch")
 
             st.markdown("**Tambah pengguna**")
@@ -728,10 +754,11 @@ if len(tabs) > 5:  # tab khusus admin
                 r = c3.selectbox("Peran", PERAN, index=1)
                 mk_u = st.selectbox("Marketing (wajib untuk non-admin, agar bisa melihat customernya)",
                                     [""] + sorted(x for x in df_semua["marketing"].unique() if x))
+                no_wa_u = st.text_input("Nomor WhatsApp pengingat (opsional, contoh: 0812xxxxxxx)")
                 s = st.text_input("Kata sandi awal (minimal 8 karakter)", type="password")
                 if st.form_submit_button("Tambah pengguna"):
                     try:
-                        tambah_pengguna(ws_p, u, n, r, s, mk_u)
+                        tambah_pengguna(ws_p, u, n, r, s, mk_u, no_wa_u)
                     except ValueError as e:
                         st.error(str(e))
                     except Exception as e:
@@ -753,6 +780,8 @@ if len(tabs) > 5:  # tab khusus admin
                 if mk_awal not in opsi_mkb:
                     opsi_mkb.append(mk_awal)
                 mk_b = st.selectbox("Marketing", opsi_mkb, index=opsi_mkb.index(mk_awal))
+                no_wa_b = st.text_input("Nomor WhatsApp pengingat (kosongkan untuk menghapus)",
+                                        value=str(kini.get("no_wa", "")))
                 buka = st.checkbox("Buka kunci akun (hapus hitungan salah sandi)")
                 sandi_b = st.text_input("Kata sandi baru (kosongkan jika tidak diganti)", type="password")
                 if st.form_submit_button("Simpan perubahan"):
@@ -762,7 +791,8 @@ if len(tabs) > 5:  # tab khusus admin
                         try:
                             if sandi_b:
                                 cek_kekuatan(sandi_b)
-                            isi = {"peran": peran_b, "aktif": "ya" if aktif_b else "tidak", "marketing": mk_b}
+                            isi = {"peran": peran_b, "aktif": "ya" if aktif_b else "tidak", "marketing": mk_b,
+                                   "no_wa": normalisasi_nomor(no_wa_b)}
                             if buka:
                                 isi.update({"gagal": 0, "terkunci_hingga": ""})
                             edit_kolom(ws_p, [pilih], isi, kolom_kunci="username")

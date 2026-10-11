@@ -8,8 +8,9 @@ from datetime import datetime, timedelta, timezone
 
 import gspread
 from sheets_io import _huruf, edit_kolom
+from wa import normalisasi_nomor
 
-KOLOM = ["username", "nama", "peran", "password_hash", "aktif", "gagal", "terkunci_hingga", "dibuat", "marketing"]
+KOLOM = ["username", "nama", "peran", "password_hash", "aktif", "gagal", "terkunci_hingga", "dibuat", "marketing", "no_wa"]
 PERAN = ["admin", "staf", "lihat"]  # admin: semua + kelola pengguna | staf: lihat & ubah | lihat: baca saja
 MAKS_GAGAL = 5      # salah sandi berturut-turut sebelum akun dikunci
 KUNCI_MENIT = 15
@@ -116,18 +117,19 @@ def masuk(ws, username, sandi):
     return None, "Username atau kata sandi salah."
 
 
-def tambah_pengguna(ws, username, nama, peran, sandi, marketing=""):
+def tambah_pengguna(ws, username, nama, peran, sandi, marketing="", no_wa=""):
     username = username.strip().lower()
     if not re.fullmatch(r"[a-z0-9._-]{3,30}", username):
         raise ValueError("Username 3-30 karakter: huruf kecil, angka, titik, garis bawah, atau strip.")
     if peran not in PERAN:
         raise ValueError("Peran tidak valid.")
     cek_kekuatan(sandi)
+    nomor = normalisasi_nomor(no_wa)
     if username in [str(u).strip().lower() for u in ws.col_values(1)[1:]]:
         raise ValueError("Username sudah dipakai.")
     isi = {"username": username, "nama": nama.strip(), "peran": peran, "password_hash": hash_sandi(sandi),
            "aktif": "ya", "gagal": 0, "terkunci_hingga": "",
-           "dibuat": _sekarang().isoformat(timespec="seconds"), "marketing": marketing.strip()}
+           "dibuat": _sekarang().isoformat(timespec="seconds"), "marketing": marketing.strip(), "no_wa": nomor}
     header = ws.row_values(1)
     ws.append_row([isi.get(k, "") for k in header], value_input_option="RAW")
 
@@ -143,3 +145,8 @@ def ganti_sandi_sendiri(ws, username, lama, baru):
     if p is None:
         raise ValueError("Kata sandi lama salah.")
     ganti_sandi(ws, username, baru)
+
+
+def ubah_nomor_wa(ws, username, nomor):
+    """Simpan nomor WhatsApp pengingat (format dirapikan jadi 62xxxx). Kosong = hentikan pengingat."""
+    edit_kolom(ws, [username], {"no_wa": normalisasi_nomor(nomor)}, kolom_kunci="username")
