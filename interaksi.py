@@ -73,3 +73,44 @@ def ubah_interaksi(ws, id_interaksi, isi, oleh):
         except ValueError:
             raise ValueError("Tanggal tidak valid.")
     edit_kolom(ws, [str(id_interaksi)], {**isi, "diubah_oleh": oleh, "diubah_pada": _sekarang()})
+
+
+# ---- saran isian (autocomplete) agar penulisan nama PIC / jabatan seragam ----
+def _rapi(x):
+    return " ".join(str(x).split())
+
+
+def _norm(x):
+    return _rapi(x).lower()
+
+
+def opsi_unik(nilai, prioritas=()):
+    """Daftar nilai unik untuk pilihan. Varian huruf besar/kecil dan spasi ganda digabung menjadi satu
+    (ejaan yang paling sering dipakai). Nilai yang ada di `prioritas` ditaruh paling atas."""
+    ejaan = {}
+    for v in nilai:
+        r = _rapi(v)
+        if r:
+            d = ejaan.setdefault(r.lower(), {})
+            d[r] = d.get(r, 0) + 1
+    # ejaan terpilih: yang paling sering dipakai; bila sama, pilih yang huruf besar-kecilnya campuran ('Sari')
+    utama = {k: max(d.items(), key=lambda kv: (kv[1], kv[0] != kv[0].lower() and kv[0] != kv[0].upper(), kv[0]))[0]
+             for k, d in ejaan.items()}
+    jumlah = {k: sum(d.values()) for k, d in ejaan.items()}
+    pri = {_norm(p) for p in prioritas if _rapi(p)}
+    return [utama[k] for k in sorted(ejaan, key=lambda k: (k not in pri, -jumlah[k], k))]
+
+
+def kanonik(teks, opsi):
+    """Samakan ejaan dengan pilihan yang sudah ada (abaikan huruf besar/kecil dan spasi ganda)."""
+    r = _rapi("" if teks is None else teks)
+    return next((o for o in opsi if _norm(o) == r.lower()), r)
+
+
+def jabatan_terakhir(pasangan, nama_pic):
+    """Jabatan yang terakhir dicatat untuk PIC ini. `pasangan`: (nama_pic, jabatan_pic), terbaru dulu."""
+    k = _norm(nama_pic)
+    for nama, jabatan in pasangan:
+        if _norm(nama) == k and _rapi(jabatan):
+            return _rapi(jabatan)
+    return ""

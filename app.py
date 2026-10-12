@@ -8,7 +8,8 @@ from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
                   masuk, tambah_pengguna, ubah_nomor_wa, ws_pengguna)
 from wa import normalisasi_nomor, samarkan
-from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, info_kontak, tambah_interaksi, ubah_interaksi, ws_interaksi
+from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, info_kontak, jabatan_terakhir, kanonik, opsi_unik
+from interaksi import tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
 from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
 from tugas import baca as baca_tugas
@@ -342,6 +343,10 @@ with tab1:
         serumpun_df = df[df["nama_customer"].map(kunci_nama) == kunci_r]
         inter = muat_interaksi()
         riwayat = inter[inter["kunci"] == kunci_r]
+        # saran isian: hanya dari catatan customer yang boleh dilihat akun ini; milik customer ini ditaruh di atas
+        inter_ok = inter[inter["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+        opsi_pic = opsi_unik(inter_ok["nama_pic"], riwayat["nama_pic"])
+        opsi_jab = opsi_unik(inter_ok["jabatan_pic"], riwayat["jabatan_pic"])
         if riwayat.empty:
             st.caption("Belum ada interaksi tercatat untuk customer ini.")
         semua_inter = st.checkbox(f"Tampilkan semua ({len(riwayat)})", key="semua_inter") \
@@ -359,16 +364,24 @@ with tab1:
             with st.expander("Catat interaksi baru"):
                 ids_site = serumpun_df["id"].tolist()
                 nama_site = dict(zip(serumpun_df["id"], serumpun_df["nama_jobsite"]))
-                with st.form(f"inter_{st.session_state.get('n_inter', 0)}"):
+                n_i = st.session_state.get("n_inter", 0)
+                pic_n = st.selectbox("Nama PIC customer", opsi_pic, index=None, accept_new_options=True,
+                                     placeholder="Ketik untuk mencari, atau tulis nama baru",
+                                     key=f"pic_n_{r['id']}_{n_i}")
+                jab0 = kanonik(jabatan_terakhir(zip(riwayat["nama_pic"], riwayat["jabatan_pic"]), pic_n),
+                               opsi_jab) if pic_n else ""
+                pic_j = st.selectbox("Jabatan PIC", opsi_jab, accept_new_options=True,
+                                     index=opsi_jab.index(jab0) if jab0 in opsi_jab else None,
+                                     placeholder="Ketik untuk mencari, atau tulis jabatan baru",
+                                     key=f"pic_j_{r['id']}_{n_i}_{pic_n or ''}")
+                st.caption("Pilihan diambil dari data yang pernah dicatat. Nama atau jabatan baru bisa langsung diketik.")
+                with st.form(f"inter_{n_i}"):
                     a1, a2, a3 = st.columns(3)
                     tgl_i = a1.date_input("Tanggal", value=hari_ini())
                     jenis = a2.selectbox("Jenis", JENIS)
                     site = a3.selectbox("Jobsite", ids_site, index=ids_site.index(r["id"]),
                                         format_func=lambda i: nama_site[i])
-                    p1, p2, p3 = st.columns(3)
-                    pic_n = p1.text_input("Nama PIC customer")
-                    pic_j = p2.text_input("Jabatan PIC")
-                    lokasi_i = p3.text_input("Lokasi interaksi")
+                    lokasi_i = st.text_input("Lokasi interaksi")
                     ringkasan = st.text_area("Ringkasan")
                     hasil = st.text_input("Hasil / tindak lanjut (opsional)")
                     if st.form_submit_button("Simpan interaksi"):
@@ -377,7 +390,8 @@ with tab1:
                                 "tanggal": tgl_i.isoformat(), "id_pelanggan": site,
                                 "nama_customer": r["nama_customer"], "jenis": jenis,
                                 "ringkasan": ringkasan.strip(), "hasil": hasil.strip(),
-                                "nama_pic": pic_n.strip(), "jabatan_pic": pic_j.strip(), "lokasi": lokasi_i.strip(),
+                                "nama_pic": kanonik(pic_n, opsi_pic), "jabatan_pic": kanonik(pic_j, opsi_jab),
+                                "lokasi": " ".join(lokasi_i.split()),
                                 "dicatat_oleh": pengguna["username"]})
                         except ValueError as e:
                             st.error(str(e))
@@ -419,15 +433,21 @@ with tab1:
                         ringkasan_e = st.text_area("Ringkasan", value=it_e["ringkasan"])
                         hasil_e = st.text_input("Hasil / tindak lanjut (opsional)", value=it_e["hasil"])
                         w1, w2, w3 = st.columns(3)
-                        pic_n_e = w1.text_input("Nama PIC customer", value=it_e["nama_pic"])
-                        pic_j_e = w2.text_input("Jabatan PIC", value=it_e["jabatan_pic"])
+                        nama_k = kanonik(it_e["nama_pic"], opsi_pic)
+                        pic_n_e = w1.selectbox("Nama PIC customer", opsi_pic, accept_new_options=True,
+                                               index=opsi_pic.index(nama_k) if nama_k in opsi_pic else None,
+                                               placeholder="Ketik atau pilih", key=f"pic_n_e_{id_pilih}")
+                        jab_k = kanonik(it_e["jabatan_pic"], opsi_jab)
+                        pic_j_e = w2.selectbox("Jabatan PIC", opsi_jab, accept_new_options=True,
+                                               index=opsi_jab.index(jab_k) if jab_k in opsi_jab else None,
+                                               placeholder="Ketik atau pilih", key=f"pic_j_e_{id_pilih}")
                         lokasi_e = w3.text_input("Lokasi interaksi", value=it_e["lokasi"])
                         if st.form_submit_button("Simpan perubahan"):
                             try:
                                 ubah_interaksi(ws_i, id_pilih, {"tanggal": tgl_e.isoformat(), "jenis": jenis_e,
                                                                 "ringkasan": ringkasan_e.strip(),
-                                                                "hasil": hasil_e.strip(), "nama_pic": pic_n_e.strip(),
-                                                                "jabatan_pic": pic_j_e.strip(), "lokasi": lokasi_e.strip()},
+                                                                "hasil": hasil_e.strip(), "nama_pic": kanonik(pic_n_e, opsi_pic),
+                                                                "jabatan_pic": kanonik(pic_j_e, opsi_jab), "lokasi": lokasi_e.strip()},
                                           pengguna["username"])
                             except ValueError as e:
                                 st.error(str(e))
