@@ -3,7 +3,7 @@ name: Pengingat tugas WhatsApp
 
 on:
   schedule:
-    - cron: "30 0 * * 1-6"   # 07.30 WIB, Senin-Sabtu (GitHub memakai zona waktu UTC)
+    - cron: "30 0 * * *"   # 07.30 WIB, setiap hari Senin-Minggu
   workflow_dispatch:
     inputs:
       uji:
