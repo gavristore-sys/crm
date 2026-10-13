@@ -349,15 +349,19 @@ with tab1:
         opsi_jab = opsi_unik(inter_ok["jabatan_pic"], riwayat["jabatan_pic"])
         if riwayat.empty:
             st.caption("Belum ada interaksi tercatat untuk customer ini.")
-        semua_inter = st.checkbox(f"Tampilkan semua ({len(riwayat)})", key="semua_inter") \
-            if len(riwayat) > 10 else False
-        for _, it in (riwayat if semua_inter else riwayat.head(10)).iterrows():
-            st.markdown(f"**{it['tanggal']}** · {it['jenis']} · {it['dicatat_oleh']}")
-            info = info_kontak(it["nama_pic"], it["jabatan_pic"], it["lokasi"])
-            if info:
-                st.caption(info)
-            st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else "")
-                     + (f"  \n*(diubah oleh {it['diubah_oleh']}, {it['diubah_pada'][:10]})*" if it["diubah_oleh"] else ""))
+        else:
+            ter = riwayat.iloc[0]
+            st.caption(f"Terakhir: {ter['tanggal']} · {ter['jenis']} · {ter['dicatat_oleh']}")
+            with st.expander(f"Lihat riwayat interaksi ({len(riwayat)})", expanded=False):
+                semua_inter = st.checkbox(f"Tampilkan semua ({len(riwayat)})", key="semua_inter") \
+                    if len(riwayat) > 10 else False
+                for _, it in (riwayat if semua_inter else riwayat.head(10)).iterrows():
+                    st.markdown(f"**{it['tanggal']}** · {it['jenis']} · {it['dicatat_oleh']}")
+                    info = info_kontak(it["nama_pic"], it["jabatan_pic"], it["lokasi"])
+                    if info:
+                        st.caption(info)
+                    st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else "")
+                             + (f"  \n*(diubah oleh {it['diubah_oleh']}, {it['diubah_pada'][:10]})*" if it["diubah_oleh"] else ""))
 
         ws_i = sambung_interaksi()
         if bisa_ubah and ws_i is not None:
