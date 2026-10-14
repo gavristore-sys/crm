@@ -53,6 +53,7 @@ def tambah_keluhan(ws, rec):
         date.fromisoformat(tanggal)
     except ValueError:
         raise ValueError("Tanggal tidak valid.")
+    pastikan_kolom(ws, KOLOM)  # tab lama / objek sheet yang tersimpan di cache bisa belum punya kolom baru
     header = ws.row_values(1)
     ids = ws.col_values(header.index("id") + 1)[1:]
     nomor = max((int(i) for i in ids if str(i).isdigit()), default=0) + 1
@@ -92,4 +93,5 @@ def ubah_keluhan(ws, id_keluhan, isi, oleh, perkembangan_lama=""):
         baris = f"{hari_ini().isoformat()} · {oleh}: {' '.join(catatan.split())}"
         nilai["perkembangan"] = (str(perkembangan_lama).rstrip() + "\n" if str(perkembangan_lama).strip() else "") + baris
     nilai.update({"diubah_oleh": oleh, "diubah_pada": sekarang().isoformat(timespec="seconds")})
+    pastikan_kolom(ws, KOLOM)
     edit_kolom(ws, [str(id_keluhan)], nilai)

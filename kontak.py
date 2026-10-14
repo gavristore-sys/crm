@@ -139,6 +139,7 @@ def tambah_kontak(ws, rec):
         if (kunci_nama(k.get("nama_customer", "")) == kc and _rapi(k.get("nama_pic", "")).lower() == nama.lower()
                 and str(k.get("aktif", "")).strip().lower() != "tidak"):
             raise ValueError(f"{nama} sudah ada di buku kontak customer ini. Gunakan 'Ubah kontak'.")
+    pastikan_kolom(ws, KOLOM)  # tab lama / objek sheet yang tersimpan di cache bisa belum punya kolom baru
     header = ws.row_values(1)
     ids = ws.col_values(header.index("id") + 1)[1:]
     nomor = max((int(i) for i in ids if str(i).isdigit()), default=0) + 1
@@ -175,4 +176,5 @@ def ubah_kontak(ws, id_kontak, isi, oleh, pemilik=""):
     if "aktif" in isi and isi["aktif"] not in ("ya", "tidak"):
         raise ValueError("Nilai aktif harus 'ya' atau 'tidak'.")
     nilai.update({"diubah_oleh": oleh, "diubah_pada": sekarang().isoformat(timespec="seconds")})
+    pastikan_kolom(ws, KOLOM)
     edit_kolom(ws, [str(id_kontak)], nilai)
