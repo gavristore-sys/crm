@@ -17,7 +17,7 @@ from deal import KOLOM as KOLOM_DEAL, TAHAP, TERTUTUP, tambah_deal, ubah_deal, w
 from deal import baca as baca_deal
 from kontak import KOLOM as KOLOM_KONTAK, link_telp, link_wa, tambah_kontak, tampil_nomor, ubah_kontak, ws_kontak
 from kontak import baca as baca_kontak
-from keluhan import KATEGORI, PRIORITAS, STATUS, TERBUKA, tambah_keluhan, ubah_keluhan, umur_hari, ws_keluhan
+from keluhan import KATEGORI, PRIORITAS, STATUS as STATUS_KELUHAN, TERBUKA, tambah_keluhan, ubah_keluhan, umur_hari, ws_keluhan
 from keluhan import KOLOM as KOLOM_KELUHAN
 from keluhan import baca as baca_keluhan
 
@@ -413,7 +413,7 @@ def panel_ubah_keluhan(kl, kp):
         judul_e = st.text_input("Judul", value=k["judul"])
         uraian_e = st.text_area("Uraian", value=k["uraian"], height=100)
         c1, c2, c3 = st.columns(3)
-        status_e = c1.selectbox("Status", STATUS, index=_idx(STATUS, k["status"]))
+        status_e = c1.selectbox("Status", STATUS_KELUHAN, index=_idx(STATUS_KELUHAN, k["status"]))
         prio_e = c2.selectbox("Prioritas", PRIORITAS, index=_idx(PRIORITAS, k["prioritas"], 1))
         pj_e = c3.selectbox("Penanggung jawab", opsi_user, index=_idx(opsi_user, k["penanggung_jawab"]))
         kat_e = st.selectbox("Kategori", KATEGORI, index=_idx(KATEGORI, k["kategori"]))
@@ -1365,7 +1365,7 @@ with tab_keluhan:
         m3.metric("Terbuka > 7 hari", int((umur_a > 7).sum()))
 
         f1, f2, f3 = st.columns([2, 2, 2])
-        pilih_status = f1.multiselect("Status", STATUS, default=list(TERBUKA))
+        pilih_status = f1.multiselect("Status", STATUS_KELUHAN, default=list(TERBUKA))
         pilih_kat = f2.multiselect("Kategori", KATEGORI)
         saya_k = f3.checkbox("Hanya tanggung jawab saya")
         v = kl_a[kl_a["status"].isin(pilih_status)] if pilih_status else kl_a
