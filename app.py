@@ -280,9 +280,9 @@ b.metric("Jobsite / cabang", len(df))
 c.metric("Grup", len(grup))
 d.metric("Total plafon", rp(cust["plafon"].sum()))
 
-nama_tab = ["Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Pipeline"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+nama_tab = ["Catat cepat", "Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Pipeline"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
 tabs = st.tabs(nama_tab)
-tab1, tab2, tab3, tab_tugas, tab_pipeline = tabs[:5]
+tab_cepat, tab1, tab2, tab3, tab_tugas, tab_pipeline = tabs[:6]
 
 with tab1:
     k1, k2, k3, k5, k6, k4 = st.columns([3, 2, 2, 2, 2, 1])
@@ -757,8 +757,8 @@ with tab3:
                         st.session_state["pesan"] = f"Pelanggan ditambahkan (kode {kode_baru})."
                         st.rerun()
 
-if len(tabs) > 5:  # tab khusus admin
-    with tabs[5]:
+if len(tabs) > 6:  # tab khusus admin
+    with tabs[6]:
         if ws_p is None:
             st.info("Manajemen pengguna aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
@@ -955,3 +955,115 @@ with tab_pipeline:
                                  disabled=not bisa_ubah, on_change=pindah_tahap_cb, args=(d_["id"],))
             if not semua_k and len(g) > 10:
                 kol.caption(f"+{len(g) - 10} lainnya")
+
+
+# ---------------- Catat cepat (layar ringkas untuk ponsel) ----------------
+def _cepat_pill():  # memilih dari tombol "sering dikunjungi" mengosongkan pencarian
+    st.session_state[f"cepat_sel_{st.session_state.get('n_cepat', 0)}"] = None
+
+
+def _cepat_sel():  # memilih dari pencarian mengosongkan tombol
+    st.session_state[f"cepat_pill_{st.session_state.get('n_cepat', 0)}"] = None
+
+
+with tab_cepat:
+    ws_ic = sambung_interaksi()
+    if "pesan_cepat" in st.session_state:
+        st.success(st.session_state.pop("pesan_cepat"))
+    if not bisa_ubah:
+        st.info("Peran Anda hanya dapat melihat data, jadi tidak dapat mencatat interaksi.")
+    elif ws_ic is None:
+        st.info("Mode lokal: pencatatan interaksi aktif setelah aplikasi terhubung ke Google Sheets.")
+    elif df.empty:
+        st.info("Belum ada pelanggan yang dapat Anda lihat.")
+    else:
+        n_c = st.session_state.get("n_cepat", 0)
+        kunci_df = df["nama_customer"].map(kunci_nama)
+        pel = df.assign(kunci=kunci_df).groupby("kunci", as_index=False).agg(nama=("nama_customer", "first"))
+        inter_c = muat_interaksi()
+        inter_c = inter_c[inter_c["kunci"].isin(set(kunci_df))]  # hanya customer yang boleh dilihat
+        milik = inter_c[inter_c["dicatat_oleh"] == pengguna["username"]]
+        pel["saya"] = pel["kunci"].map(milik.groupby("kunci").size()).fillna(0).astype(int)
+        pel["total"] = pel["kunci"].map(inter_c.groupby("kunci").size()).fillna(0).astype(int)
+        pel["terakhir"] = pel["kunci"].map(inter_c.groupby("kunci")["tanggal"].max()).fillna("")
+        # paling sering Anda catat di atas; seri -> paling banyak dicatat siapa pun -> paling baru -> abjad
+        pel = pel.sort_values(["saya", "total", "terakhir", "nama"], ascending=[False, False, False, True])
+        nama_k = dict(zip(pel["kunci"], pel["nama"]))
+        etiket = {k: nama_k[k] + (f" · {s}×" if s else "") for k, s in zip(pel["kunci"], pel["saya"])}
+
+        sering = pel[pel["saya"] > 0]["kunci"].head(6).tolist()
+        if sering:
+            pil = st.pills("Sering dikunjungi", sering, selection_mode="single", format_func=lambda k: nama_k[k],
+                           key=f"cepat_pill_{n_c}", on_change=_cepat_pill)
+        else:
+            pil = None
+            st.caption("Pelanggan yang sering Anda catat akan muncul di sini sebagai tombol pintas.")
+        sel = st.selectbox("Pelanggan", pel["kunci"].tolist(), index=None, format_func=lambda k: etiket[k],
+                           placeholder="Ketik untuk mencari pelanggan", key=f"cepat_sel_{n_c}", on_change=_cepat_sel)
+        kunci_p = sel or pil
+
+        if not kunci_p:
+            st.caption("Pilih pelanggan untuk mulai mencatat.")
+        else:
+            sites = df[kunci_df == kunci_p]
+            riw_c = inter_c[inter_c["kunci"] == kunci_p]
+            nama_c = sites["nama_customer"].iloc[0]
+            st.markdown(f"**{nama_c}**")
+            if riw_c.empty:
+                st.caption("Belum ada interaksi tercatat untuk customer ini.")
+            else:
+                t_ = riw_c.iloc[0]
+                ket = info_kontak(t_["nama_pic"], t_["jabatan_pic"], t_["lokasi"])
+                st.caption(f"Terakhir: {t_['tanggal']} · {t_['jenis']} · {t_['dicatat_oleh']}" + (f" · {ket}" if ket else ""))
+
+            ids_s = sites["id"].tolist()
+            nama_s = dict(zip(sites["id"], sites["nama_jobsite"]))
+            if len(ids_s) > 1:
+                awal_s = next((i for i in riw_c["id_pelanggan"] if i in ids_s), ids_s[0])
+                site_c = st.selectbox("Jobsite", ids_s, index=ids_s.index(awal_s), format_func=lambda i: nama_s[i],
+                                      key=f"cepat_site_{n_c}_{kunci_p}")
+            else:
+                site_c = ids_s[0]
+
+            opsi_pic_c = opsi_unik(inter_c["nama_pic"], riw_c["nama_pic"])
+            opsi_jab_c = opsi_unik(inter_c["jabatan_pic"], riw_c["jabatan_pic"])
+            pic_c = st.selectbox("Nama PIC customer", opsi_pic_c, index=None, accept_new_options=True,
+                                 placeholder="Ketik atau pilih nama PIC", key=f"cepat_pic_{n_c}_{kunci_p}")
+            jab0 = kanonik(jabatan_terakhir(zip(riw_c["nama_pic"], riw_c["jabatan_pic"]), pic_c),
+                           opsi_jab_c) if pic_c else ""
+            jab_c = st.selectbox("Jabatan PIC", opsi_jab_c, accept_new_options=True,
+                                 index=opsi_jab_c.index(jab0) if jab0 in opsi_jab_c else None,
+                                 placeholder="Ketik atau pilih jabatan", key=f"cepat_jab_{n_c}_{kunci_p}_{pic_c or ''}")
+
+            with st.form(f"cepat_form_{n_c}"):
+                f1, f2 = st.columns(2)
+                jenis_c = f1.selectbox("Jenis", JENIS, index=JENIS.index("Kunjungan"))
+                tgl_c = f2.date_input("Tanggal", value=hari_ini())
+                lokasi_c = st.text_input("Lokasi")
+                ringkasan_c = st.text_area("Ringkasan", height=100)
+                hasil_c = st.text_input("Hasil / tindak lanjut (opsional)")
+                if st.form_submit_button("Simpan interaksi", type="primary"):
+                    try:
+                        tambah_interaksi(ws_ic, {
+                            "tanggal": tgl_c.isoformat(), "id_pelanggan": site_c, "nama_customer": nama_c,
+                            "jenis": jenis_c, "nama_pic": kanonik(pic_c, opsi_pic_c),
+                            "jabatan_pic": kanonik(jab_c, opsi_jab_c), "lokasi": " ".join(lokasi_c.split()),
+                            "ringkasan": ringkasan_c.strip(), "hasil": hasil_c.strip(),
+                            "dicatat_oleh": pengguna["username"]})
+                    except ValueError as e:
+                        st.error(str(e))
+                    except Exception as e:
+                        st.error(f"Gagal menyimpan: {e}")
+                    else:
+                        pesan_c = f"Tersimpan: {jenis_c} dengan {nama_c}."
+                        try:  # 'terakhir dihubungi' di semua jobsite customer ini ikut maju bila tanggalnya lebih baru
+                            terbaru = max([x for x in sites["terakhir_dihubungi"] if x] + [""])
+                            if tgl_c.isoformat() > terbaru:
+                                edit_kolom(sambung(), ids_s, {"terakhir_dihubungi": tgl_c.isoformat()})
+                        except Exception as e:
+                            pesan_c += f" Namun gagal memperbarui 'terakhir dihubungi': {e}"
+                        muat.clear()
+                        muat_interaksi.clear()
+                        st.session_state["n_cepat"] = n_c + 1
+                        st.session_state["pesan_cepat"] = pesan_c
+                        st.rerun()
