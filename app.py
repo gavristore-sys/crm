@@ -15,7 +15,8 @@ from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ubah
 from tugas import baca as baca_tugas
 from deal import KOLOM as KOLOM_DEAL, TAHAP, TERTUTUP, tambah_deal, ubah_deal, ws_deal
 from deal import baca as baca_deal
-from kontak import KOLOM as KOLOM_KONTAK, link_telp, link_wa, tambah_kontak, tampil_nomor, ubah_kontak, ws_kontak
+from kontak import KOLOM as KOLOM_KONTAK, BEBERAPA, CAKUPAN, GRUP, SATU, berlaku, daftar_customer, link_telp, link_wa
+from kontak import tambah_kontak, tampil_nomor, ubah_kontak, uraikan_cakupan, ws_kontak
 from kontak import baca as baca_kontak
 from keluhan import KATEGORI, PRIORITAS, STATUS as STATUS_KELUHAN, TERBUKA, tambah_keluhan, ubah_keluhan, umur_hari, ws_keluhan
 from keluhan import KOLOM as KOLOM_KELUHAN
@@ -336,6 +337,48 @@ def _idx(daftar, nilai, bawaan=0):
     return daftar.index(nilai) if nilai in daftar else bawaan
 
 
+def kontak_berlaku(kunci_c, sites):
+    """Kontak (semua status) yang tampil di customer ini: dicatat di sini, atau menangani grup / beberapa customer
+    yang mencakup customer ini. sites = baris Pelanggan (jobsite) customer ini."""
+    kt = muat_kontak()
+    grup_c = {str(g).strip() for g in sites["kd_group"] if str(g).strip()}
+    mask = pd.Series([berlaku(k, kunci_c, grup_c) for _, k in kt.iterrows()], index=kt.index, dtype=bool)
+    return kt[mask]
+
+
+def pilih_cakupan(kunci_w, nama_c, sites, awal=SATU, kd_awal="", lain_awal=()):
+    """Pilihan 'PIC ini menangani': satu customer / beberapa customer / semua customer di satu grup.
+    Dipakai di luar st.form supaya isian lanjutannya langsung muncul. Mengembalikan (cakupan, kd_group, list customer lain)."""
+    grup_opsi = sorted({str(g).strip() for g in sites["kd_group"] if str(g).strip()})
+    cak = st.radio("PIC ini menangani", CAKUPAN, index=_idx(CAKUPAN, awal), key=f"cak_{kunci_w}",
+                   captions=["Hanya customer ini", "Customer ini dan beberapa customer lain yang Anda pilih",
+                             "Semua customer yang ada dalam grup yang sama"])
+    kd, lain = "", []
+    if cak == BEBERAPA:
+        unik = {}
+        for n in df["nama_customer"]:
+            if kunci_nama(n) != kunci_nama(nama_c):
+                unik.setdefault(kunci_nama(n), n)
+        semua = sorted(unik.values())
+        awal_k = {kunci_nama(x) for x in lain_awal}
+        lain = st.multiselect("Customer lain yang ditangani", semua, default=[n for n in semua if kunci_nama(n) in awal_k],
+                              placeholder="Ketik untuk mencari customer", key=f"lain_{kunci_w}")
+    elif cak == GRUP:
+        if kd_awal and kd_awal not in grup_opsi:
+            grup_opsi.append(kd_awal)
+        if not grup_opsi:
+            st.warning("Customer ini belum punya kode grup, jadi pilihan grup belum bisa dipakai.")
+        else:
+            if len(grup_opsi) == 1:
+                kd = grup_opsi[0]
+            else:
+                kd = st.selectbox("Grup yang ditangani", grup_opsi, index=_idx(grup_opsi, kd_awal),
+                                  key=f"grup_{kunci_w}")
+            n = df[df["kd_group"].astype(str).str.strip() == kd]["nama_customer"].map(kunci_nama).nunique()
+            st.caption(f"Kontak ini akan tampil di semua customer pada grup {kd} ({n} customer).")
+    return cak, kd, lain
+
+
 def kartu_keluhan(k):
     warna = {"Tinggi": "red", "Sedang": "orange"}.get(k["prioritas"], "gray")
     u = umur_hari(k["tanggal"])
@@ -354,8 +397,8 @@ def form_keluhan_baru(nama_c, sites, riwayat, kp):
     """Form keluhan baru untuk satu customer. sites = baris Pelanggan (jobsite) customer itu."""
     ws_l = sambung_keluhan()
     n_l = st.session_state.get("n_keluhan", 0)
-    kt = muat_kontak()
-    kt = kt[(kt["kunci"] == kunci_nama(nama_c)) & (kt["aktif"].str.strip().str.lower() != "tidak")]
+    kt = kontak_berlaku(kunci_nama(nama_c), sites)
+    kt = kt[kt["aktif"].str.strip().str.lower() != "tidak"]
     opsi_pic = opsi_unik(list(kt["nama_pic"]) + list(riwayat["nama_pic"]), prioritas=list(kt["nama_pic"]))
     banyak = len(sites) > 1
     ids_s = ([""] if banyak else []) + sites["id"].tolist()
@@ -469,14 +512,14 @@ def bagian_keluhan(kunci_c, nama_c, sites, riwayat, kp):
                 panel_ubah_keluhan(kl, kp)
 
 
-def bagian_kontak(kunci_c, nama_c, riwayat, kp):
-    """Buku kontak PIC satu customer, dengan tombol sekali klik ke WhatsApp."""
+def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
+    """Buku kontak PIC satu customer (termasuk PIC yang menangani grup / beberapa customer, termasuk customer ini),
+    dengan tombol sekali klik ke WhatsApp."""
     ws_k = sambung_kontak()
     if ws_k is None:
         st.caption("Mode lokal: buku kontak aktif setelah aplikasi terhubung ke Google Sheets.")
         return
-    kt = muat_kontak()
-    kt = kt[kt["kunci"] == kunci_c]
+    kt = kontak_berlaku(kunci_c, sites)
     aktif = kt[kt["aktif"].str.strip().str.lower() != "tidak"]
     st.markdown(f"**Kontak PIC ({len(aktif)})**")
     if aktif.empty:
@@ -488,6 +531,11 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp):
         teks += f"  \n{nomor}" if nomor else "  \n:gray[belum ada nomor HP]"
         if k["catatan"]:
             teks += f"  \n:gray[{k['catatan']}]"
+        cakupan_txt = uraikan_cakupan(k)
+        if cakupan_txt:
+            teks += f"  \n:gray[{cakupan_txt}]"
+        if k["kunci"] != kunci_c:
+            teks += f"  \n:gray[Dicatat di customer {k['nama_customer']}]"
         c1.markdown(teks)
         if nomor:
             c2.link_button("💬 WhatsApp", link_wa(k["no_hp"]), help=f"Buka WhatsApp ke {k['nama_pic']}")
@@ -512,6 +560,7 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp):
                        opsi_jab) if nama_n else ""
         jab_n = st.selectbox("Jabatan", opsi_jab, index=_idx(opsi_jab, jab0, None), accept_new_options=True,
                              placeholder="Ketik atau pilih jabatan", key=f"kt_jab_{kp}_{n_k}_{nama_n or ''}")
+        cak_n, kd_n, lain_n = pilih_cakupan(f"n_{kp}_{n_k}", nama_c, sites)
         with st.form(f"kt_baru_{kp}_{n_k}"):
             hp_n = st.text_input("Nomor HP / WhatsApp (contoh: 0812xxxxxxx)")
             cat_n = st.text_input("Catatan (opsional, misalnya: hubungi sebelum jam 3 sore)")
@@ -519,6 +568,7 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp):
                 try:
                     tambah_kontak(ws_k, {"nama_customer": nama_c, "nama_pic": kanonik(nama_n or "", opsi_semua),
                                          "jabatan": kanonik(jab_n or "", opsi_jab), "no_hp": hp_n, "catatan": cat_n,
+                                         "cakupan": cak_n, "kd_group": kd_n, "customer_lain": lain_n,
                                          "dibuat_oleh": pengguna["username"]})
                 except ValueError as e:
                     st.error(str(e))
@@ -535,6 +585,9 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp):
                      for i, n, a in zip(kt["id"], kt["nama_pic"], kt["aktif"])}
             id_k = st.selectbox("Pilih kontak", list(label), format_func=lambda i: label[i], key=f"kt_pilih_{kp}")
             k_e = kt[kt["id"] == id_k].iloc[0]
+            cak_e, kd_e, lain_e = pilih_cakupan(f"e_{kp}_{id_k}", k_e["nama_customer"], sites,
+                                                k_e["cakupan"] or SATU, k_e["kd_group"],
+                                                daftar_customer(k_e["customer_lain"]))
             with st.form(f"kt_ubah_{kp}_{id_k}"):
                 e1, e2 = st.columns(2)
                 nama_e = e1.text_input("Nama PIC", value=k_e["nama_pic"])
@@ -546,8 +599,9 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp):
                 if st.form_submit_button("Simpan perubahan"):
                     try:
                         ubah_kontak(ws_k, id_k, {"nama_pic": nama_e, "jabatan": jab_e, "no_hp": hp_e,
-                                                 "catatan": cat_e, "aktif": "ya" if aktif_e else "tidak"},
-                                    pengguna["username"])
+                                                 "catatan": cat_e, "aktif": "ya" if aktif_e else "tidak",
+                                                 "cakupan": cak_e, "kd_group": kd_e, "customer_lain": lain_e},
+                                    pengguna["username"], pemilik=k_e["nama_customer"])
                     except ValueError as e:
                         st.error(str(e))
                     except Exception as e:
@@ -621,7 +675,7 @@ with tab1:
         inter = muat_interaksi()
         riwayat = inter[inter["kunci"] == kunci_r]
         bagian_keluhan(kunci_r, r["nama_customer"], serumpun_df, riwayat, f"d{r['id']}")
-        bagian_kontak(kunci_r, r["nama_customer"], riwayat, f"d{r['id']}")
+        bagian_kontak(kunci_r, r["nama_customer"], riwayat, f"d{r['id']}", serumpun_df)
         st.markdown("**Riwayat interaksi**")
         # saran isian: hanya dari catatan customer yang boleh dilihat akun ini; milik customer ini ditaruh di atas
         inter_ok = inter[inter["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]

@@ -9,7 +9,13 @@ from tugas import sekarang
 from wa import normalisasi_nomor
 
 KOLOM = ["id", "nama_customer", "nama_pic", "jabatan", "no_hp", "catatan", "aktif",
+         "cakupan", "kd_group", "customer_lain",
          "dibuat_oleh", "dibuat", "diubah_oleh", "diubah_pada"]
+
+# Berapa customer yang ditangani PIC. 'nama_customer' adalah customer tempat kontak dicatat (pemilik).
+SATU, BEBERAPA, GRUP = "Satu customer", "Beberapa customer", "Semua customer di satu grup"
+CAKUPAN = [SATU, BEBERAPA, GRUP]
+PEMISAH = " | "  # pemisah nama customer di kolom customer_lain
 
 
 def ws_kontak(sh):
@@ -38,6 +44,61 @@ def _nomor_valid(n):
         return normalisasi_nomor(n)
     except ValueError:
         return ""
+
+
+def daftar_customer(lain):
+    """Daftar nama customer unik dari teks 'A | B | C' atau list."""
+    bagian = lain.split("|") if isinstance(lain, str) else list(lain or [])
+    hasil, lihat = [], set()
+    for x in bagian:
+        x = _rapi(x)
+        if x and kunci_nama(x) not in lihat:
+            lihat.add(kunci_nama(x))
+            hasil.append(x)
+    return hasil
+
+
+def _cek_cakupan(cakupan, kd_group, lain, pemilik):
+    """Validasi dan rapikan cakupan -> (cakupan, kd_group, customer_lain) siap disimpan."""
+    cakupan = _rapi(cakupan) or SATU
+    if cakupan not in CAKUPAN:
+        raise ValueError("Cakupan tidak valid.")
+    if cakupan == GRUP:
+        kd = _rapi(kd_group)
+        if not kd:
+            raise ValueError("Pilih grup yang ditangani PIC ini (customer ini mungkin belum punya kode grup).")
+        return cakupan, kd, ""
+    if cakupan == BEBERAPA:
+        lain = [x for x in daftar_customer(lain) if kunci_nama(x) != kunci_nama(pemilik)]
+        if not lain:
+            raise ValueError("Pilih minimal satu customer lain, atau ubah cakupan menjadi 'Satu customer'.")
+        return cakupan, "", PEMISAH.join(lain)
+    return SATU, "", ""
+
+
+def berlaku(rec, kunci_c, grup_c):
+    """Apakah kontak ini tampil di customer dengan kunci_c yang berada di grup-grup grup_c (set kode)?
+    Selalu tampil di customer tempat kontak dicatat. Data lama tanpa cakupan = satu customer."""
+    if kunci_nama(rec.get("nama_customer", "")) == kunci_c:
+        return True
+    cakupan = _rapi(rec.get("cakupan", ""))
+    if cakupan == GRUP:
+        return _rapi(rec.get("kd_group", "")) in grup_c
+    if cakupan == BEBERAPA:
+        return kunci_c in {kunci_nama(x) for x in daftar_customer(rec.get("customer_lain", ""))}
+    return False
+
+
+def uraikan_cakupan(rec):
+    """Teks singkat cakupan untuk ditampilkan; kosong bila hanya satu customer."""
+    cakupan = _rapi(rec.get("cakupan", ""))
+    if cakupan == GRUP:
+        return f"Menangani semua customer di grup {_rapi(rec.get('kd_group', ''))}"
+    if cakupan == BEBERAPA:
+        nama = [_rapi(rec.get("nama_customer", ""))] + daftar_customer(rec.get("customer_lain", ""))
+        teks = ", ".join(nama[:3]) + (f" dan {len(nama) - 3} lainnya" if len(nama) > 3 else "")
+        return f"Menangani {len(nama)} customer: {teks}"
+    return ""
 
 
 def tampil_nomor(n):
@@ -71,6 +132,8 @@ def tambah_kontak(ws, rec):
     if not cust:
         raise ValueError("Nama customer wajib diisi.")
     hp = normalisasi_nomor(rec.get("no_hp", ""))  # ValueError bila nomor tidak wajar
+    cakupan, kd_group, lain = _cek_cakupan(rec.get("cakupan", ""), rec.get("kd_group", ""),
+                                           rec.get("customer_lain", ""), cust)
     kc = kunci_nama(cust)
     for k in baca(ws):
         if (kunci_nama(k.get("nama_customer", "")) == kc and _rapi(k.get("nama_pic", "")).lower() == nama.lower()
@@ -81,15 +144,16 @@ def tambah_kontak(ws, rec):
     nomor = max((int(i) for i in ids if str(i).isdigit()), default=0) + 1
     rec = {**rec, "id": nomor, "nama_customer": cust, "nama_pic": nama, "jabatan": _rapi(rec.get("jabatan", "")),
            "no_hp": hp, "catatan": str(rec.get("catatan", "")).strip(), "aktif": "ya",
+           "cakupan": cakupan, "kd_group": kd_group, "customer_lain": lain,
            "dibuat": sekarang().isoformat(timespec="seconds")}
     ws.append_row([rec.get(k, "") for k in header], value_input_option="RAW")
     return nomor
 
 
-def ubah_kontak(ws, id_kontak, isi, oleh):
+def ubah_kontak(ws, id_kontak, isi, oleh, pemilik=""):
     """Ubah nama / jabatan / no_hp / catatan / aktif ('ya' atau 'tidak'). Kontak tidak dihapus, hanya
     dinonaktifkan (misalnya PIC pindah kerja), supaya riwayatnya tetap ada."""
-    boleh = {"nama_pic", "jabatan", "no_hp", "catatan", "aktif"}
+    boleh = {"nama_pic", "jabatan", "no_hp", "catatan", "aktif", "cakupan", "kd_group", "customer_lain"}
     if set(isi) - boleh:
         raise ValueError("Kolom tidak boleh diubah: " + ", ".join(sorted(set(isi) - boleh)))
     nilai = dict(isi)
@@ -103,6 +167,11 @@ def ubah_kontak(ws, id_kontak, isi, oleh):
         nilai["no_hp"] = normalisasi_nomor(isi["no_hp"])
     if "catatan" in isi:
         nilai["catatan"] = str(isi["catatan"]).strip()
+    if ("kd_group" in isi or "customer_lain" in isi) and "cakupan" not in isi:
+        raise ValueError("Sertakan 'cakupan' bila mengubah grup atau customer lain.")
+    if "cakupan" in isi:  # ketiga kolom cakupan selalu ditulis bersama
+        nilai["cakupan"], nilai["kd_group"], nilai["customer_lain"] = _cek_cakupan(
+            isi["cakupan"], isi.get("kd_group", ""), isi.get("customer_lain", ""), pemilik)
     if "aktif" in isi and isi["aktif"] not in ("ya", "tidak"):
         raise ValueError("Nilai aktif harus 'ya' atau 'tidak'.")
     nilai.update({"diubah_oleh": oleh, "diubah_pada": sekarang().isoformat(timespec="seconds")})
