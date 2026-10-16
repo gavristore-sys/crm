@@ -21,6 +21,11 @@ from kontak import baca as baca_kontak
 from keluhan import KATEGORI, PRIORITAS, STATUS as STATUS_KELUHAN, TERBUKA, tambah_keluhan, ubah_keluhan, umur_hari, ws_keluhan
 from keluhan import KOLOM as KOLOM_KELUHAN
 from keluhan import baca as baca_keluhan
+from dokumen import JENIS as JENIS_DOKUMEN, KOLOM as KOLOM_DOKUMEN, cari_duplikat, jalur_folder, sha256_hex, tambah_dokumen, ws_dokumen
+from dokumen import baca as baca_dokumen_sheet, nama_file as nama_file_dokumen
+from baca_dokumen import MODEL_BAWAAN, cocokkan_customer
+from baca_dokumen import baca as baca_isi_dokumen
+import drive_io
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
 
@@ -159,6 +164,53 @@ def muat_keluhan():
     d["kunci"] = d["nama_customer"].map(kunci_nama)
     d["_rank"] = d["prioritas"].map({"Tinggi": 0, "Sedang": 1, "Rendah": 2}).fillna(3)  # Tinggi paling atas
     return d
+
+
+def _rahasia(nama, bawaan=""):
+    try:
+        return st.secrets.get(nama, bawaan)
+    except Exception:
+        return bawaan
+
+
+@st.cache_resource
+def sambung_dokumen():
+    """Tab 'Dokumen' (dibuat otomatis jika belum ada), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else ws_dokumen(sh)
+
+
+@st.cache_data(ttl=300)
+def muat_dokumen():
+    ws = sambung_dokumen()
+    d = pd.DataFrame(baca_dokumen_sheet(ws)) if ws is not None else pd.DataFrame()
+    d = d.reindex(columns=KOLOM_DOKUMEN).fillna("").astype(str)
+    d["kunci"] = d["nama_customer"].map(kunci_nama)
+    d["_n"] = pd.to_numeric(d["id"], errors="coerce").fillna(0)
+    return d.sort_values("_n", ascending=False).drop(columns=["_n"])
+
+
+@st.cache_resource
+def sesi_drive():
+    """Sesi Google Drive. Gagal (tidak disimpan di cache) bila belum dikonfigurasi."""
+    if not _rahasia("drive_folder_id"):
+        raise drive_io.DriveError("drive_folder_id belum diisi di Secrets.")
+    return drive_io.buat_sesi(st.secrets)
+
+
+@st.cache_resource
+def cache_folder_drive():
+    return {}
+
+
+@st.cache_resource
+def klien_anthropic():
+    """Klien Claude untuk membaca dokumen, atau None bila anthropic_api_key belum diisi."""
+    kunci = _rahasia("anthropic_api_key")
+    if not kunci:
+        return None
+    import anthropic
+    return anthropic.Anthropic(api_key=kunci)
 
 
 def pindah_tahap_cb(id_deal):
@@ -377,6 +429,50 @@ def pilih_cakupan(kunci_w, nama_c, sites, awal=SATU, kd_awal="", lain_awal=()):
             n = df[df["kd_group"].astype(str).str.strip() == kd]["nama_customer"].map(kunci_nama).nunique()
             st.caption(f"Kontak ini akan tampil di semua customer pada grup {kd} ({n} customer).")
     return cak, kd, lain
+
+
+def tombol_unduh_dokumen(d, kp):
+    """Unduh lewat aplikasi (tanpa perlu akses Google Drive): ambil dulu, lalu tombol unduh muncul."""
+    kk = f"dl_{kp}_{d['id']}"
+    isi = st.session_state.get(kk)
+    if isi is None:
+        if st.button("Ambil file", key=f"{kk}_b"):
+            try:
+                with st.spinner("Mengambil dari Google Drive..."):
+                    st.session_state[kk] = drive_io.unduh_file(sesi_drive(), d["drive_file_id"])
+            except Exception as e:
+                st.error(str(e))
+            else:
+                st.rerun()
+    else:
+        st.download_button("⬇ Unduh", isi, file_name=d["nama_file"], mime=drive_io.mime_dari_nama(d["nama_file"]),
+                           key=f"{kk}_d")
+
+
+def ringkas_dokumen(d):
+    return (f"{d['tanggal_dokumen']} · {d['nama_customer']}"
+            + (f" · {rp(d['nilai'])}" if str(d["nilai"]).isdigit() else "")
+            + (f" · ref. {d['no_referensi']}" if d["no_referensi"] else ""))
+
+
+def bagian_dokumen(kunci_c, kp):
+    """Dokumen satu customer di halaman detail (tertutup, dengan jumlahnya)."""
+    if sambung_dokumen() is None:
+        return
+    dk = muat_dokumen()
+    dk = dk[dk["kunci"] == kunci_c]
+    if dk.empty:
+        st.caption("Dokumen: belum ada. Unggah lewat tab Dokumen.")
+        return
+    with st.expander(f"Dokumen ({len(dk)})"):
+        for _, d in dk.head(30).iterrows():
+            c1, c2 = st.columns([4, 2])
+            c1.markdown(f"**{d['jenis']}** · {d['no_dokumen']}")
+            c1.caption(ringkas_dokumen(d))
+            with c2:
+                tombol_unduh_dokumen(d, kp)
+        if len(dk) > 30:
+            st.caption(f"Menampilkan 30 terbaru dari {len(dk)}. Lihat semuanya di tab Dokumen.")
 
 
 def kartu_keluhan(k):
@@ -612,9 +708,9 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
                         st.rerun()
 
 
-nama_tab = ["Catat cepat", "Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Pipeline"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+nama_tab = ["Catat cepat", "Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Dokumen", "Pipeline"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
 tabs = st.tabs(nama_tab)
-tab_cepat, tab1, tab2, tab3, tab_tugas, tab_keluhan, tab_pipeline = tabs[:7]
+tab_cepat, tab1, tab2, tab3, tab_tugas, tab_keluhan, tab_dokumen, tab_pipeline = tabs[:8]
 
 with tab1:
     k1, k2, k3, k5, k6, k4 = st.columns([3, 2, 2, 2, 2, 1])
@@ -676,6 +772,7 @@ with tab1:
         riwayat = inter[inter["kunci"] == kunci_r]
         bagian_keluhan(kunci_r, r["nama_customer"], serumpun_df, riwayat, f"d{r['id']}")
         bagian_kontak(kunci_r, r["nama_customer"], riwayat, f"d{r['id']}", serumpun_df)
+        bagian_dokumen(kunci_r, f"d{r['id']}")
         st.markdown("**Riwayat interaksi**")
         # saran isian: hanya dari catatan customer yang boleh dilihat akun ini; milik customer ini ditaruh di atas
         inter_ok = inter[inter["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
@@ -1091,8 +1188,8 @@ with tab3:
                         st.session_state["pesan"] = f"Pelanggan ditambahkan (kode {kode_baru})."
                         st.rerun()
 
-if len(tabs) > 7:  # tab khusus admin
-    with tabs[7]:
+if len(tabs) > 8:  # tab khusus admin
+    with tabs[8]:
         if ws_p is None:
             st.info("Manajemen pengguna aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
@@ -1460,3 +1557,189 @@ with tab_keluhan:
                     riw_k = muat_interaksi()
                     riw_k = riw_k[riw_k["kunci"] == kc]
                     form_keluhan_baru(peta_nama[kc], sites_k, riw_k, "tk")
+
+
+# ---------------- Tab Dokumen (unggah ke Google Drive + daftar) ----------------
+with tab_dokumen:
+    ws_dk = sambung_dokumen()
+    if ws_dk is None:
+        st.info("Mode lokal: arsip dokumen aktif setelah aplikasi terhubung ke Google Sheets dan Google Drive.")
+    else:
+        if bisa_ubah:
+            st.subheader("Unggah dokumen")
+            sesi, drive_pesan = None, ""
+            try:
+                sesi = sesi_drive()
+            except Exception as e:
+                drive_pesan = str(e)
+            if sesi is None:
+                st.warning(f"Google Drive belum siap: {drive_pesan} Ikuti langkah di PANDUAN_DRIVE.md, lalu Reboot aplikasi.")
+            else:
+                n_d = st.session_state.get("n_dok", 0)
+                berkas = st.file_uploader("Pilih file dokumen (PDF, JPG, atau PNG)", type=["pdf", "jpg", "jpeg", "png"],
+                                          key=f"dok_file_{n_d}")
+                if berkas is None:
+                    st.caption("Isiannya dibaca otomatis dari dokumen, lalu bisa Anda koreksi sebelum disimpan.")
+                else:
+                    data = berkas.getvalue()
+                    sha = sha256_hex(data)
+                    tok = sha[:10]
+                    ext = berkas.name.rsplit(".", 1)[-1].lower()
+                    cache_baca = st.session_state.setdefault("dok_baca", {})
+                    model_ai = _rahasia("anthropic_model") or MODEL_BAWAAN
+                    ai = None
+                    try:
+                        ai = klien_anthropic()
+                    except Exception as e:
+                        st.warning(f"Pembacaan otomatis belum bisa dipakai: library 'anthropic' belum terpasang ({e}). "
+                                   "Tambahkan 'anthropic' di requirements.txt. Sementara isi manual.")
+                    if ai is None and not _rahasia("anthropic_api_key"):
+                        st.info("Pembacaan otomatis belum aktif: isi anthropic_api_key di Secrets. Sementara isi manual.")
+                    if ai is not None and tok not in cache_baca:
+                        with st.spinner("Membaca dokumen..."):
+                            try:
+                                cache_baca[tok] = baca_isi_dokumen(ai, data, berkas.name, None, model_ai)
+                            except Exception as e:
+                                cache_baca[tok] = {"_error": str(e)[:200]}
+                    hasil = cache_baca.get(tok, {})
+                    if hasil.get("_error"):
+                        st.warning(f"Dokumen belum bisa dibaca otomatis ({hasil['_error']}). Isi manual di bawah.")
+                    elif hasil:
+                        st.success("Dokumen terbaca. Periksa dan koreksi isian di bawah sebelum menyimpan.")
+                    ver = st.session_state.get(f"dok_ver_{tok}", 0)
+                    tk = f"{tok}_{ver}"
+
+                    unik_c = {}
+                    for n in df["nama_customer"]:
+                        unik_c.setdefault(kunci_nama(n), n)
+                    nama_opsi = sorted(unik_c.values())
+                    jenis_aw = hasil.get("jenis") if hasil.get("jenis") in JENIS_DOKUMEN else None
+                    c1, c2 = st.columns(2)
+                    jenis_f = c1.selectbox("Jenis dokumen", JENIS_DOKUMEN, index=_idx(JENIS_DOKUMEN, jenis_aw, None),
+                                           placeholder="Pilih jenis dokumen", key=f"dok_j_{tk}")
+                    tgl_aw = date.fromisoformat(hasil["tanggal_dokumen"]) if hasil.get("tanggal_dokumen") else hari_ini()
+                    tgl_f = c2.date_input("Tanggal dokumen", value=tgl_aw, key=f"dok_t_{tk}")
+                    terbaca = hasil.get("nama_customer", "")
+                    cocok, skor = cocokkan_customer(terbaca, nama_opsi) if terbaca else ("", 0.0)
+                    awal_c = cocok if skor >= 0.8 else None
+                    cust_f = st.selectbox("Nama customer", nama_opsi, index=_idx(nama_opsi, awal_c, None),
+                                          accept_new_options=pengguna["peran"] == "admin",
+                                          placeholder="Ketik untuk mencari customer", key=f"dok_c_{tk}")
+                    if terbaca:
+                        st.caption(f"Terbaca di dokumen: {terbaca}"
+                                   + (f" · cocok {int(skor * 100)}% dengan daftar customer, pastikan sudah benar"
+                                      if awal_c and skor < 1 else "")
+                                   + ("" if awal_c else " · tidak ada yang cocok di daftar customer, pilih manual"))
+                    cust_final = (unik_c.get(kunci_nama(cust_f)) or " ".join(str(cust_f).split())) if cust_f else ""
+                    no_f = st.text_input("Nomor dokumen", value=hasil.get("no_dokumen", ""), key=f"dok_n_{tk}")
+                    d1, d2 = st.columns(2)
+                    nilai_f = d1.number_input("Nilai (Rp), biarkan 0 bila tidak ada", min_value=0,
+                                              value=int(hasil.get("nilai") or 0), step=1000, format="%d",
+                                              key=f"dok_v_{tk}")
+                    ref_f = d2.text_input("Nomor referensi (PO / penawaran / faktur terkait)",
+                                          value=hasil.get("no_referensi", ""), key=f"dok_r_{tk}")
+                    ket_f = st.text_input("Keterangan (proyek / lokasi / barang)", value=hasil.get("keterangan", ""),
+                                          key=f"dok_k_{tk}")
+                    if ai is not None and st.button("Baca ulang sesuai jenis dokumen yang dipilih", key=f"dok_ulang_{tk}"):
+                        if not jenis_f:
+                            st.warning("Pilih jenis dokumen dulu.")
+                        else:
+                            with st.spinner("Membaca ulang..."):
+                                try:
+                                    cache_baca[tok] = baca_isi_dokumen(ai, data, berkas.name, jenis_f, model_ai)
+                                except Exception as e:
+                                    cache_baca[tok] = {"_error": str(e)[:200]}
+                            st.session_state[f"dok_ver_{tok}"] = ver + 1  # isian dimuat ulang dari hasil baru
+                            st.rerun()
+
+                    siap, lanjut = bool(jenis_f and cust_final and no_f.strip()), False
+                    if siap:
+                        nm = nama_file_dokumen(jenis_f, tgl_f.isoformat(), no_f, cust_final, ext)
+                        st.caption("Akan disimpan di: folder utama / " + " / ".join(jalur_folder(jenis_f, cust_final))
+                                   + " / " + nm)
+                        dup = cari_duplikat(muat_dokumen().to_dict("records"), sha, jenis_f, cust_final, no_f)
+                        lanjut = True
+                        if dup and dup[0] == "file":
+                            st.error(f"File ini sudah pernah diunggah ({dup[1]['jenis']} {dup[1]['no_dokumen']}, "
+                                     f"{dup[1]['nama_customer']}).")
+                            lanjut = False
+                        elif dup:
+                            st.warning(f"Sudah ada {jenis_f} dengan nomor yang sama untuk customer ini "
+                                       f"(diunggah {dup[1]['diunggah_pada'][:10]} oleh {dup[1]['diunggah_oleh']}).")
+                            lanjut = st.checkbox("Tetap simpan sebagai dokumen baru", key=f"dok_dup_{tk}")
+                    else:
+                        st.caption("Lengkapi jenis dokumen, nama customer, dan nomor dokumen untuk menyimpan.")
+                    if st.button("Simpan ke Google Drive", type="primary", disabled=not (siap and lanjut),
+                                 key=f"dok_simpan_{tk}"):
+                        try:
+                            with st.spinner("Menyimpan ke Google Drive..."):
+                                hd = drive_io.simpan_dokumen(
+                                    sesi, drive_io.id_folder(_rahasia("drive_folder_id")),
+                                    jalur_folder(jenis_f, cust_final), nm, drive_io.mime_dari_nama(nm), data,
+                                    cache_folder_drive())
+                        except Exception as e:
+                            st.error(str(e) if isinstance(e, drive_io.DriveError) else f"Gagal menyimpan ke Drive: {e}")
+                        else:
+                            try:
+                                tambah_dokumen(ws_dk, {
+                                    "jenis": jenis_f, "nama_customer": cust_final, "no_dokumen": no_f,
+                                    "tanggal_dokumen": tgl_f.isoformat(), "nilai": int(nilai_f) if nilai_f else "",
+                                    "no_referensi": ref_f.strip(), "keterangan": ket_f.strip(), "nama_file": nm,
+                                    "ukuran_kb": max(1, len(data) // 1024), "sha256": sha, "folder": hd["folder"],
+                                    "drive_file_id": hd["id"], "drive_url": hd["url"],
+                                    "diunggah_oleh": pengguna["username"]})
+                            except Exception as e:
+                                st.warning(f"File sudah tersimpan di Google Drive ({hd['url']}), tetapi gagal dicatat "
+                                           f"di daftar: {e}")
+                            else:
+                                muat_dokumen.clear()
+                                cache_baca.pop(tok, None)
+                                st.session_state["n_dok"] = n_d + 1
+                                st.session_state["pesan"] = f"Tersimpan: {jenis_f} {no_f} ({cust_final}) di {hd['folder']}."
+                                st.rerun()
+
+        st.subheader("Daftar dokumen")
+        dk = muat_dokumen()
+        if pengguna["peran"] != "admin":  # hanya dokumen customer yang boleh dilihat akun ini
+            dk = dk[dk["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+        g1, g2 = st.columns([2, 3])
+        pilih_j = g1.multiselect("Jenis", JENIS_DOKUMEN, key="dok_filter_jenis")
+        cari_d = g2.text_input("Cari (customer, nomor, referensi, keterangan)", key="dok_cari")
+        v = dk
+        if pilih_j:
+            v = v[v["jenis"].isin(pilih_j)]
+        if cari_d.strip():
+            gabung = (v["nama_customer"] + " " + v["no_dokumen"] + " " + v["no_referensi"] + " " + v["keterangan"]).str.lower()
+            v = v[gabung.str.contains(cari_d.strip().lower(), regex=False)]
+        v = v.sort_values("tanggal_dokumen", ascending=False).reset_index(drop=True)
+        if v.empty:
+            st.caption("Belum ada dokumen yang cocok.")
+        else:
+            st.caption(f"{len(v)} dokumen. Klik satu baris untuk membuka.")
+            tampil = v[["tanggal_dokumen", "jenis", "nama_customer", "no_dokumen", "nilai", "no_referensi",
+                        "diunggah_oleh"]].assign(nilai=pd.to_numeric(v["nilai"], errors="coerce"))
+            sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
+                                 selection_mode="single-row", key="tabel_dokumen",
+                                 column_config={"nilai": st.column_config.NumberColumn("Nilai", format="Rp %d")})
+            if sel_d.selection.rows:
+                bd_ = v.iloc[sel_d.selection.rows[0]]
+                st.divider()
+                st.markdown(f"**{bd_['jenis']} · {bd_['no_dokumen']}**")
+                st.caption(ringkas_dokumen(bd_) + f" · diunggah {bd_['diunggah_pada'][:10]} oleh {bd_['diunggah_oleh']}")
+                if bd_["keterangan"]:
+                    st.write(bd_["keterangan"])
+                tombol_unduh_dokumen(bd_, "tab")
+                if pengguna["peran"] == "admin" and bd_["drive_url"]:
+                    st.link_button("Buka di Google Drive", bd_["drive_url"])
+
+        if pengguna["peran"] == "admin":
+            with st.expander("Pengaturan dan tes koneksi (admin)"):
+                st.markdown(f"- Folder utama Drive (`drive_folder_id`): {'terisi' if _rahasia('drive_folder_id') else 'BELUM diisi'}\n"
+                            f"- Akses pribadi (OAuth): {'dipakai' if _rahasia('drive_refresh_token') else 'tidak dipakai (memakai service account / Shared Drive)'}\n"
+                            f"- Pembacaan otomatis (`anthropic_api_key`): {'terisi' if _rahasia('anthropic_api_key') else 'BELUM diisi'}")
+                if st.button("Tes koneksi Google Drive", key="dok_tes"):
+                    try:
+                        nama_akar = drive_io.cek_folder(sesi_drive(), drive_io.id_folder(_rahasia("drive_folder_id")))
+                        st.success(f"Terhubung. Folder utama: {nama_akar}")
+                    except Exception as e:
+                        st.error(str(e))
