@@ -2,6 +2,7 @@
 Datanya (siapa, nomor, tanggal, nilai, tautan) dicatat di tab 'Dokumen' pada Google Sheet yang sama;
 file aslinya disimpan di Google Drive (lihat drive_io.py). Tanpa Streamlit di sini, agar mudah diuji."""
 import hashlib
+import io
 import re
 from datetime import date
 
@@ -15,6 +16,12 @@ KOLOM = ["id", "jenis", "nama_customer", "no_dokumen", "tanggal_dokumen", "nilai
          "nama_file", "ukuran_kb", "sha256", "folder", "drive_file_id", "drive_url", "diunggah_oleh", "diunggah_pada"]
 _TERLARANG = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
+# Batas unggahan
+MAKS_MB = 3
+MAKS_BYTE = MAKS_MB * 1024 * 1024
+MAKS_HALAMAN = 5
+_TANDA = {"pdf": (b"%PDF",), "jpg": (b"\xff\xd8\xff",), "jpeg": (b"\xff\xd8\xff",), "png": (b"\x89PNG\r\n\x1a\n",)}
+
 
 def ws_dokumen(sh):
     """Tab 'Dokumen'; dibuat otomatis jika belum ada. Sheet lama otomatis diberi kolom baru."""
@@ -26,6 +33,47 @@ def ws_dokumen(sh):
         return ws
     pastikan_kolom(ws, KOLOM)
     return ws
+
+
+def periksa_berkas(nama, data):
+    """Periksa berkas unggahan: hanya PDF/JPG/PNG, isi sesuai ekstensi, maksimal 3 MB, PDF maksimal 5 halaman,
+    tidak rusak / tidak dikunci. Mengembalikan jumlah halaman, atau raise ValueError dengan pesan untuk pengguna."""
+    ext = str(nama).rsplit(".", 1)[-1].lower() if "." in str(nama) else ""
+    if ext not in _TANDA:
+        raise ValueError("Hanya file PDF, JPG, atau PNG yang diterima.")
+    if not data:
+        raise ValueError("File kosong.")
+    if len(data) > MAKS_BYTE:
+        ukuran = f"{len(data) / 1048576:.1f} MB"
+        if len(data) / 1048576 < MAKS_MB + 0.05:
+            ukuran = f"sedikit lebih dari {MAKS_MB} MB"
+        raise ValueError(f"Ukuran file {ukuran}, melebihi batas {MAKS_MB} MB. "
+                         "Kecilkan file (kompres PDF atau kurangi resolusi foto) lalu unggah lagi.")
+    if not any(data.startswith(t) for t in _TANDA[ext]):
+        raise ValueError("Isi file tidak sesuai dengan ekstensinya. Pastikan file asli PDF, JPG, atau PNG.")
+    if ext == "pdf":
+        try:
+            from pypdf import PdfReader
+            r = PdfReader(io.BytesIO(data))
+            if r.is_encrypted and not r.decrypt(""):
+                raise ValueError("PDF dikunci dengan kata sandi. Buka kuncinya dulu, lalu unggah lagi.")
+            halaman = len(r.pages)
+        except ValueError:
+            raise
+        except Exception:
+            raise ValueError("PDF tidak bisa dibuka (mungkin rusak). Coba simpan ulang atau cetak ulang ke PDF.")
+        if halaman < 1:
+            raise ValueError("PDF tidak memiliki halaman.")
+        if halaman > MAKS_HALAMAN:
+            raise ValueError(f"PDF memiliki {halaman} halaman, maksimal {MAKS_HALAMAN} halaman.")
+        return halaman
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as img:
+            img.verify()
+    except Exception:
+        raise ValueError("Gambar tidak bisa dibuka (mungkin rusak).")
+    return 1
 
 
 def baca(ws):

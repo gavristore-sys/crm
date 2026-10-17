@@ -6,3 +6,6 @@ xlrd>=2.0.1
 anthropic
 requests
 Pillow
+pypdf
+pypdfium2
+pytesseract

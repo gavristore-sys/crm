@@ -1,4 +1,5 @@
 import hmac
+import shutil
 from datetime import date, timedelta
 
 import pandas as pd
@@ -22,9 +23,11 @@ from keluhan import KATEGORI, PRIORITAS, STATUS as STATUS_KELUHAN, TERBUKA, tamb
 from keluhan import KOLOM as KOLOM_KELUHAN
 from keluhan import baca as baca_keluhan
 from dokumen import JENIS as JENIS_DOKUMEN, KOLOM as KOLOM_DOKUMEN, cari_duplikat, jalur_folder, sha256_hex, tambah_dokumen, ws_dokumen
+from dokumen import MAKS_HALAMAN, MAKS_MB, periksa_berkas
 from dokumen import baca as baca_dokumen_sheet, nama_file as nama_file_dokumen
 from baca_dokumen import MODEL_BAWAAN, cocokkan_customer
 from baca_dokumen import baca as baca_isi_dokumen
+from baca_lokal import baca as baca_lokal_isi
 import drive_io
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
@@ -429,6 +432,28 @@ def pilih_cakupan(kunci_w, nama_c, sites, awal=SATU, kd_awal="", lain_awal=()):
             n = df[df["kd_group"].astype(str).str.strip() == kd]["nama_customer"].map(kunci_nama).nunique()
             st.caption(f"Kontak ini akan tampil di semua customer pada grup {kd} ({n} customer).")
     return cak, kd, lain
+
+
+def baca_isi(data, nama, jenis, ai, model_ai, mode, daftar):
+    """Baca dokumen. Mode 'otomatis' (bawaan): Claude bila tersedia, jika gagal memakai pembacaan lokal tanpa AI.
+    Mode 'claude': hanya Claude. Mode 'lokal': hanya pembacaan lokal (gratis, tanpa batas pemakaian).
+    Hasil memuat '_sumber' dan '_catatan'."""
+    catatan = ""
+    if mode in ("claude", "otomatis") and ai is not None and not st.session_state.get("dok_ai_mati"):
+        try:
+            h = baca_isi_dokumen(ai, data, nama, jenis, model_ai)
+            h["_sumber"] = "claude"
+            return h
+        except Exception as e:
+            if mode == "claude":
+                raise
+            galat = str(e)
+            if any(k in galat.lower() for k in ("credit balance", "authentication", "x-api-key", "permission")):
+                st.session_state["dok_ai_mati"] = True  # jangan dicoba lagi pada sesi ini
+            catatan = f"Pembacaan AI tidak tersedia ({galat[:90]}), jadi dipakai pembacaan lokal."
+    h = baca_lokal_isi(data, nama, jenis, daftar)
+    h["_sumber"], h["_catatan"] = "lokal", catatan
+    return h
 
 
 def tombol_unduh_dokumen(d, kp):
@@ -1576,10 +1601,20 @@ with tab_dokumen:
                 st.warning(f"Google Drive belum siap: {drive_pesan} Ikuti langkah di PANDUAN_DRIVE.md, lalu Reboot aplikasi.")
             else:
                 n_d = st.session_state.get("n_dok", 0)
-                berkas = st.file_uploader("Pilih file dokumen (PDF, JPG, atau PNG)", type=["pdf", "jpg", "jpeg", "png"],
+                berkas = st.file_uploader(f"Pilih file dokumen (PDF, JPG, atau PNG; maks. {MAKS_MB} MB, maks. {MAKS_HALAMAN} halaman)",
+                                          type=["pdf", "jpg", "jpeg", "png"],
                                           key=f"dok_file_{n_d}")
+                galat_berkas = None
+                if berkas is not None:
+                    try:
+                        periksa_berkas(berkas.name, berkas.getvalue())
+                    except ValueError as e:
+                        galat_berkas = str(e)
                 if berkas is None:
-                    st.caption("Isiannya dibaca otomatis dari dokumen, lalu bisa Anda koreksi sebelum disimpan.")
+                    st.caption(f"PDF (maksimal {MAKS_HALAMAN} halaman), JPG, atau PNG; ukuran maksimal {MAKS_MB} MB. "
+                               "Isiannya dibaca otomatis dari dokumen, lalu bisa Anda koreksi sebelum disimpan.")
+                elif galat_berkas:
+                    st.error(galat_berkas)
                 else:
                     data = berkas.getvalue()
                     sha = sha256_hex(data)
@@ -1587,32 +1622,44 @@ with tab_dokumen:
                     ext = berkas.name.rsplit(".", 1)[-1].lower()
                     cache_baca = st.session_state.setdefault("dok_baca", {})
                     model_ai = _rahasia("anthropic_model") or MODEL_BAWAAN
+                    unik_c = {}
+                    for n in df["nama_customer"]:
+                        unik_c.setdefault(kunci_nama(n), n)
+                    nama_opsi = sorted(unik_c.values())
+                    mode_baca = (_rahasia("pembaca") or "otomatis").lower()  # otomatis | lokal | claude
                     ai = None
-                    try:
-                        ai = klien_anthropic()
-                    except Exception as e:
-                        st.warning(f"Pembacaan otomatis belum bisa dipakai: library 'anthropic' belum terpasang ({e}). "
-                                   "Tambahkan 'anthropic' di requirements.txt. Sementara isi manual.")
-                    if ai is None and not _rahasia("anthropic_api_key"):
-                        st.info("Pembacaan otomatis belum aktif: isi anthropic_api_key di Secrets. Sementara isi manual.")
-                    if ai is not None and tok not in cache_baca:
+                    if mode_baca in ("claude", "otomatis") and _rahasia("anthropic_api_key"):
+                        try:
+                            ai = klien_anthropic()
+                        except Exception as e:
+                            if mode_baca == "claude":
+                                st.warning(f"Pembacaan dengan Claude belum bisa dipakai: library 'anthropic' belum "
+                                           f"terpasang ({e}). Tambahkan 'anthropic' di requirements.txt.")
+                    elif mode_baca == "claude":
+                        st.info("pembaca = 'claude' tetapi anthropic_api_key belum diisi di Secrets. Isi manual dulu.")
+                    if tok not in cache_baca and (mode_baca != "claude" or ai is not None):
                         with st.spinner("Membaca dokumen..."):
                             try:
-                                cache_baca[tok] = baca_isi_dokumen(ai, data, berkas.name, None, model_ai)
+                                cache_baca[tok] = baca_isi(data, berkas.name, None, ai, model_ai, mode_baca, nama_opsi)
                             except Exception as e:
                                 cache_baca[tok] = {"_error": str(e)[:200]}
                     hasil = cache_baca.get(tok, {})
                     if hasil.get("_error"):
                         st.warning(f"Dokumen belum bisa dibaca otomatis ({hasil['_error']}). Isi manual di bawah.")
                     elif hasil:
-                        st.success("Dokumen terbaca. Periksa dan koreksi isian di bawah sebelum menyimpan.")
+                        if hasil.get("_sumber") == "claude":
+                            st.success("Dokumen dibaca dengan AI (Claude). Periksa dan koreksi isian di bawah sebelum menyimpan.")
+                        else:
+                            st.success(f"Dokumen dibaca secara lokal ({hasil.get('_metode', 'tanpa AI')}). Hasilnya perkiraan: "
+                                       "periksa teliti nomor dokumen, tanggal, dan nilai sebelum menyimpan.")
+                        if hasil.get("_catatan"):
+                            st.caption(hasil["_catatan"])
+                        if hasil.get("_teks"):
+                            with st.expander("Lihat teks yang terbaca dari dokumen"):
+                                st.text(hasil["_teks"][:3000])
                     ver = st.session_state.get(f"dok_ver_{tok}", 0)
                     tk = f"{tok}_{ver}"
 
-                    unik_c = {}
-                    for n in df["nama_customer"]:
-                        unik_c.setdefault(kunci_nama(n), n)
-                    nama_opsi = sorted(unik_c.values())
                     jenis_aw = hasil.get("jenis") if hasil.get("jenis") in JENIS_DOKUMEN else None
                     c1, c2 = st.columns(2)
                     jenis_f = c1.selectbox("Jenis dokumen", JENIS_DOKUMEN, index=_idx(JENIS_DOKUMEN, jenis_aw, None),
@@ -1640,13 +1687,14 @@ with tab_dokumen:
                                           value=hasil.get("no_referensi", ""), key=f"dok_r_{tk}")
                     ket_f = st.text_input("Keterangan (proyek / lokasi / barang)", value=hasil.get("keterangan", ""),
                                           key=f"dok_k_{tk}")
-                    if ai is not None and st.button("Baca ulang sesuai jenis dokumen yang dipilih", key=f"dok_ulang_{tk}"):
+                    if st.button("Baca ulang sesuai jenis dokumen yang dipilih", key=f"dok_ulang_{tk}"):
                         if not jenis_f:
                             st.warning("Pilih jenis dokumen dulu.")
                         else:
                             with st.spinner("Membaca ulang..."):
                                 try:
-                                    cache_baca[tok] = baca_isi_dokumen(ai, data, berkas.name, jenis_f, model_ai)
+                                    cache_baca[tok] = baca_isi(data, berkas.name, jenis_f, ai, model_ai, mode_baca,
+                                                               nama_opsi)
                                 except Exception as e:
                                     cache_baca[tok] = {"_error": str(e)[:200]}
                             st.session_state[f"dok_ver_{tok}"] = ver + 1  # isian dimuat ulang dari hasil baru
@@ -1736,7 +1784,10 @@ with tab_dokumen:
             with st.expander("Pengaturan dan tes koneksi (admin)"):
                 st.markdown(f"- Folder utama Drive (`drive_folder_id`): {'terisi' if _rahasia('drive_folder_id') else 'BELUM diisi'}\n"
                             f"- Akses pribadi (OAuth): {'dipakai' if _rahasia('drive_refresh_token') else 'tidak dipakai (memakai service account / Shared Drive)'}\n"
-                            f"- Pembacaan otomatis (`anthropic_api_key`): {'terisi' if _rahasia('anthropic_api_key') else 'BELUM diisi'}")
+                            f"- Pembaca dokumen (`pembaca`): {(_rahasia('pembaca') or 'otomatis')} "
+                            "(otomatis = Claude bila ada, jika tidak pembacaan lokal; lokal = tanpa AI)\n"
+                            f"- Kunci Claude (`anthropic_api_key`): {'terisi' if _rahasia('anthropic_api_key') else 'belum diisi'}\n"
+                            f"- OCR lokal (Tesseract) untuk foto/scan: {'terpasang' if shutil.which('tesseract') else 'BELUM terpasang (butuh packages.txt)'}")
                 if st.button("Tes koneksi Google Drive", key="dok_tes"):
                     try:
                         nama_akar = drive_io.cek_folder(sesi_drive(), drive_io.id_folder(_rahasia("drive_folder_id")))
