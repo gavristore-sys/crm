@@ -58,6 +58,27 @@ GitHub. Jika bocor, cabut di https://myaccount.google.com/permissions lalu buat 
 2. Buat folder utama di dalam Shared Drive itu dan salin ID-nya.
 3. Di Secrets cukup isi `drive_folder_id` (dan `anthropic_api_key`). **Jangan** isi `drive_refresh_token`.
 
+## Batas unggahan
+
+Hanya file **PDF, JPG, atau PNG**, ukuran **maksimal 3 MB**, dan PDF **maksimal 5 halaman**. File yang isinya tidak
+sesuai ekstensinya (misalnya file lain yang diganti namanya jadi .pdf), PDF yang rusak, dan PDF berkata sandi ditolak.
+
+## Pembacaan dokumen: tiga pilihan (`pembaca` di Secrets)
+
+| Nilai | Cara kerja | Biaya |
+|---|---|---|
+| `otomatis` (bawaan) | Pakai Claude bila kunci API ada dan berfungsi; jika gagal (mis. saldo habis) otomatis pindah ke pembacaan lokal | Claude berbayar per dokumen |
+| `lokal` | Selalu tanpa AI: teks PDF dibaca langsung, foto/scan dibaca dengan OCR Tesseract, isian dicari dengan aturan pola | Gratis, tanpa batas pemakaian |
+| `claude` | Hanya Claude | Berbayar |
+
+Untuk `lokal`, tambahkan `pembaca = "lokal"` di Secrets dan tidak perlu `anthropic_api_key`. Dua file ini harus ada di
+repo supaya OCR berfungsi: `packages.txt` (di folder paling luar, bukan di dalam folder lain) dan `requirements.txt` yang baru.
+
+Pembacaan lokal bekerja paling baik pada PDF digital dan format baku seperti Faktur Pajak. Pada foto yang miring, buram,
+atau gelap, dan pada PO atau penawaran dengan tata letak bebas, hasilnya lebih sering salah atau kosong. Karena itu
+selalu periksa nomor dokumen, tanggal, dan nilai sebelum menyimpan. Teks mentah yang terbaca ditampilkan di bagian
+**Lihat teks yang terbaca dari dokumen**, supaya Anda bisa menyalin dari sana bila ada yang meleset.
+
 ## Kunci API Anthropic (pembacaan otomatis)
 
 1. Buat kunci di https://console.anthropic.com > API keys, isi sebagai `anthropic_api_key` di Secrets.
@@ -65,9 +86,28 @@ GitHub. Jika bocor, cabut di https://myaccount.google.com/permissions lalu buat 
    untuk dibaca. Model bawaan `claude-sonnet-5-5`; bisa diganti lewat `anthropic_model` (mis. model Haiku bila ingin
    lebih hemat, dengan risiko akurasi turun pada foto yang buram).
 
+## Batas unggahan dan pembacaan tanpa AI (gratis)
+
+- Hanya **PDF, JPG, atau PNG**. Maksimal **3 MB** dan **5 halaman** per file. File yang melewati batas, rusak, dikunci
+  kata sandi, atau isinya tidak sesuai ekstensinya ditolak dengan pesan yang jelas.
+- Pembaca dokumen punya tiga mode (`pembaca` di Secrets):
+
+| Mode | Cara kerja |
+|---|---|
+| `otomatis` (bawaan) | Claude bila `anthropic_api_key` terisi dan saldo ada; jika gagal, otomatis memakai pembacaan lokal |
+| `lokal` | Tanpa AI: teks bawaan PDF atau OCR Tesseract, lalu isian dicari dengan aturan pola. Gratis, tanpa batas pemakaian, isi dokumen tidak keluar dari server |
+| `claude` | Hanya Claude |
+
+- Untuk **foto dan PDF hasil scan**, OCR memerlukan file `packages.txt` di GitHub (sudah disediakan: berisi
+  `tesseract-ocr` dan `tesseract-ocr-ind`). Unggah ke folder utama repo bersama file lain, lalu Reboot.
+  Di bagian **Pengaturan dan tes koneksi (admin)** ada baris yang menunjukkan OCR sudah terpasang atau belum.
+- Pembacaan lokal paling akurat untuk **PDF digital** (misalnya Faktur Pajak dari e-Faktur). Untuk foto yang miring,
+  buram, atau gelap, hasilnya lebih sering salah. Periksa nomor dokumen, tanggal, dan nilai sebelum menyimpan.
+  Bagian **Lihat teks yang terbaca dari dokumen** menunjukkan teks mentahnya untuk membantu memeriksa.
+
 ## Setelah semua terisi
 
-1. Unggah ke GitHub: `app.py`, `dokumen.py`, `drive_io.py`, `baca_dokumen.py`, `requirements.txt`.
+1. Unggah ke GitHub: `app.py`, `dokumen.py`, `drive_io.py`, `baca_dokumen.py`, `baca_lokal.py`, `requirements.txt`, dan `packages.txt`.
 2. **Reboot** aplikasi di Streamlit, lalu Ctrl+F5.
 3. Buka tab **Dokumen** > bagian bawah **Pengaturan dan tes koneksi (admin)** > **Tes koneksi Google Drive**.
    Bila berhasil tertulis nama folder utama.
@@ -81,4 +121,5 @@ GitHub. Jika bocor, cabut di https://myaccount.google.com/permissions lalu buat 
 | `service account tidak punya kuota` | Aplikasi memakai service account ke My Drive pribadi. Pakai Cara A atau B. |
 | `Izin Google Drive ditolak atau kedaluwarsa` | Refresh token hangus/dicabut. Pastikan status *In production*, lalu buat token baru. |
 | `library 'anthropic' belum terpasang` | Pastikan `requirements.txt` yang baru sudah diunggah, lalu Reboot. |
-| `Dokumen belum bisa dibaca otomatis` | Kunci API salah / saldo habis / file terlalu besar (batas 20 MB). Isi manual, file tetap bisa disimpan. |
+| `Dokumen belum bisa dibaca otomatis` | Kunci API salah / saldo habis (mode `otomatis` lalu memakai pembacaan lokal), atau foto tidak terbaca. Isi manual, file tetap bisa disimpan. |
+| `OCR (Tesseract) belum terpasang` | Unggah `packages.txt` ke GitHub lalu Reboot aplikasi. |
