@@ -152,6 +152,20 @@ def buang_file(sesi, file_id):
                     json={"trashed": True}), "Membuang file")
 
 
+def ubah_file(sesi, file_id, nama=None, folder_baru_id=None):
+    """Ganti nama dan/atau pindahkan file ke folder lain (ID file tidak berubah, jadi tautan tetap berlaku)."""
+    params = {"supportsAllDrives": "true", "fields": "id,name,parents"}
+    if folder_baru_id:
+        r = _periksa(_kirim(sesi, "GET", f"{API}/files/{file_id}",
+                            params={"fields": "parents", "supportsAllDrives": "true"}), "Membaca lokasi file")
+        lama = [p for p in r.json().get("parents", []) if p != folder_baru_id]
+        params["addParents"] = folder_baru_id
+        if lama:
+            params["removeParents"] = ",".join(lama)
+    badan = {"name": nama} if nama else {}
+    _periksa(_kirim(sesi, "PATCH", f"{API}/files/{file_id}", params=params, json=badan), "Mengubah file")
+
+
 def unduh_file(sesi, file_id):
     r = _periksa(_kirim(sesi, "GET", f"{API}/files/{file_id}",
                         params={"alt": "media", "supportsAllDrives": "true"}), "Mengambil file")

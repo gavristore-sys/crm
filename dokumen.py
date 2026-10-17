@@ -9,15 +9,17 @@ from datetime import date
 
 import gspread
 from crm_data import kunci_nama
-from sheets_io import pastikan_kolom
+from sheets_io import edit_kolom, pastikan_kolom
 from tugas import sekarang
 
 JENIS = ["Penawaran", "PO", "Surat Jalan", "Kwitansi", "Faktur Pajak", "Bukti Pembayaran"]
 BUKTI = "Bukti Pembayaran"      # satu-satunya jenis yang boleh terdiri dari beberapa file
 MAKS_BERKAS_BUKTI = 10
+CARA_BAYAR = ["Kredit", "Tunai", "CBD"]   # CBD = Cash Before Delivery (bayar sebelum barang dikirim)
 KOLOM = ["id", "jenis", "nama_customer", "no_dokumen", "tanggal_dokumen", "nilai", "no_referensi", "keterangan",
          "nama_file", "ukuran_kb", "sha256", "folder", "drive_file_id", "drive_url", "diunggah_oleh", "diunggah_pada",
-         "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber", "jenis_transaksi", "berkas"]
+         "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber", "jenis_transaksi", "berkas",
+         "kuantitas", "satuan", "cara_bayar", "diubah_oleh", "diubah_pada", "dihapus_oleh", "dihapus_pada"]
 _TERLARANG = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 # Batas unggahan
@@ -98,8 +100,8 @@ def bersihkan_nama(teks, maks=80):
 def nama_file(jenis, tanggal, no_dokumen, customer, ekstensi, urutan=None, total=None):
     """'2026-10-14 - PO - 123-PO-2026 - PT ABC.pdf'; untuk beberapa file: '... - PT ABC (2 dari 3).pdf'"""
     ext = re.sub(r"[^a-z0-9]", "", str(ekstensi).lower()) or "bin"
-    nama = " - ".join([bersihkan_nama(tanggal, 10), bersihkan_nama(jenis, 20), bersihkan_nama(no_dokumen, 40),
-                       bersihkan_nama(customer, 50)])
+    no = bersihkan_nama(no_dokumen, 40) if re.search(r"[A-Za-z0-9]", str(no_dokumen)) else "tanpa nomor"
+    nama = " - ".join([bersihkan_nama(tanggal, 10), bersihkan_nama(jenis, 20), no, bersihkan_nama(customer, 50)])
     if total and total > 1 and urutan:
         nama += f" ({urutan} dari {total})"
     return nama + "." + ext
@@ -145,20 +147,37 @@ def cari_duplikat(baris, sha256, jenis, nama_customer, no_dokumen):
     return None
 
 
-def tambah_dokumen(ws, rec):
-    """Catat satu dokumen yang sudah tersimpan di Drive. rec: jenis, nama_customer, no_dokumen, tanggal_dokumen,
-    nilai (angka rupiah atau ''), no_referensi, keterangan, nama_file, ukuran_kb, sha256, folder, drive_file_id,
-    drive_url, diunggah_oleh. Mengembalikan id."""
-    if rec.get("jenis") not in JENIS:
+def angka_kuantitas(x):
+    """Kuantitas tersimpan (teks '36000' / '36.5' / '36,5') -> float; kosong atau tidak valid -> None."""
+    try:
+        return float(str(x).strip().replace(",", ".")) if str(x).strip() else None
+    except ValueError:
+        return None
+
+
+def _teks_angka(v):
+    """float -> '36000' atau '36.5' (teks agar tidak berubah oleh pengaturan bahasa Google Sheets)."""
+    return str(int(v)) if float(v) == int(float(v)) else f"{float(v):.3f}".rstrip("0").rstrip(".")
+
+
+def _cek(rec):
+    """Validasi dan rapikan isian dokumen (dipakai saat tambah dan ubah). Mengembalikan dict isian yang bersih."""
+    jenis = rec.get("jenis")
+    if jenis not in JENIS:
         raise ValueError("Jenis dokumen tidak valid.")
-    if not str(rec.get("nama_customer", "")).strip():
+    customer = " ".join(str(rec.get("nama_customer", "")).split())
+    if not customer:
         raise ValueError("Nama customer wajib diisi.")
-    if not str(rec.get("no_dokumen", "")).strip():
-        raise ValueError("Nomor dokumen wajib diisi (tulis '-' bila memang tidak ada).")
+    nomor = " ".join(str(rec.get("no_dokumen", "")).split())
+    if not nomor:
+        if jenis != BUKTI:
+            raise ValueError("Nomor dokumen wajib diisi (tulis '-' bila memang tidak ada).")
+        nomor = "-"  # bukti pembayaran boleh tanpa nomor (ID transaksi tidak terbaca)
     try:
         date.fromisoformat(str(rec.get("tanggal_dokumen", "")))
     except ValueError:
         raise ValueError("Tanggal dokumen tidak valid.")
+
     def angka(nilai, nama):
         if nilai in ("", None):
             return ""
@@ -169,15 +188,69 @@ def tambah_dokumen(ws, rec):
         if nilai < 0:
             raise ValueError(f"{nama} tidak boleh negatif.")
         return nilai
-    nilai = angka(rec.get("nilai", ""), "Nilai")
-    biaya = angka(rec.get("biaya_admin", ""), "Biaya admin")
+
+    kuantitas = rec.get("kuantitas", "")
+    if kuantitas not in ("", None):
+        try:
+            kuantitas = float(str(kuantitas).replace(",", "."))
+        except ValueError:
+            raise ValueError("Kuantitas harus berupa angka.")
+        if kuantitas < 0:
+            raise ValueError("Kuantitas tidak boleh negatif.")
+        kuantitas = _teks_angka(kuantitas) if kuantitas else ""
+    cara = str(rec.get("cara_bayar", "") or "").strip()
+    if cara and cara not in CARA_BAYAR:
+        raise ValueError("Cara pembayaran tidak valid.")
+    teks = lambda k: " ".join(str(rec.get(k, "") or "").split())
+    return {"jenis": jenis, "nama_customer": customer, "no_dokumen": nomor,
+            "tanggal_dokumen": str(rec["tanggal_dokumen"]), "nilai": angka(rec.get("nilai", ""), "Nilai"),
+            "no_referensi": teks("no_referensi"), "keterangan": str(rec.get("keterangan", "") or "").strip(),
+            "kuantitas": kuantitas if kuantitas is not None else "", "satuan": teks("satuan"), "cara_bayar": cara,
+            "bank_tujuan": teks("bank_tujuan"), "no_rekening_tujuan": teks("no_rekening_tujuan"),
+            "biaya_admin": angka(rec.get("biaya_admin", ""), "Biaya admin"),
+            "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi")}
+
+
+def cek_isian(rec):
+    """Validasi isian dokumen tanpa menulis apa pun (untuk memeriksa sebelum mengubah file di Drive)."""
+    return _cek(rec)
+
+
+def tambah_dokumen(ws, rec):
+    """Catat satu dokumen yang sudah tersimpan di Drive. rec: jenis, nama_customer, no_dokumen, tanggal_dokumen,
+    nilai (angka rupiah atau ''), no_referensi, keterangan, nama_file, ukuran_kb, sha256, folder, drive_file_id,
+    drive_url, berkas, diunggah_oleh, serta isian khusus jenis (kuantitas, satuan, cara_bayar untuk PO; bank_tujuan,
+    no_rekening_tujuan, biaya_admin, rekening_sumber, jenis_transaksi untuk Bukti Pembayaran). Mengembalikan id."""
+    bersih = _cek(rec)
     pastikan_kolom(ws, KOLOM)
     header = ws.row_values(1)
     ids = ws.col_values(header.index("id") + 1)[1:]
     nomor = max((int(i) for i in ids if str(i).isdigit()), default=0) + 1
-    rec = {**rec, "id": nomor, "nilai": nilai, "biaya_admin": biaya,
-           "nama_customer": " ".join(str(rec["nama_customer"]).split()),
-           "no_dokumen": " ".join(str(rec["no_dokumen"]).split()),
-           "diunggah_pada": sekarang().isoformat(timespec="seconds")}
+    rec = {**rec, **bersih, "id": nomor, "diunggah_pada": sekarang().isoformat(timespec="seconds")}
     ws.append_row([rec.get(k, "") for k in header], value_input_option="RAW")
     return nomor
+
+
+# kolom yang boleh diubah lewat ubah_dokumen (jenis tidak bisa diubah: hapus lalu unggah ulang bila salah jenis)
+_BISA_DIUBAH = ["nama_customer", "no_dokumen", "tanggal_dokumen", "nilai", "no_referensi", "keterangan", "kuantitas",
+                "satuan", "cara_bayar", "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber",
+                "jenis_transaksi"]
+_TEKNIS = ["nama_file", "folder", "berkas", "drive_file_id", "drive_url"]  # diubah saat nama/folder di Drive disesuaikan
+
+
+def ubah_dokumen(ws, id_dokumen, jenis, isi, oleh):
+    """Ubah isian dokumen yang sudah tersimpan. `isi` harus memuat nama_customer, no_dokumen, tanggal_dokumen
+    (kolom lain boleh kosong); kolom teknis (nama_file, folder, berkas, ...) boleh disertakan. Mengembalikan isian bersih."""
+    bersih = _cek({**isi, "jenis": jenis})
+    nilai = {k: bersih[k] for k in _BISA_DIUBAH}
+    nilai.update({k: isi[k] for k in _TEKNIS if k in isi})
+    nilai.update({"diubah_oleh": oleh, "diubah_pada": sekarang().isoformat(timespec="seconds")})
+    pastikan_kolom(ws, KOLOM)
+    edit_kolom(ws, [str(id_dokumen)], nilai)
+    return bersih
+
+
+def hapus_dokumen(ws, id_dokumen, oleh):
+    """Hapus lunak: baris tetap ada di Sheet (untuk jejak audit) tetapi tidak tampil dan tidak dihitung di aplikasi."""
+    pastikan_kolom(ws, KOLOM)
+    edit_kolom(ws, [str(id_dokumen)], {"dihapus_oleh": oleh, "dihapus_pada": sekarang().isoformat(timespec="seconds")})

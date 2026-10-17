@@ -6,7 +6,8 @@ Tanpa Streamlit di sini, agar mudah diuji."""
 import io
 import re
 
-from baca_dokumen import _BULAN, cocokkan_customer, ke_iso, normalisasi_hasil, parse_rupiah
+from baca_dokumen import _BULAN, _satuan, cocokkan_customer, ke_iso, norm_cara_bayar, normalisasi_hasil
+from baca_dokumen import parse_kuantitas, parse_rupiah
 from crm_data import kunci_nama
 from dokumen import JENIS
 
@@ -215,7 +216,9 @@ def cari_no_dokumen(teks, jenis):
         m = re.search(r"\bP\.?O\.?[/\-][A-Z0-9][A-Z0-9/.\-_]*\d", teks)
         if m:
             return m.group(0)
-    atas = "\n".join(teks.splitlines()[:30])
+    # cadangan: label 'No.' umum di bagian atas dokumen, tetapi bukan baris yang merujuk dokumen lain
+    lewati = r"\bref(?:erensi)?\b|\brfq\b|invoice|faktur" + ("" if jenis == "Penawaran" else r"|penawaran|quotation")
+    atas = "\n".join(b for b in teks.splitlines()[:30] if not re.search(lewati, b, re.I))
     return _cari_token(atas, r"\b(?:no|nomor)\b\.?")
 
 
@@ -335,6 +338,41 @@ def cari_keterangan(teks, jenis, ringkas_pajak=""):
         if m and len(hasil) < 2:
             hasil.append(m.group(2).strip())
     return " · ".join(hasil)[:150]
+
+
+# ---------- PO: kuantitas / tonase dan cara pembayaran ----------
+_SATUAN_QTY = r"(?:ton|tons|kg|kgs|kilogram|m3|m³|liter|ltr|lt|batang|btg|sak|zak|unit|pcs|drum|karung|roll|lembar)"
+_QTY = re.compile(r"(?<![\w.,])(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(" + _SATUAN_QTY + r")\b", re.I)
+_BARIS_TOTAL_QTY = re.compile(r"total\s*(?:qty|kuantitas|kuantiti|quantity|tonase|volume|berat)|jumlah\s*(?:qty|total)|"
+                              r"tonase|tonnage|total\s*berat", re.I)
+
+
+def cari_kuantitas(teks):
+    """(kuantitas, satuan) total barang yang dipesan. Utamakan baris 'Total Qty / Tonase'; bila tidak ada, jumlahkan
+    kuantitas tiap baris barang yang satuannya paling sering muncul. Tidak ada -> (None, '')."""
+    total, per_baris = [], []
+    for b in _baris(teks):
+        ada = [(parse_kuantitas(m.group(1)), _satuan(m.group(2))) for m in _QTY.finditer(b)]
+        ada = [(q, u) for q, u in ada if q]
+        if not ada:
+            continue
+        (total if _BARIS_TOTAL_QTY.search(b) else per_baris).append(ada[-1] if _BARIS_TOTAL_QTY.search(b) else ada[0])
+    if total:
+        return total[-1]
+    if per_baris:
+        utama = max({u for _, u in per_baris}, key=lambda u: sum(1 for _, x in per_baris if x == u))
+        return sum(q for q, u in per_baris if u == utama), utama
+    return None, ""
+
+
+def cari_cara_bayar(teks):
+    """'CBD' / 'Tunai' / 'Kredit' dari baris yang membahas pembayaran; CBD diutamakan, lalu Tunai, lalu Kredit."""
+    ketemu = {norm_cara_bayar(b) for b in _baris(teks)
+              if re.search(r"pembayaran|payment|bayar|terms|termin|\btop\b|\btempo\b|\bcbd\b|cash", b, re.I)}
+    for c in ("CBD", "Tunai", "Kredit"):
+        if c in ketemu:
+            return c
+    return ""
 
 
 # ---------- Bukti Pembayaran (struk bank, resi, tangkapan layar transfer) ----------
@@ -457,7 +495,9 @@ def dari_teks(teks, jenis=None, daftar_customer=()):
     hasil = normalisasi_hasil({
         "jenis": jenis_final, "nama_customer": nama, "no_dokumen": no, "tanggal_dokumen": cari_tanggal(teks),
         "nilai": nilai, "no_referensi": cari_referensi(teks, jenis_final, no),
-        "keterangan": cari_keterangan(teks, jenis_final, ringkas)})
+        "keterangan": cari_keterangan(teks, jenis_final, ringkas),
+        **({"kuantitas": cari_kuantitas(teks)[0], "satuan": cari_kuantitas(teks)[1], "cara_bayar": cari_cara_bayar(teks)}
+           if jenis_final == "PO" else {})})
     return hasil
 
 

@@ -24,9 +24,11 @@ from keluhan import KATEGORI, PRIORITAS, STATUS as STATUS_KELUHAN, TERBUKA, tamb
 from keluhan import KOLOM as KOLOM_KELUHAN
 from keluhan import baca as baca_keluhan
 from dokumen import JENIS as JENIS_DOKUMEN, KOLOM as KOLOM_DOKUMEN, cari_duplikat, jalur_folder, sha256_hex, tambah_dokumen, ws_dokumen
-from dokumen import BUKTI, MAKS_BERKAS_BUKTI, MAKS_HALAMAN, MAKS_MB, daftar_berkas, periksa_berkas
+from dokumen import BUKTI, MAKS_BERKAS_BUKTI, MAKS_HALAMAN, MAKS_MB, cek_isian, daftar_berkas, hapus_dokumen
+from dokumen import periksa_berkas, ubah_dokumen
+from dokumen import CARA_BAYAR as CARA_BAYAR_DOK
 from dokumen import baca as baca_dokumen_sheet, nama_file as nama_file_dokumen
-from baca_dokumen import MODEL_BAWAAN, bukti_kosong, cocokkan_customer, gabung_bukti
+from baca_dokumen import MODEL_BAWAAN, bukti_kosong, cocokkan_customer, gabung_bukti, parse_kuantitas
 from baca_dokumen import baca as baca_isi_dokumen
 from baca_lokal import baca as baca_lokal_isi
 import drive_io
@@ -189,6 +191,7 @@ def muat_dokumen():
     ws = sambung_dokumen()
     d = pd.DataFrame(baca_dokumen_sheet(ws)) if ws is not None else pd.DataFrame()
     d = d.reindex(columns=KOLOM_DOKUMEN).fillna("").astype(str)
+    d = d[d["dihapus_pada"] == ""]  # dokumen yang sudah dihapus tidak tampil dan tidak dihitung
     d["kunci"] = d["nama_customer"].map(kunci_nama)
     d["_n"] = pd.to_numeric(d["id"], errors="coerce").fillna(0)
     return d.sort_values("_n", ascending=False).drop(columns=["_n"])
@@ -496,6 +499,115 @@ def baca_banyak(files, jenis, ai, model_ai, mode, daftar):
     return m
 
 
+def fmt_angka_id(v):
+    """36000.0 -> '36.000', 12.5 -> '12,5' (format Indonesia); kosong -> ''."""
+    if v in (None, ""):
+        return ""
+    try:
+        x = float(str(v).replace(",", "."))
+    except ValueError:
+        return ""
+    t = f"{x:,.3f}".rstrip("0").rstrip(".")
+    return t.replace(",", "§").replace(".", ",").replace("§", ".")
+
+
+def fmt_kuantitas(k, satuan=""):
+    teks = fmt_angka_id(k)
+    return f"{teks} {satuan}".strip() if teks else ""
+
+
+def ambil_hasil(files, tok, jenis, ai, model_ai, mode, daftar, spinner):
+    """Hasil baca untuk satu kelompok file; dibaca sekali per sesi lalu disimpan (kegagalan juga disimpan)."""
+    cache = st.session_state.setdefault("dok_baca", {})
+    if tok not in cache and (mode != "claude" or ai is not None):
+        with st.spinner(spinner):
+            try:
+                cache[tok] = baca_banyak(files, jenis, ai, model_ai, mode, daftar)
+            except Exception as e:
+                cache[tok] = {"_error": str(e)[:300]}
+    return cache.get(tok, {}), cache
+
+
+def tampil_status_baca(hasil):
+    if hasil.get("_error"):
+        st.warning(f"Dokumen belum bisa dibaca otomatis ({hasil['_error']}). Isi manual di bawah.")
+    elif hasil:
+        if hasil.get("_sumber") == "claude":
+            st.success("Dibaca dengan AI (Claude). Periksa dan koreksi isian di bawah sebelum menyimpan.")
+        else:
+            st.success(f"Dibaca secara lokal ({hasil.get('_metode') or 'tanpa AI'}). Hasilnya perkiraan: "
+                       "periksa teliti nomor dokumen, tanggal, dan nilai sebelum menyimpan.")
+        if hasil.get("_gagal"):
+            st.warning("Belum terbaca: " + "; ".join(hasil["_gagal"]) +
+                       ". Nilai dan biaya dari file itu belum ikut dijumlahkan, tambahkan manual di bawah.")
+        if hasil.get("_catatan"):
+            st.caption(hasil["_catatan"])
+        if hasil.get("_teks"):
+            with st.expander("Lihat teks yang terbaca dari dokumen"):
+                st.text(hasil["_teks"][:3000])
+
+
+def form_bukti(hasil, tk, label_no, tampil_ref=True, dengan_tanggal=False):
+    """Isian Bukti Pembayaran (dipakai untuk unggah bukti sendiri dan bukti yang dilampirkan pada PO).
+    Nomor dokumen / ID transaksi boleh kosong. Mengembalikan dict isian."""
+    h = {}
+    if dengan_tanggal:
+        tgl_aw = date.fromisoformat(hasil["tanggal_dokumen"]) if hasil.get("tanggal_dokumen") else hari_ini()
+        h["tgl"] = st.date_input("Tanggal bukti pembayaran", value=tgl_aw, key=f"bk_t_{tk}")
+    h["no"] = st.text_input(label_no, value=hasil.get("no_dokumen", ""), key=f"bk_n_{tk}")
+    d1, d2 = st.columns(2)
+    h["nilai"] = d1.number_input("Nilai (Rp), nominal yang dikirim tanpa biaya admin", min_value=0,
+                                 value=int(hasil.get("nilai") or 0), step=1000, format="%d", key=f"bk_v_{tk}")
+    h["ref"] = d2.text_input("Nomor referensi (PO / faktur yang dibayar)", value=hasil.get("no_referensi", ""),
+                             key=f"bk_r_{tk}") if tampil_ref else ""
+    e1, e2 = st.columns(2)
+    h["bank"] = e1.text_input("Bank tujuan", value=hasil.get("bank_tujuan", ""), key=f"bk_bk_{tk}")
+    h["rek"] = e2.text_input("No. rekening tujuan", value=hasil.get("no_rekening_tujuan", ""), key=f"bk_rt_{tk}")
+    f1, f2 = st.columns(2)
+    h["biaya"] = f1.number_input("Biaya admin (Rp), biarkan 0 bila tidak ada", min_value=0,
+                                 value=int(hasil.get("biaya_admin") or 0), step=500, format="%d", key=f"bk_ba_{tk}")
+    h["jtrx"] = f2.text_input("Jenis transaksi", value=hasil.get("jenis_transaksi", ""), key=f"bk_jt_{tk}")
+    h["sumber"] = st.text_input("Rekening sumber (nomor dan nama pemilik)", value=hasil.get("rekening_sumber", ""),
+                                key=f"bk_rs_{tk}")
+    h["ket"] = st.text_area("Keterangan (berita transfer; untuk beberapa bukti: rincian tiap transfer)",
+                            value=hasil.get("keterangan", ""), height=120, key=f"bk_k_{tk}")
+    return h
+
+
+def batalkan_unggahan(sesi, tersimpan):
+    for b_ in tersimpan:
+        try:
+            drive_io.buang_file(sesi, b_["drive_file_id"])
+        except Exception:
+            pass
+
+
+def simpan_ke_drive(sesi, files, jenis, tanggal_iso, no_dok, customer):
+    """Unggah semua file ke folder <utama>/<jenis>/<customer>. Bila ada yang gagal, yang sudah terunggah dibatalkan."""
+    folder_utama = drive_io.id_folder(_rahasia("drive_folder_id"))
+    tersimpan, folder = [], ""
+    try:
+        for i, (nama_b, isi_b) in enumerate(files, 1):
+            nm_i = nama_file_dokumen(jenis, tanggal_iso, no_dok, customer, nama_b.rsplit(".", 1)[-1], i, len(files))
+            hd = drive_io.simpan_dokumen(sesi, folder_utama, jalur_folder(jenis, customer), nm_i,
+                                         drive_io.mime_dari_nama(nm_i), isi_b, cache_folder_drive())
+            tersimpan.append({"nama_file": nm_i, "ukuran_kb": max(1, len(isi_b) // 1024), "sha256": sha256_hex(isi_b),
+                              "drive_file_id": hd["id"], "drive_url": hd["url"]})
+            folder = hd["folder"]
+    except Exception:
+        batalkan_unggahan(sesi, tersimpan)
+        raise
+    return tersimpan, folder
+
+
+def catat_dokumen(ws, dasar, tersimpan, folder):
+    rec = {**dasar, "nama_file": tersimpan[0]["nama_file"], "ukuran_kb": sum(b_["ukuran_kb"] for b_ in tersimpan),
+           "sha256": tersimpan[0]["sha256"], "folder": folder, "drive_file_id": tersimpan[0]["drive_file_id"],
+           "drive_url": tersimpan[0]["drive_url"], "diunggah_oleh": pengguna["username"],
+           "berkas": json.dumps(tersimpan, ensure_ascii=False)}
+    return tambah_dokumen(ws, rec)
+
+
 def tombol_unduh_dokumen(d, kp):
     """Unduh lewat aplikasi (tanpa perlu akses Google Drive): ambil dulu, lalu tombol unduh muncul.
     Dokumen yang terdiri dari beberapa file menampilkan satu tombol per file."""
@@ -524,14 +636,22 @@ def ringkas_dokumen(d):
     teks = (f"{d['tanggal_dokumen']} · {d['nama_customer']}"
             + (f" · {rp(d['nilai'])}" if str(d["nilai"]).isdigit() else "")
             + (f" · ref. {d['no_referensi']}" if d["no_referensi"] else ""))
+    if d["jenis"] == "PO":
+        teks += (f" · {fmt_kuantitas(d['kuantitas'], d['satuan'])}" if fmt_kuantitas(d["kuantitas"], d["satuan"]) else "")
+        teks += f" · {d['cara_bayar']}" if d["cara_bayar"] else ""
     if d["jenis"] == BUKTI and (d["bank_tujuan"] or d["no_rekening_tujuan"]):
         teks += f" · ke {d['bank_tujuan']} {d['no_rekening_tujuan']}".rstrip()
     return teks
 
 
-def rincian_bukti(d):
-    """Baris rincian khusus Bukti Pembayaran (bank, rekening, biaya admin, jenis transaksi)."""
+def rincian_dokumen(d):
+    """Baris rincian khusus PO (kuantitas, cara bayar) dan Bukti Pembayaran (bank, rekening, biaya, jenis transaksi)."""
     baris = []
+    if d["jenis"] == "PO":
+        if fmt_kuantitas(d["kuantitas"], d["satuan"]):
+            baris.append(f"Kuantitas: {fmt_kuantitas(d['kuantitas'], d['satuan'])}")
+        if d["cara_bayar"]:
+            baris.append(f"Cara pembayaran: {'CBD (Cash Before Delivery)' if d['cara_bayar'] == 'CBD' else d['cara_bayar']}")
     for label, kunci in (("Bank tujuan", "bank_tujuan"), ("No. rekening tujuan", "no_rekening_tujuan"),
                          ("Rekening sumber", "rekening_sumber"), ("Jenis transaksi", "jenis_transaksi")):
         if d[kunci]:
@@ -559,6 +679,153 @@ def bagian_dokumen(kunci_c, kp):
                 tombol_unduh_dokumen(d, kp)
         if len(dk) > 30:
             st.caption(f"Menampilkan 30 terbaru dari {len(dk)}. Lihat semuanya di tab Dokumen.")
+
+
+def panel_ubah_dokumen(d, sesi, ws, nama_opsi, unik_c):
+    """Ubah isian dokumen yang sudah tersimpan. Bila customer / tanggal / nomor berubah, nama dan folder file di
+    Google Drive ikut disesuaikan. Jenis dokumen tidak bisa diubah."""
+    jenis, id_d = d["jenis"], d["id"]
+    st.caption(f"Jenis ({jenis}) tidak bisa diubah; bila salah jenis, hapus lalu unggah ulang. Mengubah customer, "
+               "tanggal, atau nomor juga menyesuaikan nama dan folder file di Google Drive.")
+    kc = kunci_nama(d["nama_customer"])
+    sekarang_c = unik_c.get(kc, d["nama_customer"])
+    opsi = nama_opsi if sekarang_c in nama_opsi else [sekarang_c] + list(nama_opsi)
+    try:
+        tgl_aw = date.fromisoformat(d["tanggal_dokumen"])
+    except ValueError:
+        tgl_aw = hari_ini()
+    with st.form(f"dok_ubah_{id_d}"):
+        cust = st.selectbox("Nama customer", opsi, index=_idx(opsi, sekarang_c), accept_new_options=pengguna["peran"] == "admin",
+                            key=f"ub_c_{id_d}")
+        u1, u2 = st.columns(2)
+        no = u1.text_input("Nomor dokumen" + (" (boleh kosong)" if jenis == BUKTI else ""), value=d["no_dokumen"] if d["no_dokumen"] != "-" else "",
+                           key=f"ub_n_{id_d}")
+        tgl = u2.date_input("Tanggal dokumen", value=tgl_aw, key=f"ub_t_{id_d}")
+        v1, v2 = st.columns(2)
+        nilai = v1.number_input("Nilai (Rp)", min_value=0, value=int(d["nilai"]) if str(d["nilai"]).isdigit() else 0,
+                                step=1000, format="%d", key=f"ub_v_{id_d}")
+        ref = v2.text_input("Nomor referensi", value=d["no_referensi"], key=f"ub_r_{id_d}")
+        kuantitas_t = satuan = cara = bank = rek = jtrx = sumber = ""
+        biaya = 0
+        if jenis == "PO":
+            q1, q2, q3 = st.columns([2, 1, 2])
+            kuantitas_t = q1.text_input("Kuantitas / tonase (contoh 36.000 atau 12,5)", value=fmt_angka_id(d["kuantitas"]),
+                                        key=f"ub_q_{id_d}")
+            ops = list(dict.fromkeys(OPSI_SATUAN + ([d["satuan"]] if d["satuan"] else [])))
+            satuan = q2.selectbox("Satuan", ops, index=_idx(ops, d["satuan"], None), accept_new_options=True,
+                                  placeholder="ton, kg, m3, ...", key=f"ub_s_{id_d}") or ""
+            cara = q3.selectbox("Cara pembayaran", CARA_BAYAR_DOK, index=_idx(CARA_BAYAR_DOK, d["cara_bayar"], None),
+                                format_func=lambda c: "CBD (Cash Before Delivery)" if c == "CBD" else c,
+                                placeholder="Pilih cara pembayaran", key=f"ub_cb_{id_d}") or ""
+        if jenis == BUKTI:
+            e1, e2 = st.columns(2)
+            bank = e1.text_input("Bank tujuan", value=d["bank_tujuan"], key=f"ub_bk_{id_d}")
+            rek = e2.text_input("No. rekening tujuan", value=d["no_rekening_tujuan"], key=f"ub_rt_{id_d}")
+            f1, f2 = st.columns(2)
+            biaya = f1.number_input("Biaya admin (Rp)", min_value=0, value=int(d["biaya_admin"]) if str(d["biaya_admin"]).isdigit() else 0,
+                                    step=500, format="%d", key=f"ub_ba_{id_d}")
+            jtrx = f2.text_input("Jenis transaksi", value=d["jenis_transaksi"], key=f"ub_jt_{id_d}")
+            sumber = st.text_input("Rekening sumber", value=d["rekening_sumber"], key=f"ub_rs_{id_d}")
+        ket = st.text_area("Keterangan", value=d["keterangan"], height=120, key=f"ub_k_{id_d}")
+        simpan = st.form_submit_button("Simpan perubahan dokumen", type="primary")
+    if not simpan:
+        return
+    cust_final = (unik_c.get(kunci_nama(cust)) or " ".join(str(cust).split())) if cust else ""
+    kuantitas = ""
+    if kuantitas_t.strip():
+        q_ = parse_kuantitas(kuantitas_t)
+        if q_ is None:
+            st.error("Kuantitas tidak terbaca sebagai angka. Contoh: 36.000 atau 12,5.")
+            return
+        kuantitas = q_
+    isi = {"nama_customer": cust_final, "no_dokumen": no, "tanggal_dokumen": tgl.isoformat(),
+           "nilai": int(nilai) if nilai else "", "no_referensi": ref, "keterangan": ket, "kuantitas": kuantitas,
+           "satuan": satuan, "cara_bayar": cara, "bank_tujuan": bank, "no_rekening_tujuan": rek,
+           "biaya_admin": int(biaya) if biaya else "", "rekening_sumber": sumber, "jenis_transaksi": jtrx}
+    try:
+        bersih = cek_isian({**isi, "jenis": jenis})  # periksa dulu sebelum menyentuh Google Drive
+    except ValueError as e:
+        st.error(str(e))
+        return
+    berkas = daftar_berkas(d)
+    folder_baru = "/".join(jalur_folder(jenis, bersih["nama_customer"]))
+    pindah = folder_baru != d["folder"]
+    gagal, baru, fid_folder = [], [], None
+    if sesi is not None and berkas:
+        if pindah:
+            induk = drive_io.id_folder(_rahasia("drive_folder_id"))
+            try:
+                for bagian in jalur_folder(jenis, bersih["nama_customer"]):
+                    induk = drive_io.cari_atau_buat_folder(sesi, bagian, induk, cache_folder_drive())
+                fid_folder = induk
+            except Exception as e:
+                gagal.append(f"folder baru ({str(e)[:60]})")
+        for i, b_ in enumerate(berkas, 1):
+            nm = nama_file_dokumen(jenis, bersih["tanggal_dokumen"], bersih["no_dokumen"], bersih["nama_customer"],
+                                   str(b_.get("nama_file", "")).rsplit(".", 1)[-1], i, len(berkas))
+            ganti, b2 = nm != b_.get("nama_file"), dict(b_)
+            if ganti or (pindah and fid_folder):
+                try:
+                    drive_io.ubah_file(sesi, b_["drive_file_id"], nama=nm if ganti else None,
+                                       folder_baru_id=fid_folder if pindah else None)
+                    b2["nama_file"] = nm
+                except Exception as e:
+                    gagal.append(f"{b_.get('nama_file')} ({str(e)[:60]})")
+            baru.append(b2)
+    else:
+        baru = berkas
+    teknis = {"folder": folder_baru if (not pindah or (fid_folder and not gagal) or not berkas or sesi is None) else d["folder"]}
+    if baru:
+        teknis.update({"nama_file": baru[0]["nama_file"], "berkas": json.dumps(baru, ensure_ascii=False)})
+    try:
+        ubah_dokumen(ws, id_d, jenis, {**isi, **teknis}, pengguna["username"])
+    except Exception as e:
+        st.error(f"Gagal menyimpan perubahan: {e}")
+        return
+    muat_dokumen.clear()
+    pesan = "Dokumen diperbarui."
+    if sesi is None and (pindah or berkas):
+        pesan += " Google Drive belum siap, jadi nama dan folder file di Drive belum disesuaikan."
+    if gagal:
+        pesan += " Sebagian file di Drive belum bisa disesuaikan: " + "; ".join(gagal) + "."
+    st.session_state["pesan"] = pesan
+    st.rerun()
+
+
+def panel_hapus_dokumen(d, sesi, ws):
+    """Hapus dokumen: file di Drive dipindah ke tempat sampah (bisa dipulihkan dari Drive), baris di Sheet ditandai
+    terhapus sehingga tidak tampil lagi di aplikasi."""
+    jumlah = len(daftar_berkas(d))
+    st.warning(f"Menghapus {d['jenis']} {d['no_dokumen']} ({d['nama_customer']}). {jumlah} file di Google Drive dipindah ke "
+               "tempat sampah Drive dan dokumen ini hilang dari daftar. Dokumen lain yang terkait (misalnya bukti "
+               "pembayaran milik PO ini) tidak ikut terhapus.")
+    yakin = st.checkbox("Saya yakin ingin menghapus dokumen ini", key=f"hp_y_{d['id']}")
+    if st.button("Hapus dokumen", disabled=not yakin, key=f"hp_b_{d['id']}"):
+        gagal = []
+        if sesi is not None:
+            for b_ in daftar_berkas(d):
+                try:
+                    drive_io.buang_file(sesi, b_["drive_file_id"])
+                except Exception as e:
+                    gagal.append(f"{b_.get('nama_file')} ({str(e)[:60]})")
+        try:
+            hapus_dokumen(ws, d["id"], pengguna["username"])
+        except Exception as e:
+            st.error(f"Gagal menghapus: {e}")
+            return
+        muat_dokumen.clear()
+        for k_ in [k for k in st.session_state if str(k).startswith(f"dl_tab_{d['id']}_")]:
+            del st.session_state[k_]
+        pesan = f"Dokumen {d['jenis']} {d['no_dokumen']} dihapus."
+        if sesi is None and jumlah:
+            pesan += " Google Drive belum siap, jadi file di Drive tidak dipindah ke tempat sampah."
+        if gagal:
+            pesan += " File yang belum bisa dibuang dari Drive: " + "; ".join(gagal) + "."
+        st.session_state["pesan"] = pesan
+        st.rerun()
+
+
+OPSI_SATUAN = ["ton", "kg", "m3", "liter", "batang", "sak", "unit", "pcs"]
 
 
 def kartu_keluhan(k):
@@ -1645,19 +1912,65 @@ with tab_keluhan:
                     form_keluhan_baru(peta_nama[kc], sites_k, riw_k, "tk")
 
 
-# ---------------- Tab Dokumen (unggah ke Google Drive + daftar) ----------------
+# ---------------- Tab Dokumen (unggah ke Google Drive, daftar, ubah, hapus) ----------------
+def galat_unggahan(files):
+    """Daftar pesan kesalahan untuk sekelompok file unggahan (kosong = semua file sah)."""
+    galat = []
+    if len(files) > MAKS_BERKAS_BUKTI:
+        galat.append(f"Maksimal {MAKS_BERKAS_BUKTI} file sekaligus.")
+    for nama_b, isi_b in files:
+        try:
+            periksa_berkas(nama_b, isi_b)
+        except ValueError as e:
+            galat.append(f"{nama_b}: {e}")
+    shas_ = [sha256_hex(isi) for _, isi in files]
+    if len(set(shas_)) < len(shas_):
+        galat.append("Ada file yang sama terunggah dua kali. Hapus salah satunya.")
+    return galat
+
+
+def siapkan_ai():
+    """(mode pembaca, klien Claude atau None, model). Mode: otomatis (bawaan) | lokal | claude."""
+    mode = (_rahasia("pembaca") or "otomatis").lower()
+    ai = None
+    if mode in ("claude", "otomatis") and _rahasia("anthropic_api_key"):
+        try:
+            ai = klien_anthropic()
+        except Exception as e:
+            if mode == "claude":
+                st.warning(f"Pembacaan dengan Claude belum bisa dipakai: library 'anthropic' belum terpasang ({e}). "
+                           "Tambahkan 'anthropic' di requirements.txt.")
+    elif mode == "claude":
+        st.info("pembaca = 'claude' tetapi anthropic_api_key belum diisi di Secrets. Isi manual dulu.")
+    return mode, ai, _rahasia("anthropic_model") or MODEL_BAWAAN
+
+
+def dasar_dokumen(jenis, cust, no, tgl_iso, nilai, ref, ket, kuantitas="", satuan="", cara="", bank="", rek="",
+                  biaya=0, sumber="", jtrx=""):
+    return {"jenis": jenis, "nama_customer": cust, "no_dokumen": no, "tanggal_dokumen": tgl_iso,
+            "nilai": int(nilai) if nilai else "", "no_referensi": ref.strip(), "keterangan": ket.strip(),
+            "kuantitas": kuantitas, "satuan": satuan, "cara_bayar": cara, "bank_tujuan": bank.strip(),
+            "no_rekening_tujuan": rek.strip(), "biaya_admin": int(biaya) if biaya else "",
+            "rekening_sumber": sumber.strip(), "jenis_transaksi": jtrx.strip()}
+
+
 with tab_dokumen:
     ws_dk = sambung_dokumen()
     if ws_dk is None:
         st.info("Mode lokal: arsip dokumen aktif setelah aplikasi terhubung ke Google Sheets dan Google Drive.")
     else:
+        sesi, drive_pesan = None, ""
+        try:
+            sesi = sesi_drive()
+        except Exception as e:
+            drive_pesan = str(e)
+        unik_c = {}
+        for n in df["nama_customer"]:
+            unik_c.setdefault(kunci_nama(n), n)
+        nama_opsi = sorted(unik_c.values())
+
         if bisa_ubah:
             st.subheader("Unggah dokumen")
-            sesi, drive_pesan = None, ""
-            try:
-                sesi = sesi_drive()
-            except Exception as e:
-                drive_pesan = str(e)
             if sesi is None:
                 st.warning(f"Google Drive belum siap: {drive_pesan} Ikuti langkah di PANDUAN_DRIVE.md, lalu Reboot aplikasi.")
             else:
@@ -1668,16 +1981,7 @@ with tab_dokumen:
                     type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"dok_file_{n_d}")
                 files = [(b.name, b.getvalue()) for b in (berkas_list or [])]
                 shas = [sha256_hex(isi) for _, isi in files]
-                galat_berkas = []
-                if len(files) > MAKS_BERKAS_BUKTI:
-                    galat_berkas.append(f"Maksimal {MAKS_BERKAS_BUKTI} file sekaligus.")
-                for nama_b, isi_b in files:
-                    try:
-                        periksa_berkas(nama_b, isi_b)
-                    except ValueError as e:
-                        galat_berkas.append(f"{nama_b}: {e}")
-                if len(set(shas)) < len(shas):
-                    galat_berkas.append("Ada file yang sama terunggah dua kali. Hapus salah satunya.")
+                galat_berkas = galat_unggahan(files) if files else []
                 if not files:
                     st.caption(f"PDF (maksimal {MAKS_HALAMAN} halaman), JPG, atau PNG; ukuran maksimal {MAKS_MB} MB per file. "
                                "Isiannya dibaca otomatis dari dokumen, lalu bisa Anda koreksi sebelum disimpan.")
@@ -1687,49 +1991,13 @@ with tab_dokumen:
                 else:
                     banyak = len(files) > 1
                     tok = sha256_hex("".join(sorted(shas)).encode())[:10]
-                    cache_baca = st.session_state.setdefault("dok_baca", {})
-                    model_ai = _rahasia("anthropic_model") or MODEL_BAWAAN
-                    unik_c = {}
-                    for n in df["nama_customer"]:
-                        unik_c.setdefault(kunci_nama(n), n)
-                    nama_opsi = sorted(unik_c.values())
-                    mode_baca = (_rahasia("pembaca") or "otomatis").lower()  # otomatis | lokal | claude
-                    ai = None
-                    if mode_baca in ("claude", "otomatis") and _rahasia("anthropic_api_key"):
-                        try:
-                            ai = klien_anthropic()
-                        except Exception as e:
-                            if mode_baca == "claude":
-                                st.warning(f"Pembacaan dengan Claude belum bisa dipakai: library 'anthropic' belum "
-                                           f"terpasang ({e}). Tambahkan 'anthropic' di requirements.txt.")
-                    elif mode_baca == "claude":
-                        st.info("pembaca = 'claude' tetapi anthropic_api_key belum diisi di Secrets. Isi manual dulu.")
+                    mode_baca, ai, model_ai = siapkan_ai()
                     if banyak:
                         st.caption(f"{len(files)} file digabung menjadi satu Bukti Pembayaran: tanggal diambil dari yang "
                                    "terlama, nilai dan biaya admin dijumlahkan, data yang berbeda-beda dirinci di keterangan.")
-                    if tok not in cache_baca and (mode_baca != "claude" or ai is not None):
-                        with st.spinner(f"Membaca {len(files)} file..." if banyak else "Membaca dokumen..."):
-                            try:
-                                cache_baca[tok] = baca_banyak(files, None, ai, model_ai, mode_baca, nama_opsi)
-                            except Exception as e:
-                                cache_baca[tok] = {"_error": str(e)[:300]}
-                    hasil = cache_baca.get(tok, {})
-                    if hasil.get("_error"):
-                        st.warning(f"Dokumen belum bisa dibaca otomatis ({hasil['_error']}). Isi manual di bawah.")
-                    elif hasil:
-                        if hasil.get("_sumber") == "claude":
-                            st.success("Dokumen dibaca dengan AI (Claude). Periksa dan koreksi isian di bawah sebelum menyimpan.")
-                        else:
-                            st.success(f"Dokumen dibaca secara lokal ({hasil.get('_metode') or 'tanpa AI'}). Hasilnya perkiraan: "
-                                       "periksa teliti nomor dokumen, tanggal, dan nilai sebelum menyimpan.")
-                        if hasil.get("_gagal"):
-                            st.warning("Belum terbaca: " + "; ".join(hasil["_gagal"]) +
-                                       ". Nilai dan biaya dari file itu belum ikut dijumlahkan, tambahkan manual di bawah.")
-                        if hasil.get("_catatan"):
-                            st.caption(hasil["_catatan"])
-                        if hasil.get("_teks"):
-                            with st.expander("Lihat teks yang terbaca dari dokumen"):
-                                st.text(hasil["_teks"][:3000])
+                    hasil, cache_baca = ambil_hasil(files, tok, None, ai, model_ai, mode_baca, nama_opsi,
+                                                    f"Membaca {len(files)} file..." if banyak else "Membaca dokumen...")
+                    tampil_status_baca(hasil)
                     ver = st.session_state.get(f"dok_ver_{tok}", 0)
                     tk = f"{tok}_{ver}"
 
@@ -1751,31 +2019,47 @@ with tab_dokumen:
                                       if awal_c and skor < 1 else "")
                                    + ("" if awal_c else " · tidak ada yang cocok di daftar customer, pilih manual"))
                     cust_final = (unik_c.get(kunci_nama(cust_f)) or " ".join(str(cust_f).split())) if cust_f else ""
-                    no_f = st.text_input("Nomor dokumen (untuk bukti pembayaran: ID transaksi)",
-                                         value=hasil.get("no_dokumen", ""), key=f"dok_n_{tk}")
-                    d1, d2 = st.columns(2)
-                    nilai_f = d1.number_input("Nilai (Rp), biarkan 0 bila tidak ada" if jenis_f != BUKTI
-                                              else "Nilai (Rp), nominal yang dikirim tanpa biaya admin", min_value=0,
-                                              value=int(hasil.get("nilai") or 0), step=1000, format="%d", key=f"dok_v_{tk}")
-                    ref_f = d2.text_input("Nomor referensi (PO / penawaran / faktur terkait)",
-                                          value=hasil.get("no_referensi", ""), key=f"dok_r_{tk}")
-                    bank_f = rek_f = sumber_f = jtrx_f = ""
-                    biaya_f = 0
+                    kc_final = kunci_nama(cust_final)
+
+                    bank_f = rek_f = sumber_f = jtrx_f = satuan_f = cara_f = ""
+                    biaya_f, kuantitas_f, kuantitas_ok = 0, "", True
                     if jenis_f == BUKTI:
-                        e1, e2 = st.columns(2)
-                        bank_f = e1.text_input("Bank tujuan", value=hasil.get("bank_tujuan", ""), key=f"dok_bk_{tk}")
-                        rek_f = e2.text_input("No. rekening tujuan", value=hasil.get("no_rekening_tujuan", ""),
-                                              key=f"dok_rt_{tk}")
-                        f1, f2 = st.columns(2)
-                        biaya_f = f1.number_input("Biaya admin (Rp), biarkan 0 bila tidak ada", min_value=0,
-                                                  value=int(hasil.get("biaya_admin") or 0), step=500, format="%d",
-                                                  key=f"dok_ba_{tk}")
-                        jtrx_f = f2.text_input("Jenis transaksi", value=hasil.get("jenis_transaksi", ""),
-                                               key=f"dok_jt_{tk}")
-                        sumber_f = st.text_input("Rekening sumber (nomor dan nama pemilik)",
-                                                 value=hasil.get("rekening_sumber", ""), key=f"dok_rs_{tk}")
-                    ket_f = st.text_area("Keterangan (proyek / lokasi / barang; untuk beberapa bukti: rincian tiap transfer)",
-                                         value=hasil.get("keterangan", ""), height=120, key=f"dok_k_{tk}")
+                        hb0 = form_bukti(hasil, tk, "Nomor dokumen (untuk bukti pembayaran: ID transaksi, boleh kosong)")
+                        no_f, nilai_f, ref_f, ket_f = hb0["no"], hb0["nilai"], hb0["ref"], hb0["ket"]
+                        bank_f, rek_f, biaya_f, jtrx_f, sumber_f = hb0["bank"], hb0["rek"], hb0["biaya"], hb0["jtrx"], hb0["sumber"]
+                    else:
+                        no_f = st.text_input("Nomor dokumen", value=hasil.get("no_dokumen", ""), key=f"dok_n_{tk}")
+                        d1, d2 = st.columns(2)
+                        nilai_f = d1.number_input("Nilai (Rp), biarkan 0 bila tidak ada", min_value=0,
+                                                  value=int(hasil.get("nilai") or 0), step=1000, format="%d", key=f"dok_v_{tk}")
+                        ref_f = d2.text_input("Nomor referensi (PO / penawaran / faktur terkait)",
+                                              value=hasil.get("no_referensi", ""), key=f"dok_r_{tk}")
+                        if jenis_f == "PO":
+                            cara_cust = ""
+                            if cust_final:
+                                baris_c = df[df["nama_customer"].map(kunci_nama) == kc_final]
+                                cara_cust = baris_c["cara_bayar"].iloc[0] if not baris_c.empty else ""
+                            cara_aw = hasil.get("cara_bayar") or (cara_cust if cara_cust in CARA_BAYAR_DOK else "")
+                            q1, q2, q3 = st.columns([2, 1, 2])
+                            kuantitas_t = q1.text_input("Kuantitas / tonase PO (contoh 36.000 atau 12,5)",
+                                                        value=fmt_angka_id(hasil.get("kuantitas")), key=f"dok_q_{tk}")
+                            ops = list(dict.fromkeys(OPSI_SATUAN + ([hasil["satuan"]] if hasil.get("satuan") else [])))
+                            satuan_f = q2.selectbox("Satuan", ops, index=_idx(ops, hasil.get("satuan"), None),
+                                                    accept_new_options=True, placeholder="ton, kg, ...",
+                                                    key=f"dok_s_{tk}") or ""
+                            cara_f = q3.selectbox("Cara pembayaran", CARA_BAYAR_DOK, index=_idx(CARA_BAYAR_DOK, cara_aw, None),
+                                                  format_func=lambda c: "CBD (Cash Before Delivery)" if c == "CBD" else c,
+                                                  placeholder="Pilih cara pembayaran",
+                                                  key=f"dok_cb_{tk}_{kc_final}") or ""
+                            if not hasil.get("cara_bayar") and cara_cust in CARA_BAYAR_DOK:
+                                st.caption(f"Cara bayar customer ini di data pelanggan: {cara_cust}.")
+                            if kuantitas_t.strip():
+                                kuantitas_f = parse_kuantitas(kuantitas_t)
+                                if kuantitas_f is None:
+                                    kuantitas_ok = False
+                                    st.error("Kuantitas tidak terbaca sebagai angka. Contoh: 36.000 atau 12,5.")
+                        ket_f = st.text_area("Keterangan (proyek / lokasi / barang)", value=hasil.get("keterangan", ""),
+                                             height=120, key=f"dok_k_{tk}")
                     if st.button("Baca ulang sesuai jenis dokumen yang dipilih", key=f"dok_ulang_{tk}"):
                         if not jenis_f:
                             st.warning("Pilih jenis dokumen dulu.")
@@ -1788,14 +2072,60 @@ with tab_dokumen:
                             st.session_state[f"dok_ver_{tok}"] = ver + 1  # isian dimuat ulang dari hasil baru
                             st.rerun()
 
-                    siap, lanjut = bool(jenis_f and cust_final and no_f.strip()), False
+                    # --- PO dengan cara bayar Tunai / CBD: bukti pembayaran boleh dilampirkan sekaligus
+                    files_b, hb, galat_b, shas_b = [], None, [], []
+                    if jenis_f == "PO" and cara_f in ("Tunai", "CBD"):
+                        st.markdown("**Bukti pembayaran (opsional)**")
+                        st.caption(f"Cara pembayaran {cara_f}: bukti pembayarannya bisa langsung diunggah di sini "
+                                   "(boleh beberapa file). Disimpan sebagai Bukti Pembayaran dengan referensi nomor PO ini.")
+                        berkas_b = st.file_uploader("Unggah bukti pembayaran (PDF, JPG, atau PNG)",
+                                                    type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True,
+                                                    key=f"dok_bukti_{n_d}")
+                        files_b = [(b.name, b.getvalue()) for b in (berkas_b or [])]
+                        shas_b = [sha256_hex(isi) for _, isi in files_b]
+                        galat_b = galat_unggahan(files_b) if files_b else []
+                        if files_b and galat_b:
+                            for g in galat_b:
+                                st.error(g)
+                        elif files_b:
+                            tok_b = sha256_hex("".join(sorted(shas_b)).encode())[:10]
+                            hasil_b, cache_b = ambil_hasil(files_b, tok_b, BUKTI, ai, model_ai, mode_baca, nama_opsi,
+                                                           f"Membaca {len(files_b)} bukti pembayaran...")
+                            tampil_status_baca(hasil_b)
+                            ver_b = st.session_state.get(f"dok_verb_{tok_b}", 0)
+                            tkb = f"{tok_b}_{ver_b}"
+                            pembayar = hasil_b.get("nama_customer", "")
+                            if pembayar and cust_final and cocokkan_customer(pembayar, [cust_final])[1] < 0.8:
+                                st.warning(f"Pembayar di bukti ({pembayar}) tampak berbeda dari customer PO ({cust_final}). "
+                                           "Pastikan bukti ini milik PO ini.")
+                            hb = form_bukti(hasil_b, tkb, "ID transaksi bukti pembayaran (boleh kosong bila tidak terbaca)",
+                                            tampil_ref=False, dengan_tanggal=True)
+                            if nilai_f and hb["nilai"]:
+                                st.caption(f"Nilai PO {rp(nilai_f)} · bukti pembayaran {rp(hb['nilai'])}"
+                                           + (" · lunas" if hb["nilai"] >= nilai_f else f" · kurang {rp(nilai_f - hb['nilai'])}"))
+                            if st.button("Baca ulang bukti pembayaran", key=f"dok_ulangb_{tkb}"):
+                                with st.spinner("Membaca ulang..."):
+                                    try:
+                                        cache_b[tok_b] = baca_banyak(files_b, BUKTI, ai, model_ai, mode_baca, nama_opsi)
+                                    except Exception as e:
+                                        cache_b[tok_b] = {"_error": str(e)[:300]}
+                                st.session_state[f"dok_verb_{tok_b}"] = ver_b + 1
+                                st.rerun()
+
+                    siap, lanjut = bool(jenis_f and cust_final and (no_f.strip() or jenis_f == BUKTI)), False
+                    if siap and not kuantitas_ok:
+                        siap = False
+                    if siap and files_b and galat_b:
+                        siap = False
                     if siap:
                         nm = nama_file_dokumen(jenis_f, tgl_f.isoformat(), no_f, cust_final,
                                                files[0][0].rsplit(".", 1)[-1], 1, len(files))
                         st.caption("Akan disimpan di: folder utama / " + " / ".join(jalur_folder(jenis_f, cust_final))
-                                   + " / " + nm + (f" (dan {len(files) - 1} file lain)" if banyak else ""))
+                                   + " / " + nm + (f" (dan {len(files) - 1} file lain)" if banyak else "")
+                                   + (f" · bukti pembayaran ({len(files_b)} file) ke folder {BUKTI} / {cust_final}" if hb else ""))
                         baris_dok = muat_dokumen().to_dict("records")
-                        dup_file = next((d_ for s_ in shas for d_ in [cari_duplikat(baris_dok, s_, jenis_f, cust_final, "")]
+                        semua_sha = shas + shas_b
+                        dup_file = next((d_ for s_ in semua_sha for d_ in [cari_duplikat(baris_dok, s_, jenis_f, cust_final, "")]
                                          if d_ and d_[0] == "file"), None)
                         dup_no = cari_duplikat(baris_dok, "", jenis_f, cust_final, no_f)
                         lanjut = True
@@ -1808,56 +2138,50 @@ with tab_dokumen:
                                        f"(diunggah {dup_no[1]['diunggah_pada'][:10]} oleh {dup_no[1]['diunggah_oleh']}).")
                             lanjut = st.checkbox("Tetap simpan sebagai dokumen baru", key=f"dok_dup_{tk}")
                     else:
-                        st.caption("Lengkapi jenis dokumen, nama customer, dan nomor dokumen untuk menyimpan.")
+                        st.caption("Lengkapi jenis dokumen dan nama customer" + ("" if jenis_f == BUKTI else ", serta nomor dokumen")
+                                   + " untuk menyimpan.")
                     if st.button("Simpan ke Google Drive", type="primary", disabled=not (siap and lanjut),
                                  key=f"dok_simpan_{tk}"):
-                        folder_utama = drive_io.id_folder(_rahasia("drive_folder_id"))
-                        tersimpan, galat_drive, hd = [], None, {}
+                        tersimpan_b, folder_b = [], ""
                         try:
                             with st.spinner("Menyimpan ke Google Drive..."):
-                                for i, (nama_b, isi_b) in enumerate(files, 1):
-                                    nm_i = nama_file_dokumen(jenis_f, tgl_f.isoformat(), no_f, cust_final,
-                                                             nama_b.rsplit(".", 1)[-1], i, len(files))
-                                    hd = drive_io.simpan_dokumen(sesi, folder_utama, jalur_folder(jenis_f, cust_final), nm_i,
-                                                                 drive_io.mime_dari_nama(nm_i), isi_b, cache_folder_drive())
-                                    tersimpan.append({"nama_file": nm_i, "ukuran_kb": max(1, len(isi_b) // 1024),
-                                                      "sha256": sha256_hex(isi_b), "drive_file_id": hd["id"],
-                                                      "drive_url": hd["url"]})
+                                tersimpan, folder = simpan_ke_drive(sesi, files, jenis_f, tgl_f.isoformat(),
+                                                                    no_f.strip() or "-", cust_final)
+                                if hb is not None and files_b:
+                                    try:
+                                        tersimpan_b, folder_b = simpan_ke_drive(sesi, files_b, BUKTI, hb["tgl"].isoformat(),
+                                                                                hb["no"].strip() or "-", cust_final)
+                                    except Exception:
+                                        batalkan_unggahan(sesi, tersimpan)  # PO dan bukti disimpan bersama atau tidak sama sekali
+                                        raise
                         except Exception as e:
-                            galat_drive = e
-                        if galat_drive is not None:
-                            for b_ in tersimpan:  # bersihkan file yang sudah sempat terunggah
-                                try:
-                                    drive_io.buang_file(sesi, b_["drive_file_id"])
-                                except Exception:
-                                    pass
-                            st.error((str(galat_drive) if isinstance(galat_drive, drive_io.DriveError)
-                                      else f"Gagal menyimpan ke Drive: {galat_drive}")
-                                     + (" File yang sempat terunggah sudah dibatalkan." if tersimpan else ""))
+                            st.error((str(e) if isinstance(e, drive_io.DriveError) else f"Gagal menyimpan ke Drive: {e}")
+                                     + " Tidak ada file yang tersimpan.")
                         else:
                             try:
-                                tambah_dokumen(ws_dk, {
-                                    "jenis": jenis_f, "nama_customer": cust_final, "no_dokumen": no_f,
-                                    "tanggal_dokumen": tgl_f.isoformat(), "nilai": int(nilai_f) if nilai_f else "",
-                                    "no_referensi": ref_f.strip(), "keterangan": ket_f.strip(),
-                                    "nama_file": tersimpan[0]["nama_file"],
-                                    "ukuran_kb": sum(b_["ukuran_kb"] for b_ in tersimpan), "sha256": tersimpan[0]["sha256"],
-                                    "folder": hd["folder"], "drive_file_id": tersimpan[0]["drive_file_id"],
-                                    "drive_url": tersimpan[0]["drive_url"], "diunggah_oleh": pengguna["username"],
-                                    "bank_tujuan": bank_f.strip(), "no_rekening_tujuan": rek_f.strip(),
-                                    "biaya_admin": int(biaya_f) if biaya_f else "", "rekening_sumber": sumber_f.strip(),
-                                    "jenis_transaksi": jtrx_f.strip(),
-                                    "berkas": json.dumps(tersimpan, ensure_ascii=False)})
+                                catat_dokumen(ws_dk, dasar_dokumen(jenis_f, cust_final, no_f.strip() or "-", tgl_f.isoformat(),
+                                                                   nilai_f, ref_f, ket_f, kuantitas_f, satuan_f, cara_f,
+                                                                   bank_f, rek_f, biaya_f, sumber_f, jtrx_f), tersimpan, folder)
                             except Exception as e:
-                                st.warning("File sudah tersimpan di Google Drive ("
-                                           + ", ".join(b_["drive_url"] for b_ in tersimpan)
-                                           + f"), tetapi gagal dicatat di daftar: {e}")
+                                batalkan_dok = "File sudah tersimpan di Google Drive (" + ", ".join(b_["drive_url"] for b_ in tersimpan)
+                                st.warning(f"{batalkan_dok}), tetapi gagal dicatat di daftar: {e}")
                             else:
+                                pesan = (f"Tersimpan: {jenis_f} {no_f.strip() or '-'} ({cust_final}), {len(files)} file, di {folder}.")
+                                if tersimpan_b:
+                                    try:
+                                        catat_dokumen(ws_dk, dasar_dokumen(
+                                            BUKTI, cust_final, hb["no"].strip() or "-", hb["tgl"].isoformat(), hb["nilai"],
+                                            no_f.strip(), hb["ket"], bank=hb["bank"], rek=hb["rek"], biaya=hb["biaya"],
+                                            sumber=hb["sumber"], jtrx=hb["jtrx"]), tersimpan_b, folder_b)
+                                        pesan += f" Bukti pembayaran ({len(tersimpan_b)} file) juga tersimpan."
+                                    except Exception as e:
+                                        pesan += (" PERHATIAN: bukti pembayaran sudah di Google Drive ("
+                                                  + ", ".join(b_["drive_url"] for b_ in tersimpan_b)
+                                                  + f") tetapi gagal dicatat di daftar: {e}")
                                 muat_dokumen.clear()
                                 cache_baca.pop(tok, None)
                                 st.session_state["n_dok"] = n_d + 1
-                                st.session_state["pesan"] = (f"Tersimpan: {jenis_f} {no_f} ({cust_final}), "
-                                                             f"{len(files)} file, di {hd['folder']}.")
+                                st.session_state["pesan"] = pesan
                                 st.rerun()
 
         st.subheader("Daftar dokumen")
@@ -1878,8 +2202,10 @@ with tab_dokumen:
             st.caption("Belum ada dokumen yang cocok.")
         else:
             st.caption(f"{len(v)} dokumen. Klik satu baris untuk membuka.")
-            tampil = v[["tanggal_dokumen", "jenis", "nama_customer", "no_dokumen", "nilai", "no_referensi",
-                        "diunggah_oleh"]].assign(nilai=pd.to_numeric(v["nilai"], errors="coerce"))
+            tampil = v[["tanggal_dokumen", "jenis", "nama_customer", "no_dokumen"]].assign(
+                nilai=pd.to_numeric(v["nilai"], errors="coerce"),
+                kuantitas=[fmt_kuantitas(k, s) for k, s in zip(v["kuantitas"], v["satuan"])],
+                cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], diunggah_oleh=v["diunggah_oleh"])
             sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
                                  selection_mode="single-row", key="tabel_dokumen",
                                  column_config={"nilai": st.column_config.NumberColumn("Nilai", format="Rp %d")})
@@ -1887,19 +2213,38 @@ with tab_dokumen:
                 bd_ = v.iloc[sel_d.selection.rows[0]]
                 st.divider()
                 st.markdown(f"**{bd_['jenis']} · {bd_['no_dokumen']}**")
-                st.caption(ringkas_dokumen(bd_) + f" · diunggah {bd_['diunggah_pada'][:10]} oleh {bd_['diunggah_oleh']}")
-                if bd_["jenis"] == BUKTI:
-                    rinci = rincian_bukti(bd_)
-                    if rinci:
-                        st.markdown("  \n".join(rinci))
+                st.caption(ringkas_dokumen(bd_) + f" · diunggah {bd_['diunggah_pada'][:10]} oleh {bd_['diunggah_oleh']}"
+                           + (f" · diubah {bd_['diubah_pada'][:10]} oleh {bd_['diubah_oleh']}" if bd_["diubah_oleh"] else ""))
+                rinci = rincian_dokumen(bd_)
+                if rinci:
+                    st.markdown("  \n".join(rinci))
                 if bd_["keterangan"]:
                     st.text(bd_["keterangan"])
+                # dokumen terkait: yang merujuk nomor ini, atau yang nomornya dirujuk dokumen ini
+                lain = dk[(dk["kunci"] == bd_["kunci"]) & (dk["id"] != bd_["id"])]
+                no_ini, ref_ini = str(bd_["no_dokumen"]).lower(), str(bd_["no_referensi"]).lower()
+                terkait = lain[((lain["no_referensi"].str.lower() == no_ini) & (no_ini not in ("", "-")))
+                               | ((lain["no_dokumen"].str.lower() == ref_ini) & (ref_ini != ""))]
+                if not terkait.empty:
+                    st.caption("Dokumen terkait: " + "; ".join(f"{r_['jenis']} {r_['no_dokumen']} ({r_['tanggal_dokumen']})"
+                                                               for _, r_ in terkait.iterrows()))
+                    if bd_["jenis"] == "PO":
+                        bayar = pd.to_numeric(terkait[terkait["jenis"] == BUKTI]["nilai"], errors="coerce").fillna(0).sum()
+                        if bayar:
+                            st.caption(f"Bukti pembayaran terkait: total {rp(int(bayar))}"
+                                       + (f" dari nilai PO {rp(bd_['nilai'])}" if str(bd_["nilai"]).isdigit() else ""))
                 tombol_unduh_dokumen(bd_, "tab")
                 if pengguna["peran"] == "admin":
                     for i_b, b_ in enumerate(daftar_berkas(bd_), 1):
                         if b_.get("drive_url"):
                             st.link_button("Buka di Google Drive" if len(daftar_berkas(bd_)) == 1
                                            else f"Buka file {i_b} di Google Drive", b_["drive_url"])
+                if bisa_ubah:
+                    with st.expander("Ubah data dokumen"):
+                        panel_ubah_dokumen(bd_, sesi, ws_dk, nama_opsi, unik_c)
+                    if pengguna["peran"] == "admin" or bd_["diunggah_oleh"] == pengguna["username"]:
+                        with st.expander("Hapus dokumen"):
+                            panel_hapus_dokumen(bd_, sesi, ws_dk)
 
         if pengguna["peran"] == "admin":
             with st.expander("Pengaturan dan tes koneksi (admin)"):

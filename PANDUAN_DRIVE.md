@@ -131,6 +131,37 @@ Catatan pembacaan:
   dijumlahkan, jadi tambahkan sendiri di kolom nilai.
 - Jumlahnya selalu dihitung dari angka yang terbaca, jadi periksa kembali total akhirnya sebelum menyimpan.
 
+## PO: kuantitas / tonase, cara pembayaran, dan bukti pembayaran terlampir
+
+- Untuk jenis **PO**, aplikasi ikut membaca **kuantitas / tonase** (angka dan satuan, misalnya 36.000 kg) dan **cara
+  pembayaran**: Kredit, Tunai, atau CBD (Cash Before Delivery). Bila PO tidak menyebut cara bayar, isiannya diambil dari
+  data pelanggan (kolom cara bayar), dan Anda tinggal mengoreksinya.
+- Kuantitas: titik atau koma tunggal yang diikuti tepat tiga angka dianggap pemisah ribuan (`36.000` = 36000), selain itu
+  dianggap desimal (`12,5` = 12,5).
+- Bila cara pembayaran **Tunai** atau **CBD**, muncul bagian **Bukti pembayaran (opsional)**: bukti (boleh beberapa file)
+  dibaca dan digabung seperti Bukti Pembayaran biasa, lalu disimpan **bersama PO** sebagai dokumen terpisah dengan
+  referensi nomor PO. Aplikasi menampilkan perbandingan nilai PO dengan bukti (lunas atau kurang berapa) dan memberi
+  peringatan bila pembayar di bukti berbeda dari customer PO.
+- PO dan bukti disimpan bersama atau tidak sama sekali: bila unggahan bukti gagal, file PO yang sudah masuk dibatalkan.
+- **Nomor dokumen / ID transaksi pada Bukti Pembayaran boleh kosong** bila tidak terbaca. Dokumen tetap tersimpan
+  (nomornya "-", nama filenya memuat "tanpa nomor"). Untuk jenis lain, nomor tetap wajib.
+
+## Ubah dan hapus dokumen yang sudah tersimpan
+
+Pilih satu baris di **Daftar dokumen**, lalu buka bagian di bawahnya.
+
+- **Ubah data dokumen** (admin dan staf): customer, nomor, tanggal, nilai, referensi, keterangan, serta kuantitas,
+  satuan, dan cara bayar (PO) atau bank, rekening, biaya admin, jenis transaksi (bukti pembayaran). Jenis dokumen tidak bisa
+  diubah; bila salah jenis, hapus lalu unggah ulang. Bila customer, tanggal, atau nomor berubah, **nama dan folder file di
+  Google Drive ikut disesuaikan** (file dipindah ke folder customer yang baru; tautan dan ID file tidak berubah). Bila
+  sebagian file gagal disesuaikan, datanya tetap tersimpan dan aplikasi menyebut file mana yang belum.
+- **Hapus dokumen** (admin, atau pengunggah dokumen itu sendiri): perlu centang konfirmasi. File di Drive dipindah ke
+  **tempat sampah Drive** (bisa dipulihkan dari sana), dan dokumen hilang dari daftar. Barisnya tetap ada di tab Dokumen
+  pada Sheet dengan kolom `dihapus_oleh` dan `dihapus_pada` terisi, sebagai jejak audit. Dokumen terkait (misalnya bukti
+  pembayaran milik PO itu) tidak ikut terhapus. File yang sama bisa diunggah lagi setelah dokumennya dihapus.
+- Setiap perubahan mencatat siapa dan kapan (`diubah_oleh`, `diubah_pada`).
+- Kolom baru di Sheet (kuantitas, satuan, cara_bayar, diubah_*, dihapus_*, dst.) ditambahkan otomatis.
+
 ## Setelah semua terisi
 
 1. Unggah ke GitHub: `app.py`, `dokumen.py`, `drive_io.py`, `baca_dokumen.py`, `baca_lokal.py`, `requirements.txt`, dan `packages.txt`.

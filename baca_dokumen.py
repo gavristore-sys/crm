@@ -21,7 +21,8 @@ PETUNJUK = {
                  "no_referensi = nomor permintaan/RFQ bila ada. keterangan = nama proyek / lokasi / produk, singkat.",
     "PO": "Purchase Order / surat pesanan dari customer kepada kami. nama_customer = perusahaan yang menerbitkan PO "
           "(pemesan/pembeli), BUKAN pemasok/vendor. no_dokumen = nomor PO. nilai = total PO. no_referensi = nomor "
-          "penawaran bila disebut. keterangan = proyek / lokasi pengiriman.",
+          "penawaran bila disebut. keterangan = proyek / lokasi pengiriman. Cari juga total kuantitas / tonase barang "
+          "yang dipesan dan cara pembayarannya (tunai, CBD, atau kredit/tempo).",
     "Surat Jalan": "Surat jalan pengiriman barang dari kami ke customer. nama_customer = penerima barang. "
                    "no_dokumen = nomor surat jalan. nilai = null (umumnya tanpa harga). no_referensi = nomor PO bila ada. "
                    "keterangan = lokasi/proyek tujuan dan ringkasan barang (misalnya 'Beton K-300 6 m3').",
@@ -66,6 +67,12 @@ def susun_prompt(jenis=None):
         '- "nilai": angka rupiah tanpa titik/koma/simbol (contoh 12500000) atau null\n'
         '- "no_referensi": nomor dokumen lain yang dirujuk, atau ""\n'
         '- "keterangan": ringkasan singkat (proyek/lokasi/barang), atau ""\n'
+        'Kunci berikut HANYA untuk PO (isi "" atau null untuk jenis lain):\n'
+        '- "kuantitas": total kuantitas / tonase barang yang dipesan sebagai angka (contoh 36000 atau 12.5); jumlahkan '
+        'semua baris barang bila satuannya sama; bila tidak ada kuantitas isi null\n'
+        '- "satuan": satuan kuantitas tersebut (ton, kg, m3, liter, dst.)\n'
+        '- "cara_bayar": salah satu "Tunai", "CBD" (Cash Before Delivery / bayar di muka / bayar sebelum barang '
+        'dikirim), "Kredit" (termin / tempo / TOP / net sekian hari), atau "" bila tidak disebut\n'
         'Kunci berikut HANYA untuk Bukti Pembayaran (isi "" atau null untuk jenis lain):\n'
         '- "bank_tujuan": nama bank penerima\n'
         '- "no_rekening_tujuan": nomor rekening penerima (angka)\n'
@@ -97,6 +104,52 @@ def parse_rupiah(x):
         return int(round(float(t)))
     except ValueError:
         return None
+
+
+def parse_kuantitas(x):
+    """'36.000' -> 36000.0, '12,5' -> 12.5, '1.250,75' -> 1250.75. Titik/koma tunggal diikuti tepat tiga angka
+    dianggap pemisah ribuan. Tidak terbaca atau negatif -> None."""
+    if x is None or isinstance(x, bool):
+        return None
+    if isinstance(x, (int, float)):
+        return float(x) if x >= 0 else None
+    t = re.sub(r"[^0-9.,]", "", str(x))
+    if not re.search(r"\d", t):
+        return None
+    if "." in t and "," in t:
+        desimal = "," if t.rfind(",") > t.rfind(".") else "."
+        t = t.replace("." if desimal == "," else ",", "").replace(desimal, ".")
+    elif "." in t:
+        if re.fullmatch(r"\d{1,3}(\.\d{3})+", t):
+            t = t.replace(".", "")
+    elif "," in t:
+        t = t.replace(",", "") if re.fullmatch(r"\d{1,3}(,\d{3})+", t) else t.replace(",", ".")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+_SATUAN = {"tons": "ton", "tonne": "ton", "kilogram": "kg", "kgs": "kg", "m³": "m3", "ltr": "liter", "lt": "liter",
+           "liters": "liter", "btg": "batang", "zak": "sak"}
+
+
+def _satuan(x):
+    t = " ".join(str(x or "").split()).strip(" .")
+    return _SATUAN.get(t.lower(), t.lower() if len(t) <= 12 else t)
+
+
+def norm_cara_bayar(x):
+    """Teks bebas -> 'CBD' / 'Tunai' / 'Kredit' / '' (tidak jelas)."""
+    t = " ".join(str(x or "").lower().split())
+    if re.search(r"\bcbd\b|cash\s*before\s*delivery|sebelum\s*(?:kirim|pengiriman|barang)|di\s*muka|dimuka|"
+                 r"advance|prepaid|pre-?payment|bayar\s*dulu", t):
+        return "CBD"
+    if re.search(r"\btunai\b|\bcash\b|\bcod\b", t):
+        return "Tunai"
+    if re.search(r"kredit|credit|tempo|termin|\btop\b|\bnet\s*\d+|\d+\s*hari|angsuran", t):
+        return "Kredit"
+    return ""
 
 
 def ke_iso(x):
@@ -134,7 +187,9 @@ def normalisasi_hasil(d):
             "nilai": parse_rupiah(d.get("nilai")), "no_referensi": teks("no_referensi"),
             "keterangan": teks("keterangan"), "bank_tujuan": teks("bank_tujuan"),
             "no_rekening_tujuan": teks("no_rekening_tujuan"), "biaya_admin": parse_rupiah(d.get("biaya_admin")),
-            "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi")}
+            "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi"),
+            "kuantitas": parse_kuantitas(d.get("kuantitas")), "satuan": _satuan(d.get("satuan")),
+            "cara_bayar": norm_cara_bayar(d.get("cara_bayar"))}
 
 
 def ambil_json(teks):
