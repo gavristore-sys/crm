@@ -28,6 +28,16 @@ PETUNJUK = {
     "Kwitansi": "Kwitansi / tanda terima pembayaran. nama_customer = pihak yang membayar ('Telah terima dari'). "
                 "no_dokumen = nomor kwitansi. nilai = jumlah uang yang diterima. no_referensi = nomor faktur/invoice "
                 "yang dibayar bila ada. keterangan = untuk pembayaran apa.",
+    "Bukti Pembayaran": "Bukti pembayaran / bukti transfer / slip setoran dari customer kepada kami (struk internet banking, "
+                        "resi bank, tangkapan layar transfer, formulir kiriman uang bank). nama_customer = PEMBAYAR "
+                        "(pengirim, pemilik rekening sumber, 'Source of Funds', remitter), BUKAN penerima (penerima adalah "
+                        "perusahaan kami, pemilik rekening tujuan). no_dokumen = ID / nomor transaksi (Transaction Id, ID "
+                        "Transaksi, nomor validasi). tanggal_dokumen = tanggal transaksi, bukan tanggal cetak. nilai = "
+                        "NOMINAL yang ditransfer, TIDAK termasuk biaya admin (jangan pakai 'Total Nominal' yang sudah "
+                        "ditambah biaya). no_referensi = \"\". keterangan = berita / catatan / remark / tujuan transaksi bila "
+                        "ada. Pada formulir kiriman uang bank dengan tulisan tangan, baris validasi cetakan komputer di "
+                        "bagian atas lebih dapat dipercaya daripada tulisan tangan (nama setelah 'TUNAI' adalah pembayar; "
+                        "angka IDR terbesar kedua adalah nominal, angka IDR kecil adalah biaya).",
     "Faktur Pajak": "Faktur Pajak. nama_customer = Pembeli Barang Kena Pajak / Penerima Jasa (BUKAN Penjual / "
                     "Pengusaha Kena Pajak). no_dokumen = Kode dan Nomor Seri Faktur Pajak persis seperti tertulis. "
                     "nilai = total DPP + PPN bila terbaca, jika tidak DPP. no_referensi = nomor invoice/PO bila ada. "
@@ -35,7 +45,9 @@ PETUNJUK = {
 }
 _BULAN = {"januari": 1, "februari": 2, "maret": 3, "april": 4, "mei": 5, "juni": 6, "juli": 7, "agustus": 8,
           "september": 9, "oktober": 10, "november": 11, "desember": 12, "jan": 1, "feb": 2, "mar": 3, "apr": 4,
-          "jun": 6, "jul": 7, "agu": 8, "agt": 8, "ags": 8, "sep": 9, "okt": 10, "nov": 11, "des": 12}
+          "jun": 6, "jul": 7, "agu": 8, "agt": 8, "ags": 8, "sep": 9, "okt": 10, "nov": 11, "des": 12,
+          "january": 1, "february": 2, "march": 3, "may": 5, "june": 6, "july": 7, "august": 8, "october": 10,
+          "december": 12, "oct": 10, "aug": 8, "dec": 12, "sept": 9}
 
 
 def susun_prompt(jenis=None):
@@ -54,6 +66,13 @@ def susun_prompt(jenis=None):
         '- "nilai": angka rupiah tanpa titik/koma/simbol (contoh 12500000) atau null\n'
         '- "no_referensi": nomor dokumen lain yang dirujuk, atau ""\n'
         '- "keterangan": ringkasan singkat (proyek/lokasi/barang), atau ""\n'
+        'Kunci berikut HANYA untuk Bukti Pembayaran (isi "" atau null untuk jenis lain):\n'
+        '- "bank_tujuan": nama bank penerima\n'
+        '- "no_rekening_tujuan": nomor rekening penerima (angka)\n'
+        '- "biaya_admin": biaya admin / biaya transfer dalam rupiah (angka) atau null\n'
+        '- "rekening_sumber": nomor rekening dan nama pemilik rekening pengirim persis seperti tertulis; bila setoran tunai tulis "Tunai"\n'
+        '- "jenis_transaksi": jenis / metode transaksi seperti tertulis (misalnya "Transfer BI-Fast", '
+        '"In-House Transfer to Third Party", "RTGS", "Kliring", "Setoran tunai - RTGS")\n'
         "Salin nama dan nomor persis seperti tertulis, jangan memperbaiki ejaan. Bila sebuah isian tidak ada atau "
         'tidak terbaca, isi "" (null untuk nilai). Jangan mengarang.')
 
@@ -92,9 +111,13 @@ def ke_iso(x):
         h, b, y = map(int, m.groups())
     else:
         m = re.fullmatch(r"(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})", t)
-        if not m or m.group(2).lower() not in _BULAN:
-            return ""
-        h, b, y = int(m.group(1)), _BULAN[m.group(2).lower()], int(m.group(3))
+        if m and m.group(2).lower() in _BULAN:
+            h, b, y = int(m.group(1)), _BULAN[m.group(2).lower()], int(m.group(3))
+        else:  # gaya Amerika pada struk bank: "Oct 16, 2026"
+            m = re.fullmatch(r"([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})", t)
+            if not m or m.group(1).lower() not in _BULAN:
+                return ""
+            h, b, y = int(m.group(2)), _BULAN[m.group(1).lower()], int(m.group(3))
     try:
         return date(y, b, h).isoformat()
     except ValueError:
@@ -109,7 +132,9 @@ def normalisasi_hasil(d):
     return {"jenis": jenis if jenis in JENIS else "", "nama_customer": teks("nama_customer"),
             "no_dokumen": teks("no_dokumen"), "tanggal_dokumen": ke_iso(d.get("tanggal_dokumen")),
             "nilai": parse_rupiah(d.get("nilai")), "no_referensi": teks("no_referensi"),
-            "keterangan": teks("keterangan")}
+            "keterangan": teks("keterangan"), "bank_tujuan": teks("bank_tujuan"),
+            "no_rekening_tujuan": teks("no_rekening_tujuan"), "biaya_admin": parse_rupiah(d.get("biaya_admin")),
+            "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi")}
 
 
 def ambil_json(teks):
@@ -173,3 +198,84 @@ def cocokkan_customer(nama, daftar):
         if s > skor_terbaik:
             terbaik, skor_terbaik = n, s
     return terbaik, round(skor_terbaik, 3)
+
+
+# ---------- menggabungkan beberapa file Bukti Pembayaran ----------
+def _rp(n):
+    return "Rp" + f"{int(n):,}".replace(",", ".")
+
+
+def _unik(daftar, longgar=False):
+    """Nilai teks unik; urutan kemunculan dipertahankan. Dua nilai dianggap sama bila setelah huruf besar/kecil, spasi,
+    dan tanda baca diabaikan yang satu termuat di yang lain (mis. nama terpotong OCR: 'TRIE MUKTY' dan
+    'TRIE MUKTY PERTAMA P'); versi yang lebih lengkap dipakai. longgar=True (nama orang/bank) juga menyamakan
+    ejaan yang sangat mirip. Nomor rekening/ID tidak pernah disamakan secara longgar."""
+    hasil, kunci = [], []
+    for v in daftar:
+        v = " ".join(str(v or "").split())
+        k = re.sub(r"[^a-z0-9]", "", v.lower())
+        if not k:
+            continue
+        for i, e in enumerate(kunci):
+            sama = k == e or (min(len(k), len(e)) >= 6 and (k in e or e in k))
+            if not sama and longgar:
+                sama = SequenceMatcher(None, k, e).ratio() >= 0.8
+            if sama:
+                if len(k) > len(e):
+                    hasil[i], kunci[i] = v, k
+                break
+        else:
+            hasil.append(v)
+            kunci.append(k)
+    return hasil
+
+
+def bukti_kosong(h):
+    """True bila hasil baca satu file bukti tidak berisi data yang bisa dikenali (mis. tulisan tangan tak terbaca)."""
+    return not (h.get("nilai") or h.get("no_rekening_tujuan") or h.get("rekening_sumber") or h.get("no_dokumen"))
+
+
+def gabung_bukti(daftar):
+    """Satukan hasil baca beberapa file Bukti Pembayaran menjadi satu isian:
+    - tanggal_dokumen = tanggal TERLAMA; nilai dan biaya_admin = DIJUMLAHKAN
+    - nama_customer (pembayar) dan no_dokumen (ID transaksi) = dari transaksi terlama
+    - bank_tujuan / no_rekening_tujuan / rekening_sumber / jenis_transaksi: bila semua file sama, diisikan langsung;
+      bila berbeda-beda, kolomnya berisi 'Beberapa (lihat keterangan)' dan semua nilainya dirinci di keterangan
+    - keterangan: rincian tiap transaksi (tanggal, nominal, biaya, jenis, ID, berita) + data yang lebih dari satu."""
+    urut = sorted(range(len(daftar)), key=lambda i: (daftar[i].get("tanggal_dokumen") or "9999-99-99", i))
+    d = [daftar[i] for i in urut]
+    n = len(d)
+    nilai = [x["nilai"] for x in d if x.get("nilai")]
+    biaya = [x["biaya_admin"] for x in d if x.get("biaya_admin")]
+    tanggal = [x["tanggal_dokumen"] for x in d if x.get("tanggal_dokumen")]
+    ids = _unik(x.get("no_dokumen") for x in d)
+    pembayar = _unik((x.get("nama_customer") for x in d), longgar=True)
+    hasil = {"jenis": "Bukti Pembayaran", "nama_customer": pembayar[0] if pembayar else "",
+             "no_dokumen": (ids[0] + (f" (+{len(ids) - 1})" if len(ids) > 1 else "")) if ids else "",
+             "tanggal_dokumen": min(tanggal) if tanggal else "", "nilai": sum(nilai) if nilai else None,
+             "no_referensi": "", "biaya_admin": sum(biaya) if biaya else None, "_jumlah_file": n}
+    catatan = []
+    for kunci, label in (("bank_tujuan", "Bank tujuan"), ("no_rekening_tujuan", "No. rekening tujuan"),
+                         ("rekening_sumber", "Rekening sumber"), ("jenis_transaksi", "Jenis transaksi")):
+        u = _unik((x.get(kunci) for x in d), longgar=kunci == "bank_tujuan")
+        hasil[kunci] = u[0] if len(u) == 1 else ("Beberapa (lihat keterangan)" if u else "")
+        if len(u) > 1:
+            catatan.append(f"{label}: " + "; ".join(u))
+    if len(pembayar) > 1:
+        catatan.append("Pembayar berbeda: " + "; ".join(pembayar))
+    if len(biaya) > 1:
+        catatan.append("Biaya admin: " + " + ".join(_rp(b) for b in biaya) + f" = {_rp(sum(biaya))}")
+    if n == 1:
+        hasil["keterangan"] = " ".join(str(d[0].get("keterangan") or "").split())
+        return hasil
+    baris = [f"Gabungan {n} bukti pembayaran:"]
+    for i, x in enumerate(d, 1):
+        bagian = [x.get("tanggal_dokumen") or "tanggal ?", _rp(x["nilai"]) if x.get("nilai") else "nominal ?"]
+        if x.get("biaya_admin"):
+            bagian.append(f"biaya admin {_rp(x['biaya_admin'])}")
+        for k in ("jenis_transaksi", "no_dokumen", "keterangan"):
+            if x.get(k):
+                bagian.append(("ID " if k == "no_dokumen" else "") + " ".join(str(x[k]).split()))
+        baris.append(f"{i}) " + " · ".join(bagian))
+    hasil["keterangan"] = "\n".join(baris + catatan)
+    return hasil

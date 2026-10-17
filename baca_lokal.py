@@ -14,8 +14,9 @@ _TOKEN = r"([A-Za-z0-9][A-Za-z0-9/.\-_]*)"
 _PT = re.compile(r"\b(?:PT|CV|UD|PD|KOPERASI|YAYASAN|FIRMA)\b\.?", re.I)
 _ANGKA = re.compile(r"(?<![\w.,\-])(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d{4,})(?![\w\-])", re.I)
 _NSFP = re.compile(r"\b(\d{3}[-.]\d{3}[-.]\d{2}[-.]\d{8})\b")
-_TGL = re.compile(r"\b(\d{1,2}\s+(?:" + "|".join(sorted(_BULAN, key=len, reverse=True)) +
-                  r")\.?\s+\d{4}|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}|\d{4}-\d{2}-\d{2})\b", re.I)
+_BLN = "|".join(sorted(_BULAN, key=len, reverse=True))
+_TGL = re.compile(r"\b(\d{1,2}\s+(?:" + _BLN + r")\.?\s+\d{4}|(?:" + _BLN + r")\.?\s+\d{1,2},?\s+\d{4}"
+                  r"|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}|\d{4}-\d{2}-\d{2})\b", re.I)
 
 # kata kunci penentu jenis dokumen (bobot)
 _CIRI_JENIS = {
@@ -27,6 +28,12 @@ _CIRI_JENIS = {
                  (r"untuk\s+pembayaran", 2)],
     "PO": [(r"purchase\s+order", 4), (r"surat\s+pesanan", 4), (r"\bp\.?o\.?\s*(?:no|number|nomor)", 3),
            (r"order\s+pembelian|pesanan\s+pembelian", 3)],
+    "Bukti Pembayaran": [(r"bukti\s+(?:transaksi|transfer|pembayaran|setor)", 3),
+                         (r"transaksi\s+sukses|transaction\s+status|successfully\s+completed|your\s+task", 3),
+                         (r"rekening\s+sumber|destination\s+account|source\s+of\s+funds", 3),
+                         (r"formulir\s+kiriman\s+uang|remittance\s+application", 4),
+                         (r"bi-?fast|\brtgs\b|kliring|in-?house\s+transfer", 2),
+                         (r"nominal\s+transfer|total\s+debit\s+amount|biaya\s+admin", 2)],
     "Penawaran": [(r"surat\s+penawaran|penawaran\s+harga", 4), (r"quotation", 3), (r"\bpenawaran\b", 2),
                   (r"masa\s+berlaku\s+penawaran|penawaran\s+berlaku", 2)],
 }
@@ -224,8 +231,10 @@ def cari_tanggal(teks):
         baris = teks[awal_baris: akhir_baris if akhir_baris >= 0 else len(teks)].lower()
         sebelum = teks[awal_baris:m.start()]
         skor = 0
-        if re.search(r"tanggal|tgl|date", baris):
+        if re.search(r"tanggal|tgl|date|created|dibuat|instruction", baris):
             skor += 3
+        if re.search(r"printed|dicetak|cetak", baris):
+            skor -= 4
         if re.search(r"[A-Za-z]{3,},\s*$", sebelum):
             skor += 2
         if re.search(r"jatuh\s*tempo|berlaku|valid|due|expired|masa\s", baris):
@@ -328,10 +337,117 @@ def cari_keterangan(teks, jenis, ringkas_pajak=""):
     return " · ".join(hasil)[:150]
 
 
+# ---------- Bukti Pembayaran (struk bank, resi, tangkapan layar transfer) ----------
+def _nilai_label(baris, pola):
+    """Teks setelah label pada baris yang sama; '-' dianggap kosong."""
+    p = re.compile(pola, re.I)
+    for b in baris:
+        m = p.search(b)
+        if m:
+            v = _rapi(b[m.end():]).strip(" :;-")
+            if v:
+                return v
+    return ""
+
+
+def _angka_label(baris, pola, kecuali=None):
+    for b in baris:
+        low = b.lower()
+        if re.search(pola, low) and not (kecuali and re.search(kecuali, low)):
+            a = [x for x in _angka_di(b) if x]
+            if a:
+                return a[-1]
+    return None
+
+
+def _nominal_dan_biaya(baris):
+    """Nominal yang dikirim (tanpa biaya) dan biaya admin. Bila 'Total' dan biaya terbaca, nominal dicocokkan:
+    nominal = total - biaya (menolong saat angka nominal terpotong OCR)."""
+    nominal = _angka_label(baris, r"nominal\s*transfer|jumlah\s*(?:dana|transfer|yang\s*dikirim)|amount\s*transfer", r"total")
+    if nominal is None:
+        nominal = _angka_label(baris, r"^\W*amount\b", r"total|debit|charge|biaya|fee")
+    biaya = _angka_label(baris, r"biaya\s*admin|admin\s*fee|biaya\s*transfer|jumlah\s*biaya|amount\s*charge|\bbiaya\b",
+                         r"total|komisi")
+    total = _angka_label(baris, r"total\s*nominal|total\s*yang\s*dibayar|total\s*amount\b", r"debit")
+    if nominal is None:
+        sendiri = [a for b in baris if re.fullmatch(r"(?:IDR|Rp\.?)\s*[\d.,]+", b, re.I) for a in _angka_di(b) if a]
+        if sendiri:
+            nominal = max(sendiri)
+    if total and biaya and (nominal is None or nominal + biaya != total):
+        nominal = total - biaya
+    if nominal is None:
+        nominal = _angka_label(baris, r"total\s*debit\s*amount|total\s*nominal")
+    return nominal, biaya
+
+
+def _bank_tujuan(baris, teks):
+    for b in baris:
+        m = re.search(r"(?:bank\s*tujuan|beneficiary\s*bank(?:\s*information)?|bank\s*penerima)\s*[:\-]?\s*(.*)", b, re.I)
+        if m:
+            nm = re.search(r"(?:PT\.?\s*)?BANK\s+[A-Za-z]+(?:\s*\([A-Za-z ]+\))?(?:\s+TBK)?", m.group(1), re.I)
+            if nm:
+                return _rapi(nm.group(0))
+    m = re.search(r"\b(Bank\s+[A-Za-z]+)\s*[•*·]\s*\d{8,}", teks)
+    return m.group(1) if m else ""
+
+
+def _no_rek_tujuan(baris, teks):
+    for b in baris:
+        m = re.search(r"(?:rekening\s*tujuan|destination\s*account|no\.?\s*rek\w*\.?\s*(?:tujuan|penerima))\s*[:\-]?\s*"
+                      r"(\d[\d\s\-]{6,24}\d)", b, re.I)
+        if m:
+            return re.sub(r"\D", "", m.group(1))
+    m = re.search(r"\bBank\s+[A-Za-z]+\s*[•*·]\s*(\d{8,})", teks)
+    return m.group(1) if m else ""
+
+
+def _jenis_transaksi(baris, teks):
+    v = _nilai_label(baris, r"^\W*jenis\s*transaksi\s*[:\-]?")
+    if not v:
+        v = next((b for b in baris if re.search(r"^\W*single\s+transfer|in-?house\s+transfer|\btransfer\s+to\b", b, re.I)), "")
+    if not v:
+        m = re.search(r"(Transfer\s+BI-?Fast|BI-?Fast|\bRTGS\b|\bSKN\b|\bKliring\b)", teks, re.I)
+        v = m.group(1) if m else ""
+    if re.search(r"bi-?fas", v, re.I):
+        v = "Transfer BI-Fast"  # OCR sering memotong huruf terakhir / salah huruf besar
+    return _rapi(v)
+
+
+def _bukti(teks, baris):
+    nominal, biaya = _nominal_dan_biaya(baris)
+    sumber = _rapi(re.sub(r"\bIDR\b", " ", _nilai_label(baris, r"(?:rekening\s*sumber|source\s*of\s*funds?|source\s*account)\s*[:\-]?")))
+    nama = _rapi(re.sub(r"^[\d\s\-]+", "", sumber))
+    jenis_trx = _jenis_transaksi(baris, teks)
+    m = re.search(r"\bTUNAI\s+([A-Z][A-Z .&]+?)\s+IDR", teks)  # baris validasi cetak formulir kiriman uang bank
+    if m and not nama:
+        nama = _rapi(m.group(1))
+    k = re.search(r"YADIB[- ]?(RTGS|KLIRING)", teks, re.I)
+    if k and not jenis_trx:
+        jenis_trx = f"Setoran tunai - {k.group(1).upper()}"
+    id_trx = _nilai_label(baris, r"(?:id\s*transak\w*|transaction\s*id|document\s*number)\s*[:\-]?")
+    m = re.match(r"[A-Za-z0-9]{8,}", id_trx)
+    id_trx = m.group(0) if m else ""
+    if not id_trx:
+        m = re.search(r"details/(\d{8,})", teks)
+        id_trx = m.group(1) if m else ""
+    berita = _nilai_label(baris, r"^\W*(?:remark|catatan|berita|message)\b\s*[:\-]?")
+    return {"nama_customer": nama, "no_dokumen": id_trx, "tanggal_dokumen": cari_tanggal(teks), "nilai": nominal,
+            "no_referensi": "", "keterangan": berita if len(berita) >= 3 else "", "bank_tujuan": _bank_tujuan(baris, teks),
+            "no_rekening_tujuan": _no_rek_tujuan(baris, teks), "biaya_admin": biaya, "rekening_sumber": sumber,
+            "jenis_transaksi": jenis_trx}
+
+
 def dari_teks(teks, jenis=None, daftar_customer=()):
     """Isian dari teks dokumen. jenis=None -> dideteksi. Hasil berbentuk sama dengan baca_dokumen.baca()."""
     jenis_final = jenis if jenis in JENIS else deteksi_jenis(teks)
     baris = _baris(teks)
+    if jenis_final == "Bukti Pembayaran":
+        dasar = _bukti(teks, baris)
+        nama = dasar["nama_customer"]
+        if daftar_customer and (not nama or cocokkan_customer(nama, daftar_customer)[1] < 0.8):
+            nama = cari_di_daftar(teks, daftar_customer) or nama
+        dasar["nama_customer"] = nama
+        return normalisasi_hasil({"jenis": jenis_final, **dasar})
     no = cari_no_dokumen(teks, jenis_final) if jenis_final else cari_no_dokumen(teks, "")
     nilai, ringkas = cari_nilai(teks, jenis_final)
     nama = cari_customer_teks(baris, jenis_final) if jenis_final else ""

@@ -146,6 +146,12 @@ def simpan_dokumen(sesi, folder_utama_id, bagian_jalur, nama, mime, data, cache=
             raise
 
 
+def buang_file(sesi, file_id):
+    """Pindahkan file ke tempat sampah Drive (bisa dipulihkan). Dipakai membersihkan unggahan yang gagal di tengah."""
+    _periksa(_kirim(sesi, "PATCH", f"{API}/files/{file_id}", params={"supportsAllDrives": "true", "fields": "id"},
+                    json={"trashed": True}), "Membuang file")
+
+
 def unduh_file(sesi, file_id):
     r = _periksa(_kirim(sesi, "GET", f"{API}/files/{file_id}",
                         params={"alt": "media", "supportsAllDrives": "true"}), "Mengambil file")

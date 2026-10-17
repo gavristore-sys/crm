@@ -3,7 +3,7 @@
 Fitur tab **Dokumen** butuh dua hal: (1) akses ke Google Drive, (2) kunci API Anthropic untuk membaca isi dokumen.
 Tanpa (2), formulir tetap bisa dipakai, hanya isiannya harus diketik manual.
 
-Struktur penyimpanan di Drive:
+Struktur penyimpanan di Drive (jenis: Penawaran, PO, Surat Jalan, Kwitansi, Faktur Pajak, Bukti Pembayaran):
 
 ```
 <folder utama>/<Jenis dokumen>/<Nama customer>/<tanggal> - <jenis> - <nomor> - <customer>.pdf
@@ -104,6 +104,32 @@ selalu periksa nomor dokumen, tanggal, dan nilai sebelum menyimpan. Teks mentah 
 - Pembacaan lokal paling akurat untuk **PDF digital** (misalnya Faktur Pajak dari e-Faktur). Untuk foto yang miring,
   buram, atau gelap, hasilnya lebih sering salah. Periksa nomor dokumen, tanggal, dan nilai sebelum menyimpan.
   Bagian **Lihat teks yang terbaca dari dokumen** menunjukkan teks mentahnya untuk membantu memeriksa.
+
+## Bukti Pembayaran (boleh beberapa file sekaligus)
+
+Jenis **Bukti Pembayaran** menerima sampai 10 file dalam satu unggahan (struk transfer, resi bank, tangkapan layar,
+formulir kiriman uang). File-file itu dibaca satu per satu, lalu digabung menjadi **satu catatan**:
+
+| Isian | Cara digabung |
+|---|---|
+| Tanggal dokumen | tanggal **terlama** |
+| Nilai | **dijumlahkan** (nominal yang dikirim, tanpa biaya admin) |
+| Biaya admin | **dijumlahkan** |
+| Nama customer | pembayar (pemilik rekening sumber), bukan penerima |
+| Nomor dokumen | ID transaksi pertama, ditambah "(+n)" bila ada lebih dari satu |
+| Bank tujuan, no. rekening tujuan, rekening sumber, jenis transaksi | diisi langsung bila semua file sama; bila berbeda-beda, kolomnya berisi "Beberapa (lihat keterangan)" |
+| Keterangan | rincian tiap transaksi (tanggal, nominal, biaya admin, jenis, ID, berita) dan semua data yang lebih dari satu |
+
+Tiap file disimpan sendiri di Drive dengan akhiran "(1 dari 3)", "(2 dari 3)", dan seterusnya, di folder
+`Bukti Pembayaran/<nama customer>/`. Bila ada file yang gagal diunggah di tengah jalan, file yang sudah terunggah
+dibatalkan (dipindah ke tempat sampah Drive) dan tidak ada yang dicatat di daftar.
+
+Catatan pembacaan:
+- Struk internet banking dan resi PDF terbaca baik, baik oleh Claude maupun pembaca lokal.
+- **Formulir kiriman uang bank dengan tulisan tangan** (misalnya formulir BNI) praktis tidak terbaca oleh pembaca lokal.
+  Pakai pembacaan Claude, atau isi manual. File yang tidak terbaca ditandai di peringatan dan nilainya tidak ikut
+  dijumlahkan, jadi tambahkan sendiri di kolom nilai.
+- Jumlahnya selalu dihitung dari angka yang terbaca, jadi periksa kembali total akhirnya sebelum menyimpan.
 
 ## Setelah semua terisi
 
