@@ -19,7 +19,8 @@ CARA_BAYAR = ["Kredit", "Tunai", "CBD"]   # CBD = Cash Before Delivery (bayar se
 KOLOM = ["id", "jenis", "nama_customer", "no_dokumen", "tanggal_dokumen", "nilai", "no_referensi", "keterangan",
          "nama_file", "ukuran_kb", "sha256", "folder", "drive_file_id", "drive_url", "diunggah_oleh", "diunggah_pada",
          "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber", "jenis_transaksi", "berkas",
-         "kuantitas", "satuan", "cara_bayar", "diubah_oleh", "diubah_pada", "dihapus_oleh", "dihapus_pada"]
+         "kuantitas", "satuan", "cara_bayar", "diubah_oleh", "diubah_pada", "dihapus_oleh", "dihapus_pada",
+         "jenis_aspal", "tautan_publik"]
 _TERLARANG = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 # Batas unggahan
@@ -206,6 +207,7 @@ def _cek(rec):
             "tanggal_dokumen": str(rec["tanggal_dokumen"]), "nilai": angka(rec.get("nilai", ""), "Nilai"),
             "no_referensi": teks("no_referensi"), "keterangan": str(rec.get("keterangan", "") or "").strip(),
             "kuantitas": kuantitas if kuantitas is not None else "", "satuan": teks("satuan"), "cara_bayar": cara,
+            "jenis_aspal": teks("jenis_aspal"),
             "bank_tujuan": teks("bank_tujuan"), "no_rekening_tujuan": teks("no_rekening_tujuan"),
             "biaya_admin": angka(rec.get("biaya_admin", ""), "Biaya admin"),
             "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi")}
@@ -233,9 +235,9 @@ def tambah_dokumen(ws, rec):
 
 # kolom yang boleh diubah lewat ubah_dokumen (jenis tidak bisa diubah: hapus lalu unggah ulang bila salah jenis)
 _BISA_DIUBAH = ["nama_customer", "no_dokumen", "tanggal_dokumen", "nilai", "no_referensi", "keterangan", "kuantitas",
-                "satuan", "cara_bayar", "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber",
+                "satuan", "cara_bayar", "jenis_aspal", "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber",
                 "jenis_transaksi"]
-_TEKNIS = ["nama_file", "folder", "berkas", "drive_file_id", "drive_url"]  # diubah saat nama/folder di Drive disesuaikan
+_TEKNIS = ["nama_file", "folder", "berkas", "drive_file_id", "drive_url", "tautan_publik"]  # diubah saat nama/folder di Drive disesuaikan
 
 
 def ubah_dokumen(ws, id_dokumen, jenis, isi, oleh):
@@ -248,6 +250,12 @@ def ubah_dokumen(ws, id_dokumen, jenis, isi, oleh):
     pastikan_kolom(ws, KOLOM)
     edit_kolom(ws, [str(id_dokumen)], nilai)
     return bersih
+
+
+def set_tautan_publik(ws, id_dokumen, aktif):
+    """Catat bahwa file dokumen ini bisa dibuka lewat tautan oleh siapa saja yang memegang link ('ya') atau tidak ('')."""
+    pastikan_kolom(ws, KOLOM)
+    edit_kolom(ws, [str(id_dokumen)], {"tautan_publik": "ya" if aktif else ""})
 
 
 def hapus_dokumen(ws, id_dokumen, oleh):

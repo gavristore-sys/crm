@@ -152,6 +152,21 @@ def buang_file(sesi, file_id):
                     json={"trashed": True}), "Membuang file")
 
 
+def bagikan_tautan(sesi, file_id):
+    """Buat file bisa dibuka (hanya baca) oleh siapa saja yang memegang tautannya, tanpa login Google, dan tidak bisa
+    ditemukan lewat pencarian. Bisa gagal bila administrator Google Workspace melarang berbagi ke luar organisasi."""
+    _periksa(_kirim(sesi, "POST", f"{API}/files/{file_id}/permissions",
+                    params={"supportsAllDrives": "true", "fields": "id"},
+                    json={"type": "anyone", "role": "reader", "allowFileDiscovery": False}), "Membuat tautan berbagi")
+
+
+def cabut_tautan(sesi, file_id):
+    """Cabut akses 'siapa saja yang memegang tautan'. Akses akun yang diberi izin langsung tidak berubah."""
+    r = _kirim(sesi, "DELETE", f"{API}/files/{file_id}/permissions/anyoneWithLink", params={"supportsAllDrives": "true"})
+    if r.status_code != 404:  # 404 = memang sudah tidak dibagikan
+        _periksa(r, "Mencabut tautan berbagi")
+
+
 def ubah_file(sesi, file_id, nama=None, folder_baru_id=None):
     """Ganti nama dan/atau pindahkan file ke folder lain (ID file tidak berubah, jadi tautan tetap berlaku)."""
     params = {"supportsAllDrives": "true", "fields": "id,name,parents"}

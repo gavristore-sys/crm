@@ -162,6 +162,26 @@ Pilih satu baris di **Daftar dokumen**, lalu buka bagian di bawahnya.
 - Setiap perubahan mencatat siapa dan kapan (`diubah_oleh`, `diubah_pada`).
 - Kolom baru di Sheet (kuantitas, satuan, cara_bayar, diubah_*, dihapus_*, dst.) ditambahkan otomatis.
 
+## Jenis aspal dan kirim WhatsApp ke staf admin (Surat Perintah Kirim)
+
+- Pada **PO** ada isian **Jenis aspal** (contoh: Aspal curah Pen 60/70). Dibaca otomatis bila tertulis di PO, bisa dipilih dari
+  daftar atau diketik sendiri, dan ikut tampil di daftar dokumen.
+- Untuk **PO** dan **Bukti Pembayaran** ada centang **Kirim WhatsApp ke staf admin untuk pembuatan Surat Perintah Kirim**,
+  **aktif secara bawaan**. Pilih nomor tujuan dari: staf admin yang nomor WhatsApp-nya diisi di akun penggunanya,
+  nomor bawaan di Secrets (`wa_spk_default`), atau **Nomor lain** (diingat selama sesi).
+- Setelah dokumen tersimpan muncul tombol **Buka WhatsApp dan kirim pesan**. Satu ketukan membuka WhatsApp dengan pesan yang
+  sudah terisi: data PO (customer, nomor dan tanggal PO, jenis aspal, kuantitas, cara pembayaran, nilai, keterangan),
+  ringkasan bukti pembayaran (total, tanggal, lunas atau kurang berapa, bank tujuan), dan tautan unduh semua file. Anda
+  tinggal menekan kirim. Browser tidak mengizinkan WhatsApp terbuka otomatis tanpa ketukan, jadi satu ketukan ini tidak bisa dihilangkan.
+- Bukti pembayaran yang diunggah sendiri akan memuat data PO bila nomor PO-nya diisi di **Nomor referensi** dan PO itu
+  sudah ada di arsip.
+- Dokumen yang sudah tersimpan bisa dikirim lagi lewat **Kirim ke WhatsApp** pada kartu dokumen.
+
+**Keamanan tautan unduh:** agar staf admin bisa membuka file tanpa login Google, tautan dibuat berlaku untuk **siapa saja
+yang memegang link** (tidak bisa dicari lewat pencarian). Karena itu, kirim pesan hanya ke nomor yang tepat. Tautan bisa
+dicabut kapan saja dengan tombol **Cabut tautan unduh** pada kartu dokumen (admin atau pengunggah). Bila administrator
+Google Workspace melarang berbagi tautan, aplikasi memberi peringatan dan tautan hanya bisa dibuka akun yang diberi akses.
+
 ## Setelah semua terisi
 
 1. Unggah ke GitHub: `app.py`, `dokumen.py`, `drive_io.py`, `baca_dokumen.py`, `baca_lokal.py`, `requirements.txt`, dan `packages.txt`.

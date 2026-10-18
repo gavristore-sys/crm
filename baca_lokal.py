@@ -365,6 +365,23 @@ def cari_kuantitas(teks):
     return None, ""
 
 
+_PEN = {"40", "60", "80", "85", "120", "150", "200"}
+
+
+def cari_jenis_aspal(teks):
+    """Jenis aspal dari baris yang menyebut aspal: bentuk (curah, drum, emulsi, ...) dan grade penetrasi (Pen 60/70).
+    Contoh: 'Aspal curah Pen 60/70'. Tidak ada -> ''."""
+    for b in _baris(teks):
+        if not re.search(r"\b(?:aspal|asphalt|bitumen)\b", b, re.I):
+            continue
+        bentuk = re.search(r"\b(curah|drum|emulsi|cutback|modifikasi|pmb|polimer|buton|retona)\b", b, re.I)
+        grade = next((m for m in re.finditer(r"\b(\d{2,3})\s*/\s*(\d{2,3})\b", b) if m.group(1) in _PEN), None)
+        bagian = ["Aspal"] + ([bentuk.group(1).lower()] if bentuk else []) + ([f"Pen {grade.group(1)}/{grade.group(2)}"] if grade else [])
+        if len(bagian) > 1:
+            return " ".join(bagian)
+    return ""
+
+
 def cari_cara_bayar(teks):
     """'CBD' / 'Tunai' / 'Kredit' dari baris yang membahas pembayaran; CBD diutamakan, lalu Tunai, lalu Kredit."""
     ketemu = {norm_cara_bayar(b) for b in _baris(teks)
@@ -496,7 +513,8 @@ def dari_teks(teks, jenis=None, daftar_customer=()):
         "jenis": jenis_final, "nama_customer": nama, "no_dokumen": no, "tanggal_dokumen": cari_tanggal(teks),
         "nilai": nilai, "no_referensi": cari_referensi(teks, jenis_final, no),
         "keterangan": cari_keterangan(teks, jenis_final, ringkas),
-        **({"kuantitas": cari_kuantitas(teks)[0], "satuan": cari_kuantitas(teks)[1], "cara_bayar": cari_cara_bayar(teks)}
+        **({"kuantitas": cari_kuantitas(teks)[0], "satuan": cari_kuantitas(teks)[1], "cara_bayar": cari_cara_bayar(teks),
+            "jenis_aspal": cari_jenis_aspal(teks)}
            if jenis_final == "PO" else {})})
     return hasil
 
