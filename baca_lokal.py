@@ -251,11 +251,48 @@ def _angka_di(teks_baris):
     return [parse_rupiah(x) for x in _ANGKA.findall(teks_baris) if not re.fullmatch(r"(?:19|20|21)\d{2}", x)]
 
 
-def _angka_baris(baris, i):
+def _angka_baris(baris, i, lihat=3):
+    """Angka pada baris i; bila tidak ada, angka pada baris berikutnya (sampai `lihat` baris, berhenti di baris yang
+    sudah berupa label lain). Tabel di PDF sering memecah label dan angkanya ke baris yang berbeda."""
     ada = [a for a in _angka_di(baris[i]) if a]
-    if not ada and i + 1 < len(baris):
-        ada = [a for a in _angka_di(baris[i + 1]) if a]
+    j = i + 1
+    while not ada and j < len(baris) and j <= i + lihat:
+        sisa = re.sub(r"\b(?:Rp|IDR)\b\.?|[,.\-:]", " ", baris[j], flags=re.I)
+        if re.search(r"[A-Za-z]{3,}", sisa):
+            break
+        ada = [a for a in _angka_di(baris[j]) if a]
+        j += 1
     return ada
+
+
+def _baris_logis(teks):
+    """Baris-baris teks dengan pecahan sel tabel (angka panjang, 'Rp', satuan) digabung ke baris sebelumnya, sehingga
+    'Total' / '36.000' / 'KG' yang terpecah menjadi tiga baris kembali menjadi 'Total 36.000 KG'."""
+    frag = re.compile(r"^(?:(?:Rp|IDR)\.?\s*)?[\d.,]{4,}(?:\s*,-)?$|^(?:Rp|IDR)\.?$|^" + _SATUAN_QTY + r"\.?$", re.I)
+    hasil = []
+    for b in _baris(teks):
+        if hasil and frag.match(b):
+            hasil[-1] += " " + b
+        else:
+            hasil.append(b)
+    return hasil
+
+
+def _jumlah_baris_barang(baris):
+    """Jumlahkan total baris barang yang terbukti konsisten (kuantitas x harga satuan = jumlah). Dipakai bila dokumen
+    tidak memuat baris 'Total'. Belum termasuk PPN. Tidak ada -> None."""
+    total = 0
+    for b in baris:
+        m = _QTY.search(b)
+        q = parse_kuantitas(m.group(1)) if m else None
+        if not q:
+            continue
+        angka = [a for a in _angka_di(b[m.end():]) if a]
+        for x, y in zip(angka, angka[1:]):
+            if abs(q * x - y) <= max(1, 0.01 * y):
+                total += y
+                break
+    return total or None
 
 
 def cari_nilai(teks, jenis):
@@ -280,6 +317,7 @@ def cari_nilai(teks, jenis):
         ringkas = ", ".join(x for x in (f"DPP {dpp:,}".replace(",", ".") if dpp else "",
                                         f"PPN {ppn:,}".replace(",", ".") if ppn else "") if x)
         return total, ringkas
+    baris = _baris_logis(teks)
     p0 = r"grand\s*total|total\s*(?:bayar|tagihan|akhir|keseluruhan|pembayaran|invoice)|jumlah\s*(?:bayar|tagihan|total)|amount\s*due|net\s*total"
     p1 = r"\btotal\b|\bjumlah\b|uang\s*sejumlah|sebesar|senilai"
     kecuali = r"sub\s*-?\s*total|ppn|pajak|diskon|discount|\bdpp\b|pph|ongkir|ongkos|uang\s*muka|\bdp\b|terbilang"
@@ -299,6 +337,10 @@ def cari_nilai(teks, jenis):
               for a in [parse_rupiah(m.group(1))] if a]
         if c2:
             return max(c2), ""
+    if jenis in ("PO", "Penawaran"):  # tanpa baris 'Total': jumlahkan baris barang yang terbukti konsisten
+        jumlah = _jumlah_baris_barang(baris)
+        if jumlah:
+            return jumlah, "dihitung dari jumlah baris barang (belum termasuk PPN bila ada)"
     return None, ""
 
 
@@ -351,7 +393,7 @@ def cari_kuantitas(teks):
     """(kuantitas, satuan) total barang yang dipesan. Utamakan baris 'Total Qty / Tonase'; bila tidak ada, jumlahkan
     kuantitas tiap baris barang yang satuannya paling sering muncul. Tidak ada -> (None, '')."""
     total, per_baris = [], []
-    for b in _baris(teks):
+    for b in _baris_logis(teks):
         ada = [(parse_kuantitas(m.group(1)), _satuan(m.group(2))) for m in _QTY.finditer(b)]
         ada = [(q, u) for q, u in ada if q]
         if not ada:
@@ -516,6 +558,8 @@ def dari_teks(teks, jenis=None, daftar_customer=()):
         **({"kuantitas": cari_kuantitas(teks)[0], "satuan": cari_kuantitas(teks)[1], "cara_bayar": cari_cara_bayar(teks),
             "jenis_aspal": cari_jenis_aspal(teks)}
            if jenis_final == "PO" else {})})
+    if ringkas and jenis_final in ("PO", "Penawaran"):
+        hasil["_catatan_baca"] = f"Nilai {ringkas}."
     return hasil
 
 
@@ -525,6 +569,7 @@ def baca(data, nama, jenis=None, daftar_customer=()):
     if len(re.sub(r"\s", "", teks)) < 10:
         raise ValueError("Tidak ada teks yang terbaca dari dokumen. Coba foto yang lebih tajam dan lurus.")
     hasil = dari_teks(teks, jenis, daftar_customer)
+    hasil["_catatan"] = hasil.pop("_catatan_baca", "")
     hasil["_teks"] = teks[:6000]
     hasil["_metode"] = metode
     return hasil

@@ -470,7 +470,8 @@ def baca_isi(data, nama, jenis, ai, model_ai, mode, daftar):
                 st.session_state["dok_ai_mati"] = True  # jangan dicoba lagi pada sesi ini
             catatan = f"Pembacaan AI tidak tersedia ({galat[:90]}), jadi dipakai pembacaan lokal."
     h = baca_lokal_isi(data, nama, jenis, daftar)
-    h["_sumber"], h["_catatan"] = "lokal", catatan
+    h["_sumber"] = "lokal"
+    h["_catatan"] = " ".join(x for x in (catatan, h.get("_catatan", "")) if x)
     return h
 
 
@@ -537,6 +538,12 @@ def tampil_status_baca(hasil):
                        ". Nilai dan biaya dari file itu belum ikut dijumlahkan, tambahkan manual di bawah.")
         if hasil.get("_catatan"):
             st.caption(hasil["_catatan"])
+        if hasil.get("jenis") == "PO":
+            kosong = [n for n, k in (("nilai", "nilai"), ("kuantitas", "kuantitas")) if not hasil.get(k)]
+            if kosong:
+                st.info("PO ini belum terbaca " + " dan ".join(kosong) + ". Buka 'Lihat teks yang terbaca dari dokumen' untuk "
+                        "melihat apa yang terbaca, isi manual di bawah, atau gunakan pembacaan Claude (lebih tahan terhadap "
+                        "format PO yang berbeda-beda).")
         if hasil.get("_teks"):
             with st.expander("Lihat teks yang terbaca dari dokumen"):
                 st.text(hasil["_teks"][:3000])
@@ -925,6 +932,9 @@ def blok_wa():
         return
     st.success(f"Pesan WhatsApp untuk {wa['penerima']} sudah siap. Ketuk tombol di bawah, lalu tekan kirim di WhatsApp.")
     st.link_button("📲 Buka WhatsApp dan kirim pesan", wa["url"], type="primary")
+    if len(wa["url"]) > 3500:
+        st.caption("Pesannya panjang (banyak file). Bila WhatsApp tidak menampilkannya lengkap, salin isi pesan dari "
+                   "'Lihat isi pesan' di bawah dan tempel manual.")
     if wa.get("peringatan"):
         st.warning("Tautan sebagian file belum bisa dibuat terbuka untuk umum, jadi mungkin hanya bisa dibuka akun Google yang "
                    "punya akses: " + "; ".join(wa["peringatan"]))
@@ -2104,7 +2114,8 @@ with tab_dokumen:
                         st.caption(f"{len(files)} file digabung menjadi satu Bukti Pembayaran: tanggal diambil dari yang "
                                    "terlama, nilai dan biaya admin dijumlahkan, data yang berbeda-beda dirinci di keterangan.")
                     hasil, cache_baca = ambil_hasil(files, tok, None, ai, model_ai, mode_baca, nama_opsi,
-                                                    f"Membaca {len(files)} file..." if banyak else "Membaca dokumen...")
+                                                    (f"Membaca {len(files)} file" + (", bisa memakan beberapa menit..." if len(files) > 5 else "..."))
+                                                    if banyak else "Membaca dokumen...")
                     tampil_status_baca(hasil)
                     ver = st.session_state.get(f"dok_ver_{tok}", 0)
                     tk = f"{tok}_{ver}"

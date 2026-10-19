@@ -107,7 +107,7 @@ selalu periksa nomor dokumen, tanggal, dan nilai sebelum menyimpan. Teks mentah 
 
 ## Bukti Pembayaran (boleh beberapa file sekaligus)
 
-Jenis **Bukti Pembayaran** menerima sampai 10 file dalam satu unggahan (struk transfer, resi bank, tangkapan layar,
+Jenis **Bukti Pembayaran** menerima sampai 22 file dalam satu unggahan (struk transfer, resi bank, tangkapan layar,
 formulir kiriman uang). File-file itu dibaca satu per satu, lalu digabung menjadi **satu catatan**:
 
 | Isian | Cara digabung |

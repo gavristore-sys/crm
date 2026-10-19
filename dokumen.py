@@ -14,7 +14,7 @@ from tugas import sekarang
 
 JENIS = ["Penawaran", "PO", "Surat Jalan", "Kwitansi", "Faktur Pajak", "Bukti Pembayaran"]
 BUKTI = "Bukti Pembayaran"      # satu-satunya jenis yang boleh terdiri dari beberapa file
-MAKS_BERKAS_BUKTI = 10
+MAKS_BERKAS_BUKTI = 22
 CARA_BAYAR = ["Kredit", "Tunai", "CBD"]   # CBD = Cash Before Delivery (bayar sebelum barang dikirim)
 KOLOM = ["id", "jenis", "nama_customer", "no_dokumen", "tanggal_dokumen", "nilai", "no_referensi", "keterangan",
          "nama_file", "ukuran_kb", "sha256", "folder", "drive_file_id", "drive_url", "diunggah_oleh", "diunggah_pada",

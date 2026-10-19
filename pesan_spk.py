@@ -39,6 +39,11 @@ def _angka(x):
     return int(x) if str(x).strip().isdigit() else None
 
 
+def _pendek(url):
+    """Tautan Drive tanpa parameter tambahan ('?usp=drivesdk') agar pesan lebih pendek; tetap bisa dibuka."""
+    return str(url).split("?")[0]
+
+
 def _susun(po, bukti, pengirim, ref_po, level):
     po = po or {}
     baris = []
@@ -79,8 +84,8 @@ def _susun(po, bukti, pengirim, ref_po, level):
             tambah("Bank tujuan", " ".join(x for x in (bukti[0].get("bank_tujuan"), bukti[0].get("no_rekening_tujuan")) if x))
 
     if po.get("links"):
-        baris += ["", "*File PO:*"] + list(po["links"])
-    tautan_bukti = [u for b in bukti for u in b.get("links", [])]
+        baris += ["", "*File PO:*"] + [_pendek(u) for u in po["links"]]
+    tautan_bukti = [_pendek(u) for b in bukti for u in b.get("links", [])]
     if tautan_bukti:
         baris += ["", "*File bukti pembayaran:*"] + [f"{i}. {u}" for i, u in enumerate(tautan_bukti, 1)]
     baris += ["", "Terima kasih." + (f" (dikirim dari aplikasi CRM oleh {pengirim})" if pengirim else "")]
