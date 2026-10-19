@@ -22,7 +22,7 @@ PETUNJUK = {
     "PO": "Purchase Order / surat pesanan dari customer kepada kami. nama_customer = perusahaan yang menerbitkan PO "
           "(pemesan/pembeli), BUKAN pemasok/vendor. no_dokumen = nomor PO. nilai = total PO. no_referensi = nomor "
           "penawaran bila disebut. keterangan = proyek / lokasi pengiriman. Cari juga total kuantitas / tonase barang "
-          "yang dipesan, jenis aspalnya, dan cara pembayarannya (tunai, CBD, atau kredit/tempo).",
+          "yang dipesan, jenis aspalnya, harga per kg, total nilai PO, dan cara pembayarannya (tunai, CBD, atau kredit/tempo).",
     "Surat Jalan": "Surat jalan pengiriman barang dari kami ke customer. nama_customer = penerima barang. "
                    "no_dokumen = nomor surat jalan. nilai = null (umumnya tanpa harga). no_referensi = nomor PO bila ada. "
                    "keterangan = lokasi/proyek tujuan dan ringkasan barang (misalnya 'Beton K-300 6 m3').",
@@ -71,6 +71,9 @@ def susun_prompt(jenis=None):
         '- "kuantitas": total kuantitas / tonase barang yang dipesan sebagai angka (contoh 36000 atau 12.5); jumlahkan '
         'semua baris barang bila satuannya sama; bila tidak ada kuantitas isi null\n'
         '- "satuan": satuan kuantitas tersebut (ton, kg, m3, liter, dst.)\n'
+        '- "harga_per_kg": harga satuan dalam rupiah PER KILOGRAM sebagai angka (boleh desimal, misalnya 17500 atau 17250.5). '
+        'Bila harga tertulis per ton, bagi 1000; bila tidak ada harga satuan isi null. Jangan isi dengan total harga\n'
+        '- "nilai" untuk PO = TOTAL NILAI PO seluruhnya (grand total, setelah PPN bila tertera)\n'
         '- "jenis_aspal": jenis aspal yang dipesan seperti tertulis, termasuk bentuk dan grade bila ada '
         '(misalnya "Aspal curah Pen 60/70", "Aspal drum Pen 60/70", "Aspal emulsi"), atau "" bila bukan aspal / tidak disebut\n'
         '- "cara_bayar": salah satu "Tunai", "CBD" (Cash Before Delivery / bayar di muka / bayar sebelum barang '
@@ -191,7 +194,8 @@ def normalisasi_hasil(d):
             "no_rekening_tujuan": teks("no_rekening_tujuan"), "biaya_admin": parse_rupiah(d.get("biaya_admin")),
             "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi"),
             "kuantitas": parse_kuantitas(d.get("kuantitas")), "satuan": _satuan(d.get("satuan")),
-            "cara_bayar": norm_cara_bayar(d.get("cara_bayar")), "jenis_aspal": teks("jenis_aspal")}
+            "cara_bayar": norm_cara_bayar(d.get("cara_bayar")), "jenis_aspal": teks("jenis_aspal"),
+            "harga_per_kg": parse_kuantitas(d.get("harga_per_kg"))}
 
 
 def ambil_json(teks):

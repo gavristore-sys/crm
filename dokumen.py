@@ -20,7 +20,7 @@ KOLOM = ["id", "jenis", "nama_customer", "no_dokumen", "tanggal_dokumen", "nilai
          "nama_file", "ukuran_kb", "sha256", "folder", "drive_file_id", "drive_url", "diunggah_oleh", "diunggah_pada",
          "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber", "jenis_transaksi", "berkas",
          "kuantitas", "satuan", "cara_bayar", "diubah_oleh", "diubah_pada", "dihapus_oleh", "dihapus_pada",
-         "jenis_aspal", "tautan_publik"]
+         "jenis_aspal", "tautan_publik", "harga_per_kg"]
 _TERLARANG = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 # Batas unggahan
@@ -199,6 +199,15 @@ def _cek(rec):
         if kuantitas < 0:
             raise ValueError("Kuantitas tidak boleh negatif.")
         kuantitas = _teks_angka(kuantitas) if kuantitas else ""
+    harga = rec.get("harga_per_kg", "")
+    if harga not in ("", None):
+        try:
+            harga = float(str(harga).replace(",", "."))
+        except ValueError:
+            raise ValueError("Harga per kg harus berupa angka.")
+        if harga < 0:
+            raise ValueError("Harga per kg tidak boleh negatif.")
+        harga = _teks_angka(harga) if harga else ""
     cara = str(rec.get("cara_bayar", "") or "").strip()
     if cara and cara not in CARA_BAYAR:
         raise ValueError("Cara pembayaran tidak valid.")
@@ -207,7 +216,7 @@ def _cek(rec):
             "tanggal_dokumen": str(rec["tanggal_dokumen"]), "nilai": angka(rec.get("nilai", ""), "Nilai"),
             "no_referensi": teks("no_referensi"), "keterangan": str(rec.get("keterangan", "") or "").strip(),
             "kuantitas": kuantitas if kuantitas is not None else "", "satuan": teks("satuan"), "cara_bayar": cara,
-            "jenis_aspal": teks("jenis_aspal"),
+            "jenis_aspal": teks("jenis_aspal"), "harga_per_kg": harga if harga is not None else "",
             "bank_tujuan": teks("bank_tujuan"), "no_rekening_tujuan": teks("no_rekening_tujuan"),
             "biaya_admin": angka(rec.get("biaya_admin", ""), "Biaya admin"),
             "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi")}
@@ -235,7 +244,7 @@ def tambah_dokumen(ws, rec):
 
 # kolom yang boleh diubah lewat ubah_dokumen (jenis tidak bisa diubah: hapus lalu unggah ulang bila salah jenis)
 _BISA_DIUBAH = ["nama_customer", "no_dokumen", "tanggal_dokumen", "nilai", "no_referensi", "keterangan", "kuantitas",
-                "satuan", "cara_bayar", "jenis_aspal", "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber",
+                "satuan", "cara_bayar", "jenis_aspal", "harga_per_kg", "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber",
                 "jenis_transaksi"]
 _TEKNIS = ["nama_file", "folder", "berkas", "drive_file_id", "drive_url", "tautan_publik"]  # diubah saat nama/folder di Drive disesuaikan
 

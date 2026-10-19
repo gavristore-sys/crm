@@ -64,10 +64,12 @@ def _susun(po, bukti, pengirim, ref_po, level):
     tambah("No. PO", f"{no_po} ({tgl_indo(po['tanggal_dokumen'])})" if no_po and po.get("tanggal_dokumen") else no_po)
     tambah("Jenis aspal", po.get("jenis_aspal"))
     tambah("Kuantitas", fmt_kuantitas(po.get("kuantitas"), po.get("satuan", "")))
+    harga = fmt_angka_id(po.get("harga_per_kg"))
+    tambah("Harga per kg", f"Rp{harga}" if harga else "")
     cara = po.get("cara_bayar")
     tambah("Cara pembayaran", "CBD (Cash Before Delivery)" if cara == "CBD" else cara)
     nilai_po = _angka(po.get("nilai"))
-    tambah("Nilai PO", rp(nilai_po) if nilai_po else "")
+    tambah("Total nilai PO", rp(nilai_po) if nilai_po else "")
     if level == 0:
         tambah("Keterangan", " ".join(str(po.get("keterangan") or "").split())[:200])
 

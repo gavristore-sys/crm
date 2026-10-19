@@ -136,6 +136,10 @@ Catatan pembacaan:
 - Untuk jenis **PO**, aplikasi ikut membaca **kuantitas / tonase** (angka dan satuan, misalnya 36.000 kg) dan **cara
   pembayaran**: Kredit, Tunai, atau CBD (Cash Before Delivery). Bila PO tidak menyebut cara bayar, isiannya diambil dari
   data pelanggan (kolom cara bayar), dan Anda tinggal mengoreksinya.
+- **Harga per kg** dan **Total nilai PO** juga dibaca. Harga per ton otomatis dibagi 1000, dan harga bisa memuat desimal
+  (17.250,5). Total nilai PO adalah grand total (setelah PPN bila tertera). Aplikasi memeriksa kewajaran: bila total tidak
+  sama dengan kuantitas × harga per kg (dengan atau tanpa PPN 11% / 12%) muncul peringatan, dan bila salah satu kosong
+  muncul perkiraan dari dua isian lainnya. Keduanya ikut tampil di daftar dokumen, form ubah, dan pesan WhatsApp.
 - Kuantitas: titik atau koma tunggal yang diikuti tepat tiga angka dianggap pemisah ribuan (`36.000` = 36000), selain itu
   dianggap desimal (`12,5` = 12,5).
 - Bila cara pembayaran **Tunai** atau **CBD**, muncul bagian **Bukti pembayaran (opsional)**: bukti (boleh beberapa file)

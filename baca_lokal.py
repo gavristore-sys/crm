@@ -318,7 +318,8 @@ def cari_nilai(teks, jenis):
                                         f"PPN {ppn:,}".replace(",", ".") if ppn else "") if x)
         return total, ringkas
     baris = _baris_logis(teks)
-    p0 = r"grand\s*total|total\s*(?:bayar|tagihan|akhir|keseluruhan|pembayaran|invoice)|jumlah\s*(?:bayar|tagihan|total)|amount\s*due|net\s*total"
+    p0 = (r"grand\s*total|total\s*(?:bayar|tagihan|akhir|keseluruhan|pembayaran|invoice|harga|nilai|po|pembelian|order|pesanan)|"
+          r"jumlah\s*(?:bayar|tagihan|total|harga|nilai)|nilai\s*(?:po|total|pesanan)|amount\s*due|net\s*total|nett?o\s*total")
     p1 = r"\btotal\b|\bjumlah\b|uang\s*sejumlah|sebesar|senilai"
     kecuali = r"sub\s*-?\s*total|ppn|pajak|diskon|discount|\bdpp\b|pph|ongkir|ongkos|uang\s*muka|\bdp\b|terbilang"
     c0, c1 = [], []
@@ -408,6 +409,37 @@ def cari_kuantitas(teks):
 
 
 _PEN = {"40", "60", "80", "85", "120", "150", "200"}
+
+
+def cari_harga_per_kg(teks):
+    """(harga per kg, catatan). Dari penulisan langsung 'Rp 17.500 / kg' (per ton dibagi 1000), atau dari baris barang
+    yang konsisten (kuantitas x harga = jumlah). Tidak ada -> (None, '')."""
+    baris = _baris_logis(teks)
+    for b in baris:  # penulisan langsung pada baris yang menyebut harga
+        if not re.search(r"harga|price|rp", b, re.I):
+            continue
+        m = re.search(r"(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d+)?|\d+)\s*(?:/|per)\s*(kg|ton)\b", b, re.I)
+        h = parse_kuantitas(m.group(1)) if m else None
+        if h:
+            return (h / 1000 if m.group(2).lower() == "ton" else h), ""
+    harga = []
+    for b in baris:  # baris barang: kuantitas x harga satuan = jumlah
+        m = _QTY.search(b)
+        q, unit = (parse_kuantitas(m.group(1)), _satuan(m.group(2))) if m else (None, "")
+        if not q or unit not in ("kg", "ton"):
+            continue
+        angka = [a for a in _angka_di(b[m.end():]) if a]
+        for x, y in zip(angka, angka[1:]):
+            if abs(q * x - y) <= max(1, 0.01 * y):  # harga per satuan kuantitas
+                harga.append(float(x) if unit == "kg" else x / 1000)
+                break
+            if unit == "ton" and abs(q * 1000 * x - y) <= max(1, 0.01 * y):  # kuantitas ton, harga per kg
+                harga.append(float(x))
+                break
+    if not harga:
+        return None, ""
+    utama = max(set(harga), key=harga.count)
+    return utama, ("" if len(set(harga)) == 1 else "Harga per kg berbeda antar baris barang; dipakai yang paling sering.")
 
 
 def cari_jenis_aspal(teks):
@@ -556,7 +588,7 @@ def dari_teks(teks, jenis=None, daftar_customer=()):
         "nilai": nilai, "no_referensi": cari_referensi(teks, jenis_final, no),
         "keterangan": cari_keterangan(teks, jenis_final, ringkas),
         **({"kuantitas": cari_kuantitas(teks)[0], "satuan": cari_kuantitas(teks)[1], "cara_bayar": cari_cara_bayar(teks),
-            "jenis_aspal": cari_jenis_aspal(teks)}
+            "jenis_aspal": cari_jenis_aspal(teks), "harga_per_kg": cari_harga_per_kg(teks)[0]}
            if jenis_final == "PO" else {})})
     if ringkas and jenis_final in ("PO", "Penawaran"):
         hasil["_catatan_baca"] = f"Nilai {ringkas}."

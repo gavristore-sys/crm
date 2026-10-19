@@ -655,6 +655,8 @@ def rincian_dokumen(d):
             baris.append(f"Jenis aspal: {d['jenis_aspal']}")
         if fmt_kuantitas(d["kuantitas"], d["satuan"]):
             baris.append(f"Kuantitas: {fmt_kuantitas(d['kuantitas'], d['satuan'])}")
+        if fmt_angka_id(d["harga_per_kg"]):
+            baris.append(f"Harga per kg: Rp{fmt_angka_id(d['harga_per_kg'])}")
         if d["cara_bayar"]:
             baris.append(f"Cara pembayaran: {'CBD (Cash Before Delivery)' if d['cara_bayar'] == 'CBD' else d['cara_bayar']}")
     for label, kunci in (("Bank tujuan", "bank_tujuan"), ("No. rekening tujuan", "no_rekening_tujuan"),
@@ -707,10 +709,10 @@ def panel_ubah_dokumen(d, sesi, ws, nama_opsi, unik_c):
                            key=f"ub_n_{id_d}")
         tgl = u2.date_input("Tanggal dokumen", value=tgl_aw, key=f"ub_t_{id_d}")
         v1, v2 = st.columns(2)
-        nilai = v1.number_input("Nilai (Rp)", min_value=0, value=int(d["nilai"]) if str(d["nilai"]).isdigit() else 0,
+        nilai = v1.number_input("Total nilai PO (Rp)" if jenis == "PO" else "Nilai (Rp)", min_value=0, value=int(d["nilai"]) if str(d["nilai"]).isdigit() else 0,
                                 step=1000, format="%d", key=f"ub_v_{id_d}")
         ref = v2.text_input("Nomor referensi", value=d["no_referensi"], key=f"ub_r_{id_d}")
-        kuantitas_t = satuan = cara = bank = rek = jtrx = sumber = jenis_aspal = ""
+        kuantitas_t = satuan = cara = bank = rek = jtrx = sumber = jenis_aspal = harga_t = ""
         biaya = 0
         if jenis == "PO":
             q1, q2, q3 = st.columns([2, 1, 2])
@@ -722,6 +724,8 @@ def panel_ubah_dokumen(d, sesi, ws, nama_opsi, unik_c):
             cara = q3.selectbox("Cara pembayaran", CARA_BAYAR_DOK, index=_idx(CARA_BAYAR_DOK, d["cara_bayar"], None),
                                 format_func=lambda c: "CBD (Cash Before Delivery)" if c == "CBD" else c,
                                 placeholder="Pilih cara pembayaran", key=f"ub_cb_{id_d}") or ""
+            harga_t = st.text_input("Harga per kg (Rp, contoh 17.500 atau 17.250,5)", value=fmt_angka_id(d["harga_per_kg"]),
+                                    key=f"ub_h_{id_d}")
             opsi_a = list(dict.fromkeys(OPSI_ASPAL + ([d["jenis_aspal"]] if d["jenis_aspal"] else [])))
             jenis_aspal = st.selectbox("Jenis aspal", opsi_a, index=_idx(opsi_a, d["jenis_aspal"], None),
                                        accept_new_options=True, placeholder="Ketik atau pilih jenis aspal",
@@ -747,9 +751,15 @@ def panel_ubah_dokumen(d, sesi, ws, nama_opsi, unik_c):
             st.error("Kuantitas tidak terbaca sebagai angka. Contoh: 36.000 atau 12,5.")
             return
         kuantitas = q_
+    harga = ""
+    if harga_t.strip():
+        harga = parse_kuantitas(harga_t)
+        if harga is None:
+            st.error("Harga per kg tidak terbaca sebagai angka. Contoh: 17.500 atau 17.250,5.")
+            return
     isi = {"nama_customer": cust_final, "no_dokumen": no, "tanggal_dokumen": tgl.isoformat(),
            "nilai": int(nilai) if nilai else "", "no_referensi": ref, "keterangan": ket, "kuantitas": kuantitas,
-           "satuan": satuan, "cara_bayar": cara, "jenis_aspal": jenis_aspal, "bank_tujuan": bank, "no_rekening_tujuan": rek,
+           "satuan": satuan, "cara_bayar": cara, "jenis_aspal": jenis_aspal, "harga_per_kg": harga, "bank_tujuan": bank, "no_rekening_tujuan": rek,
            "biaya_admin": int(biaya) if biaya else "", "rekening_sumber": sumber, "jenis_transaksi": jtrx}
     try:
         bersih = cek_isian({**isi, "jenis": jenis})  # periksa dulu sebelum menyentuh Google Drive
@@ -903,7 +913,7 @@ def bagikan_dan_siapkan_wa(sesi, ws, po, bukti, nomor, label, ref_po=""):
 
 def _info_po(d):
     return {k: d[k] for k in ("nama_customer", "no_dokumen", "tanggal_dokumen", "jenis_aspal", "kuantitas", "satuan",
-                              "cara_bayar", "nilai", "keterangan")}
+                              "cara_bayar", "nilai", "keterangan", "harga_per_kg")}
 
 
 def _info_bukti(d):
@@ -2063,12 +2073,13 @@ def siapkan_ai():
 
 
 def dasar_dokumen(jenis, cust, no, tgl_iso, nilai, ref, ket, kuantitas="", satuan="", cara="", bank="", rek="",
-                  biaya=0, sumber="", jtrx="", jenis_aspal=""):
+                  biaya=0, sumber="", jtrx="", jenis_aspal="", harga_per_kg=""):
     return {"jenis": jenis, "nama_customer": cust, "no_dokumen": no, "tanggal_dokumen": tgl_iso,
             "nilai": int(nilai) if nilai else "", "no_referensi": ref.strip(), "keterangan": ket.strip(),
             "kuantitas": kuantitas, "satuan": satuan, "cara_bayar": cara, "bank_tujuan": bank.strip(),
             "no_rekening_tujuan": rek.strip(), "biaya_admin": int(biaya) if biaya else "",
-            "rekening_sumber": sumber.strip(), "jenis_transaksi": jtrx.strip(), "jenis_aspal": jenis_aspal.strip()}
+            "rekening_sumber": sumber.strip(), "jenis_transaksi": jtrx.strip(), "jenis_aspal": jenis_aspal.strip(),
+            "harga_per_kg": harga_per_kg if harga_per_kg is not None else ""}
 
 
 with tab_dokumen:
@@ -2141,7 +2152,7 @@ with tab_dokumen:
                     kc_final = kunci_nama(cust_final)
 
                     bank_f = rek_f = sumber_f = jtrx_f = satuan_f = cara_f = aspal_f = ""
-                    biaya_f, kuantitas_f, kuantitas_ok = 0, "", True
+                    biaya_f, kuantitas_f, kuantitas_ok, harga_f = 0, "", True, ""
                     if jenis_f == BUKTI:
                         hb0 = form_bukti(hasil, tk, "Nomor dokumen (untuk bukti pembayaran: ID transaksi, boleh kosong)")
                         no_f, nilai_f, ref_f, ket_f = hb0["no"], hb0["nilai"], hb0["ref"], hb0["ket"]
@@ -2149,7 +2160,8 @@ with tab_dokumen:
                     else:
                         no_f = st.text_input("Nomor dokumen", value=hasil.get("no_dokumen", ""), key=f"dok_n_{tk}")
                         d1, d2 = st.columns(2)
-                        nilai_f = d1.number_input("Nilai (Rp), biarkan 0 bila tidak ada", min_value=0,
+                        nilai_f = d1.number_input("Total nilai PO (Rp), biarkan 0 bila tidak ada" if jenis_f == "PO"
+                                                  else "Nilai (Rp), biarkan 0 bila tidak ada", min_value=0,
                                                   value=int(hasil.get("nilai") or 0), step=1000, format="%d", key=f"dok_v_{tk}")
                         ref_f = d2.text_input("Nomor referensi (PO / penawaran / faktur terkait)",
                                               value=hasil.get("no_referensi", ""), key=f"dok_r_{tk}")
@@ -2181,6 +2193,29 @@ with tab_dokumen:
                                 if kuantitas_f is None:
                                     kuantitas_ok = False
                                     st.error("Kuantitas tidak terbaca sebagai angka. Contoh: 36.000 atau 12,5.")
+                            harga_t = st.text_input("Harga per kg (Rp, contoh 17.500 atau 17.250,5)",
+                                                    value=fmt_angka_id(hasil.get("harga_per_kg")), key=f"dok_h_{tk}")
+                            if harga_t.strip():
+                                harga_f = parse_kuantitas(harga_t)
+                                if harga_f is None:
+                                    kuantitas_ok = False
+                                    st.error("Harga per kg tidak terbaca sebagai angka. Contoh: 17.500 atau 17.250,5.")
+                            # periksa kewajaran: total nilai kira-kira kuantitas (kg) x harga per kg (+ PPN)
+                            kg_ = kuantitas_f * (1000 if satuan_f == "ton" else 1) if kuantitas_f and satuan_f in ("kg", "ton") else None
+                            if kg_ and harga_f and nilai_f:
+                                dasar_ = kg_ * harga_f
+                                if abs(nilai_f - dasar_) <= 0.01 * nilai_f:
+                                    st.caption(f"Total nilai sesuai kuantitas × harga per kg ({rp(round(dasar_))}, belum termasuk PPN).")
+                                elif any(abs(nilai_f - dasar_ * (1 + t_)) <= 0.01 * nilai_f for t_ in (0.11, 0.12)):
+                                    st.caption(f"Total nilai sesuai kuantitas × harga per kg ditambah PPN ({rp(round(dasar_))} + PPN).")
+                                else:
+                                    st.warning(f"Total nilai {rp(nilai_f)} tidak sama dengan kuantitas × harga per kg ({rp(round(dasar_))}). "
+                                               "Periksa kuantitas, harga per kg, atau total nilai.")
+                            elif kg_ and harga_f and not nilai_f:
+                                st.caption(f"Perkiraan total nilai = kuantitas × harga per kg = {rp(round(kg_ * harga_f))} (belum termasuk PPN).")
+                            elif kg_ and nilai_f and not harga_f:
+                                st.caption(f"Perkiraan harga per kg = total nilai ÷ kuantitas = Rp{fmt_angka_id(round(nilai_f / kg_, 2))} "
+                                           "(bila total belum termasuk PPN).")
                         ket_f = st.text_area("Keterangan (proyek / lokasi / barang)", value=hasil.get("keterangan", ""),
                                              height=120, key=f"dok_k_{tk}")
                     if st.button("Baca ulang sesuai jenis dokumen yang dipilih", key=f"dok_ulang_{tk}"):
@@ -2297,7 +2332,7 @@ with tab_dokumen:
                             try:
                                 id_utama = catat_dokumen(ws_dk, dasar_dokumen(jenis_f, cust_final, no_f.strip() or "-", tgl_f.isoformat(),
                                                                               nilai_f, ref_f, ket_f, kuantitas_f, satuan_f, cara_f,
-                                                                              bank_f, rek_f, biaya_f, sumber_f, jtrx_f, aspal_f),
+                                                                              bank_f, rek_f, biaya_f, sumber_f, jtrx_f, aspal_f, harga_f or ""),
                                                          tersimpan, folder)
                             except Exception as e:
                                 batalkan_dok = "File sudah tersimpan di Google Drive (" + ", ".join(b_["drive_url"] for b_ in tersimpan)
@@ -2320,6 +2355,7 @@ with tab_dokumen:
                                     info_utama = {"nama_customer": cust_final, "no_dokumen": no_f.strip() or "-",
                                                   "tanggal_dokumen": tgl_f.isoformat(), "jenis_aspal": aspal_f,
                                                   "kuantitas": kuantitas_f, "satuan": satuan_f, "cara_bayar": cara_f,
+                                                  "harga_per_kg": harga_f or "",
                                                   "nilai": int(nilai_f) if nilai_f else "", "keterangan": ket_f}
                                     if jenis_f == "PO":
                                         po_wa = (id_utama, info_utama, tersimpan)
@@ -2365,7 +2401,7 @@ with tab_dokumen:
             st.caption(f"{len(v)} dokumen. Klik satu baris untuk membuka.")
             tampil = v[["tanggal_dokumen", "jenis", "nama_customer", "no_dokumen"]].assign(
                 nilai=pd.to_numeric(v["nilai"], errors="coerce"),
-                jenis_aspal=v["jenis_aspal"],
+                jenis_aspal=v["jenis_aspal"], harga_per_kg=[fmt_angka_id(h) for h in v["harga_per_kg"]],
                 kuantitas=[fmt_kuantitas(k, s) for k, s in zip(v["kuantitas"], v["satuan"])],
                 cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], diunggah_oleh=v["diunggah_oleh"])
             sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
