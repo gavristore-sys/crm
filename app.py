@@ -32,6 +32,8 @@ from baca_dokumen import MODEL_BAWAAN, bukti_kosong, cocokkan_customer, gabung_b
 from baca_dokumen import baca as baca_isi_dokumen
 from baca_lokal import baca as baca_lokal_isi
 from pesan_spk import fmt_angka_id, fmt_kuantitas, susun_pesan_spk
+from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak, simpan_hak, ws_hak
+from hakakses import baca as baca_hak
 import drive_io
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
@@ -248,6 +250,84 @@ def muat_user_aktif():
             if str(u["aktif"]).strip().lower() == "ya"}
 
 
+@st.cache_resource
+def sambung_hak():
+    """Tab 'HakAkses' (dibuat otomatis jika belum ada), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else ws_hak(sh)
+
+
+@st.cache_data(ttl=60)
+def muat_hak():
+    """{username huruf kecil: pengaturan hak} yang diatur admin."""
+    ws = sambung_hak()
+    return baca_hak(ws) if ws is not None else {}
+
+
+@st.cache_data(ttl=60)
+def muat_pengguna_ringkas():
+    """Pengguna aktif: [{username, nama, peran}]."""
+    ws = sambung_pengguna()
+    if ws is None:
+        return []
+    return [{"username": str(u["username"]), "nama": str(u.get("nama", "")), "peran": str(u.get("peran", ""))}
+            for u in baca(ws) if str(u["aktif"]).strip().lower() == "ya"]
+
+
+def panel_hak_akses():
+    """Atur menu yang tampil dan hak atas data (lihat, input, edit, hapus) untuk tiap pengguna. Khusus admin;
+    admin sendiri selalu punya semua menu dan semua hak."""
+    ws_h = sambung_hak()
+    if ws_h is None:
+        st.caption("Mode lokal: hak akses aktif setelah aplikasi terhubung ke Google Sheets.")
+        return
+    akun = [u for u in muat_pengguna_ringkas() if u["peran"] != "admin"]
+    if not akun:
+        st.caption("Belum ada pengguna non-admin.")
+        return
+    peta = {u["username"]: u for u in akun}
+    pilih = st.selectbox("Pengguna", list(peta), format_func=lambda u: f"{u} ({peta[u]['peran']})", key="hak_user")
+    h = hak_efektif(peta[pilih]["peran"], muat_hak().get(pilih.lower()))
+    st.caption(("Diatur admin" if h["eksplisit"] else f"Bawaan peran {peta[pilih]['peran']}") + " · " + ringkas_hak(h))
+    menu_p = st.multiselect("Menu yang ditampilkan", MENU_APLIKASI, default=h["menu"], key=f"hak_menu_{pilih}")
+    semua = st.checkbox("Semua hak (lihat, input, edit, hapus)", value=h["input"] and h["edit"] and h["hapus_semua"],
+                        key=f"hak_all_{pilih}")
+    if semua:
+        b_in = b_ed = b_hp = True
+    else:
+        st.caption("Hak lihat data selalu aktif untuk menu yang ditampilkan.")
+        b_in = st.checkbox("Input data (menambah)", value=h["input"], key=f"hak_in_{pilih}")
+        b_ed = st.checkbox("Edit data (mengubah)", value=h["edit"], key=f"hak_ed_{pilih}")
+        b_hp = st.checkbox("Hapus data", value=h["hapus_semua"], key=f"hak_hp_{pilih}")
+    if not menu_p:
+        st.warning("Tidak ada menu yang dipilih: pengguna ini tidak akan melihat apa pun setelah login.")
+    if st.button("Simpan hak akses", type="primary", key=f"hak_simpan_{pilih}"):
+        try:
+            simpan_hak(ws_h, pilih, menu_p, b_in, b_ed, b_hp, pengguna["username"])
+        except Exception as e:
+            st.error(f"Gagal menyimpan: {e}")
+        else:
+            muat_hak.clear()
+            st.session_state["pesan"] = f"Hak akses {pilih} disimpan."
+            st.rerun()
+    if h["eksplisit"] and st.button("Kembalikan ke hak bawaan peran", key=f"hak_reset_{pilih}"):
+        try:
+            hapus_hak(ws_h, pilih)
+        except Exception as e:
+            st.error(f"Gagal menyimpan: {e}")
+        else:
+            muat_hak.clear()
+            st.session_state["pesan"] = f"Hak akses {pilih} dikembalikan ke bawaan peran."
+            st.rerun()
+    if st.checkbox("Tampilkan ringkasan semua pengguna", key="hak_ringkasan"):
+        baris = []
+        for u in akun:
+            hh = hak_efektif(u["peran"], muat_hak().get(u["username"].lower()))
+            baris.append({"pengguna": u["username"], "peran": u["peran"], "menu": f"{len(hh['menu'])}/{len(MENU_APLIKASI)}",
+                          "hak": ringkas_hak(hh), "diatur": "admin" if hh["eksplisit"] else "bawaan"})
+        st.dataframe(pd.DataFrame(baris), hide_index=True, width="stretch")
+
+
 @st.cache_data(ttl=300)
 def muat_penerima_wa():
     """Pengguna aktif berperan admin / staf yang punya nomor WhatsApp: [{username, nama, no_wa}]."""
@@ -323,10 +403,14 @@ else:
     pengguna = st.session_state.get("pengguna")
     if pengguna is None:
         halaman_masuk(ws_p)
-bisa_ubah = pengguna["peran"] in ("admin", "staf")
+hak = hak_efektif(pengguna["peran"], muat_hak().get(pengguna["username"].strip().lower()))
+menu_ok = [m for m in MENU_APLIKASI if m in hak["menu"]]  # menu yang boleh ditampilkan
+bisa_input, bisa_edit = hak["input"], hak["edit"]
+bisa_hapus = hak["hapus_semua"] or hak["hapus_sendiri"]
 
 with st.sidebar:
-    st.markdown(f"**{pengguna['nama']}**  \n{pengguna['peran']}" + (f" · {pengguna['marketing']}" if pengguna.get("marketing") else ""))
+    st.markdown(f"**{pengguna['nama']}**  \n{pengguna['peran']}" + (f" · {pengguna['marketing']}" if pengguna.get("marketing") else "")
+                + f"  \nHak: {ringkas_hak(hak)}")
     if ws_p is not None:
         with st.expander("Ganti kata sandi"):
             with st.form("form_ganti_sandi"):
@@ -362,6 +446,9 @@ with st.sidebar:
                         st.session_state["pesan"] = "Nomor WhatsApp tersimpan." if nomor_baru.strip() else "Nomor WhatsApp dihapus."
                         st.rerun()
             st.caption("Kosongkan lalu simpan untuk berhenti menerima pengingat.")
+        if pengguna["peran"] == "admin":
+            with st.expander("🔐 Hak akses pengguna"):
+                panel_hak_akses()
         if st.button("Keluar"):
             st.session_state.clear()
             st.rerun()
@@ -384,11 +471,12 @@ PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="Rp %d")}
 st.title("CRM Pelanggan")
 if "pesan" in st.session_state:
     st.success(st.session_state.pop("pesan"))
-a, b, c, d = st.columns(4)
-a.metric("Customer", len(cust))
-b.metric("Jobsite / cabang", len(df))
-c.metric("Grup", len(grup))
-d.metric("Total plafon", rp(cust["plafon"].sum()))
+if "Pelanggan" in menu_ok or "Grup" in menu_ok:
+    a, b, c, d = st.columns(4)
+    a.metric("Customer", len(cust))
+    b.metric("Jobsite / cabang", len(df))
+    c.metric("Grup", len(grup))
+    d.metric("Total plafon", rp(cust["plafon"].sum()))
 
 # ---------------- Keluhan & buku kontak PIC (dipakai di halaman detail pelanggan dan tab Keluhan) ----------------
 def _norm_teks(x):
@@ -1080,12 +1168,12 @@ def bagian_keluhan(kunci_c, nama_c, sites, riwayat, kp):
                 st.markdown(f"✓ **{k['judul']}** · {k['kategori']}")
                 st.caption(f"Dicatat {k['tanggal']} · selesai {k['tgl_selesai'] or '-'}"
                            + (f" · {k['penyelesaian']}" if k["penyelesaian"] else ""))
-    if bisa_ubah:
+    if bisa_input:
         with st.expander("Catat keluhan baru"):
             form_keluhan_baru(nama_c, sites, riwayat, kp)
-        if not kl.empty:
-            with st.expander("Perbarui keluhan"):
-                panel_ubah_keluhan(kl, kp)
+    if bisa_edit and not kl.empty:
+        with st.expander("Perbarui keluhan"):
+            panel_ubah_keluhan(kl, kp)
 
 
 def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
@@ -1121,41 +1209,42 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
     if belum:
         st.caption("Nama PIC di catatan interaksi yang belum ada di buku kontak: "
                    + ", ".join(belum[:8]) + ("…" if len(belum) > 8 else ""))
-    if not bisa_ubah:
+    if not (bisa_input or bisa_edit):
         return
     n_k = st.session_state.get("n_kontak", 0)
     with st.expander("Tambah / ubah kontak"):
-        st.markdown("**Tambah kontak**")
-        opsi_semua = opsi_unik(list(riwayat["nama_pic"]) + list(kt["nama_pic"]))
-        opsi_nama = [n for n in opsi_unik(riwayat["nama_pic"]) if _norm_teks(n) not in ada]
-        opsi_jab = opsi_unik(list(riwayat["jabatan_pic"]) + list(kt["jabatan"]))
-        nama_n = st.selectbox("Nama PIC", opsi_nama, index=None, accept_new_options=True,
-                              placeholder="Ketik nama baru, atau pilih dari catatan interaksi",
-                              key=f"kt_nama_{kp}_{n_k}")
-        jab0 = kanonik(jabatan_terakhir(zip(riwayat["nama_pic"], riwayat["jabatan_pic"]), nama_n),
-                       opsi_jab) if nama_n else ""
-        jab_n = st.selectbox("Jabatan", opsi_jab, index=_idx(opsi_jab, jab0, None), accept_new_options=True,
-                             placeholder="Ketik atau pilih jabatan", key=f"kt_jab_{kp}_{n_k}_{nama_n or ''}")
-        cak_n, kd_n, lain_n = pilih_cakupan(f"n_{kp}_{n_k}", nama_c, sites)
-        with st.form(f"kt_baru_{kp}_{n_k}"):
-            hp_n = st.text_input("Nomor HP / WhatsApp (contoh: 0812xxxxxxx)")
-            cat_n = st.text_input("Catatan (opsional, misalnya: hubungi sebelum jam 3 sore)")
-            if st.form_submit_button("Simpan kontak", type="primary"):
-                try:
-                    tambah_kontak(ws_k, {"nama_customer": nama_c, "nama_pic": kanonik(nama_n or "", opsi_semua),
-                                         "jabatan": kanonik(jab_n or "", opsi_jab), "no_hp": hp_n, "catatan": cat_n,
-                                         "cakupan": cak_n, "kd_group": kd_n, "customer_lain": lain_n,
-                                         "dibuat_oleh": pengguna["username"]})
-                except ValueError as e:
-                    st.error(str(e))
-                except Exception as e:
-                    st.error(f"Gagal menyimpan: {e}")
-                else:
-                    muat_kontak.clear()
-                    st.session_state["n_kontak"] = n_k + 1
-                    st.session_state["pesan"] = "Kontak tersimpan."
-                    st.rerun()
-        if not kt.empty:
+        if bisa_input:
+            st.markdown("**Tambah kontak**")
+            opsi_semua = opsi_unik(list(riwayat["nama_pic"]) + list(kt["nama_pic"]))
+            opsi_nama = [n for n in opsi_unik(riwayat["nama_pic"]) if _norm_teks(n) not in ada]
+            opsi_jab = opsi_unik(list(riwayat["jabatan_pic"]) + list(kt["jabatan"]))
+            nama_n = st.selectbox("Nama PIC", opsi_nama, index=None, accept_new_options=True,
+                                  placeholder="Ketik nama baru, atau pilih dari catatan interaksi",
+                                  key=f"kt_nama_{kp}_{n_k}")
+            jab0 = kanonik(jabatan_terakhir(zip(riwayat["nama_pic"], riwayat["jabatan_pic"]), nama_n),
+                           opsi_jab) if nama_n else ""
+            jab_n = st.selectbox("Jabatan", opsi_jab, index=_idx(opsi_jab, jab0, None), accept_new_options=True,
+                                 placeholder="Ketik atau pilih jabatan", key=f"kt_jab_{kp}_{n_k}_{nama_n or ''}")
+            cak_n, kd_n, lain_n = pilih_cakupan(f"n_{kp}_{n_k}", nama_c, sites)
+            with st.form(f"kt_baru_{kp}_{n_k}"):
+                hp_n = st.text_input("Nomor HP / WhatsApp (contoh: 0812xxxxxxx)")
+                cat_n = st.text_input("Catatan (opsional, misalnya: hubungi sebelum jam 3 sore)")
+                if st.form_submit_button("Simpan kontak", type="primary"):
+                    try:
+                        tambah_kontak(ws_k, {"nama_customer": nama_c, "nama_pic": kanonik(nama_n or "", opsi_semua),
+                                             "jabatan": kanonik(jab_n or "", opsi_jab), "no_hp": hp_n, "catatan": cat_n,
+                                             "cakupan": cak_n, "kd_group": kd_n, "customer_lain": lain_n,
+                                             "dibuat_oleh": pengguna["username"]})
+                    except ValueError as e:
+                        st.error(str(e))
+                    except Exception as e:
+                        st.error(f"Gagal menyimpan: {e}")
+                    else:
+                        muat_kontak.clear()
+                        st.session_state["n_kontak"] = n_k + 1
+                        st.session_state["pesan"] = "Kontak tersimpan."
+                        st.rerun()
+        if bisa_edit and not kt.empty:
             st.markdown("**Ubah kontak**")
             label = {i: n + (" (nonaktif)" if a.strip().lower() == "tidak" else "")
                      for i, n, a in zip(kt["id"], kt["nama_pic"], kt["aktif"])}
@@ -1188,488 +1277,496 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
                         st.rerun()
 
 
-nama_tab = ["Catat cepat", "Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Dokumen", "Pipeline"] + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+nama_tab = menu_ok + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+if not nama_tab:
+    st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
+    st.stop()
 tabs = st.tabs(nama_tab)
-tab_cepat, tab1, tab2, tab3, tab_tugas, tab_keluhan, tab_dokumen, tab_pipeline = tabs[:8]
+_tab_menu = dict(zip(nama_tab, tabs))  # menu yang tidak diizinkan bernilai None dan blok kodenya tidak dijalankan
+tab_cepat, tab1, tab2, tab3, tab_tugas, tab_keluhan, tab_dokumen, tab_pipeline = (_tab_menu.get(m) for m in MENU_APLIKASI)
+tab_pengguna = _tab_menu.get("Pengguna")
 
-with tab1:
-    k1, k2, k3, k5, k6, k4 = st.columns([3, 2, 2, 2, 2, 1])
-    cari = k1.text_input("Cari nama, alamat, kontak, telepon, kode, marketing")
-    wil = k2.multiselect("Wilayah", sorted(x for x in df["wilayah"].unique() if x))
-    kota = k3.multiselect("Kota", sorted(x for x in df["kota"].unique() if x))
-    cb = k5.multiselect("Cara bayar", ["Tunai", "Kredit"])
-    mk = k6.multiselect("Marketing", sorted(x for x in df["marketing"].unique() if x))
-    ada = k4.checkbox("Punya plafon")
+if tab1 is not None:
+    with tab1:
+        k1, k2, k3, k5, k6, k4 = st.columns([3, 2, 2, 2, 2, 1])
+        cari = k1.text_input("Cari nama, alamat, kontak, telepon, kode, marketing")
+        wil = k2.multiselect("Wilayah", sorted(x for x in df["wilayah"].unique() if x))
+        kota = k3.multiselect("Kota", sorted(x for x in df["kota"].unique() if x))
+        cb = k5.multiselect("Cara bayar", ["Tunai", "Kredit"])
+        mk = k6.multiselect("Marketing", sorted(x for x in df["marketing"].unique() if x))
+        ada = k4.checkbox("Punya plafon")
 
-    f = df
-    if cari:
-        f = f[f["_teks"].str.contains(cari.lower(), regex=False)]
-    if wil:
-        f = f[f["wilayah"].isin(wil)]
-    if kota:
-        f = f[f["kota"].isin(kota)]
-    if mk:
-        f = f[f["marketing"].isin(mk)]
-    if cb:
-        f = f[f["cara_bayar"].isin(cb)]
-    if ada:
-        f = f[f["plafon"] > 0]
-    f = f.reset_index(drop=True)
+        f = df
+        if cari:
+            f = f[f["_teks"].str.contains(cari.lower(), regex=False)]
+        if wil:
+            f = f[f["wilayah"].isin(wil)]
+        if kota:
+            f = f[f["kota"].isin(kota)]
+        if mk:
+            f = f[f["marketing"].isin(mk)]
+        if cb:
+            f = f[f["cara_bayar"].isin(cb)]
+        if ada:
+            f = f[f["plafon"] > 0]
+        f = f.reset_index(drop=True)
 
-    st.caption(f"{len(f)} dari {len(df)} baris. Klik satu baris untuk melihat detail.")
-    sel = st.dataframe(
-        f[["id", "nama_customer", "nama_jobsite", "kota", "marketing", "cara_bayar", "plafon", "jt_tempo",
-           "terakhir_dihubungi", "kd_group"]],
-        hide_index=True, width="stretch", on_select="rerun",
-        selection_mode="single-row", column_config=PLAFON)
+        st.caption(f"{len(f)} dari {len(df)} baris. Klik satu baris untuk melihat detail.")
+        sel = st.dataframe(
+            f[["id", "nama_customer", "nama_jobsite", "kota", "marketing", "cara_bayar", "plafon", "jt_tempo",
+               "terakhir_dihubungi", "kd_group"]],
+            hide_index=True, width="stretch", on_select="rerun",
+            selection_mode="single-row", column_config=PLAFON)
 
-    if sel.selection.rows:
-        r = f.iloc[sel.selection.rows[0]]
-        st.divider()
-        st.subheader(r["nama_customer"])
-        st.caption(r["nama_jobsite"])
-        x, y = st.columns(2)
-        x.markdown(f"**Alamat:** {r['alamat'] or '-'}\n\n"
-                   f"**Kota / wilayah:** {r['kota'] or '-'} / {r['wilayah'] or '-'}\n\n"
-                   f"**Jobsite:** {r['jobsite'] or '-'}")
-        y.markdown(f"**Kontak:** {r['kontak'] or '-'}  ·  **Telp:** {r['telp'] or '-'}\n\n"
-                   f"**NPWP:** {r['npwp'] or '-'}\n\n"
-                   f"**Cara bayar:** {r['cara_bayar']}  ·  **Jatuh tempo:** {r['jt_tempo']} hari\n\n"
-                   f"**Plafon kredit (per customer):** {rp(r['plafon'])}\n\n"
-                   f"**Marketing:** {r['marketing'] or '-'}")
-        anggota = cust[cust["kd_group"] == r["kd_group"]]
-        if len(anggota) > 1:
-            st.markdown(f"**Satu grup (kode {r['kd_group']}):** {len(anggota)} customer, "
-                        f"total plafon {rp(anggota['plafon'].sum())}")
-            st.dataframe(anggota[["nama_customer", "cara_bayar", "jumlah_jobsite", "plafon"]],
-                         hide_index=True, width="stretch", column_config=PLAFON)
-        else:
-            st.caption(f"Tidak ada customer lain dalam grup {r['kd_group']}.")
+        if sel.selection.rows:
+            r = f.iloc[sel.selection.rows[0]]
+            st.divider()
+            st.subheader(r["nama_customer"])
+            st.caption(r["nama_jobsite"])
+            x, y = st.columns(2)
+            x.markdown(f"**Alamat:** {r['alamat'] or '-'}\n\n"
+                       f"**Kota / wilayah:** {r['kota'] or '-'} / {r['wilayah'] or '-'}\n\n"
+                       f"**Jobsite:** {r['jobsite'] or '-'}")
+            y.markdown(f"**Kontak:** {r['kontak'] or '-'}  ·  **Telp:** {r['telp'] or '-'}\n\n"
+                       f"**NPWP:** {r['npwp'] or '-'}\n\n"
+                       f"**Cara bayar:** {r['cara_bayar']}  ·  **Jatuh tempo:** {r['jt_tempo']} hari\n\n"
+                       f"**Plafon kredit (per customer):** {rp(r['plafon'])}\n\n"
+                       f"**Marketing:** {r['marketing'] or '-'}")
+            anggota = cust[cust["kd_group"] == r["kd_group"]]
+            if len(anggota) > 1:
+                st.markdown(f"**Satu grup (kode {r['kd_group']}):** {len(anggota)} customer, "
+                            f"total plafon {rp(anggota['plafon'].sum())}")
+                st.dataframe(anggota[["nama_customer", "cara_bayar", "jumlah_jobsite", "plafon"]],
+                             hide_index=True, width="stretch", column_config=PLAFON)
+            else:
+                st.caption(f"Tidak ada customer lain dalam grup {r['kd_group']}.")
 
-        kunci_r = kunci_nama(r["nama_customer"])
-        serumpun_df = df[df["nama_customer"].map(kunci_nama) == kunci_r]
-        inter = muat_interaksi()
-        riwayat = inter[inter["kunci"] == kunci_r]
-        bagian_keluhan(kunci_r, r["nama_customer"], serumpun_df, riwayat, f"d{r['id']}")
-        bagian_kontak(kunci_r, r["nama_customer"], riwayat, f"d{r['id']}", serumpun_df)
-        bagian_dokumen(kunci_r, f"d{r['id']}")
-        st.markdown("**Riwayat interaksi**")
-        # saran isian: hanya dari catatan customer yang boleh dilihat akun ini; milik customer ini ditaruh di atas
-        inter_ok = inter[inter["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
-        opsi_pic = opsi_unik(inter_ok["nama_pic"], riwayat["nama_pic"])
-        opsi_jab = opsi_unik(inter_ok["jabatan_pic"], riwayat["jabatan_pic"])
-        if riwayat.empty:
-            st.caption("Belum ada interaksi tercatat untuk customer ini.")
-        else:
-            ter = riwayat.iloc[0]
-            st.caption(f"Terakhir: {ter['tanggal']} · {ter['jenis']} · {ter['dicatat_oleh']}")
-            with st.expander(f"Lihat riwayat interaksi ({len(riwayat)})", expanded=False):
-                semua_inter = st.checkbox(f"Tampilkan semua ({len(riwayat)})", key="semua_inter") \
-                    if len(riwayat) > 10 else False
-                for _, it in (riwayat if semua_inter else riwayat.head(10)).iterrows():
-                    st.markdown(f"**{it['tanggal']}** · {it['jenis']} · {it['dicatat_oleh']}")
-                    info = info_kontak(it["nama_pic"], it["jabatan_pic"], it["lokasi"])
-                    if info:
-                        st.caption(info)
-                    st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else "")
-                             + (f"  \n*(diubah oleh {it['diubah_oleh']}, {it['diubah_pada'][:10]})*" if it["diubah_oleh"] else ""))
+            kunci_r = kunci_nama(r["nama_customer"])
+            serumpun_df = df[df["nama_customer"].map(kunci_nama) == kunci_r]
+            inter = muat_interaksi()
+            riwayat = inter[inter["kunci"] == kunci_r]
+            bagian_keluhan(kunci_r, r["nama_customer"], serumpun_df, riwayat, f"d{r['id']}")
+            bagian_kontak(kunci_r, r["nama_customer"], riwayat, f"d{r['id']}", serumpun_df)
+            bagian_dokumen(kunci_r, f"d{r['id']}")
+            st.markdown("**Riwayat interaksi**")
+            # saran isian: hanya dari catatan customer yang boleh dilihat akun ini; milik customer ini ditaruh di atas
+            inter_ok = inter[inter["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+            opsi_pic = opsi_unik(inter_ok["nama_pic"], riwayat["nama_pic"])
+            opsi_jab = opsi_unik(inter_ok["jabatan_pic"], riwayat["jabatan_pic"])
+            if riwayat.empty:
+                st.caption("Belum ada interaksi tercatat untuk customer ini.")
+            else:
+                ter = riwayat.iloc[0]
+                st.caption(f"Terakhir: {ter['tanggal']} · {ter['jenis']} · {ter['dicatat_oleh']}")
+                with st.expander(f"Lihat riwayat interaksi ({len(riwayat)})", expanded=False):
+                    semua_inter = st.checkbox(f"Tampilkan semua ({len(riwayat)})", key="semua_inter") \
+                        if len(riwayat) > 10 else False
+                    for _, it in (riwayat if semua_inter else riwayat.head(10)).iterrows():
+                        st.markdown(f"**{it['tanggal']}** · {it['jenis']} · {it['dicatat_oleh']}")
+                        info = info_kontak(it["nama_pic"], it["jabatan_pic"], it["lokasi"])
+                        if info:
+                            st.caption(info)
+                        st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else "")
+                                 + (f"  \n*(diubah oleh {it['diubah_oleh']}, {it['diubah_pada'][:10]})*" if it["diubah_oleh"] else ""))
 
-        ws_i = sambung_interaksi()
-        if bisa_ubah and ws_i is not None:
-            with st.expander("Catat interaksi baru"):
-                ids_site = serumpun_df["id"].tolist()
-                nama_site = dict(zip(serumpun_df["id"], serumpun_df["nama_jobsite"]))
-                n_i = st.session_state.get("n_inter", 0)
-                pic_n = st.selectbox("Nama PIC customer", opsi_pic, index=None, accept_new_options=True,
-                                     placeholder="Ketik untuk mencari, atau tulis nama baru",
-                                     key=f"pic_n_{r['id']}_{n_i}")
-                jab0 = kanonik(jabatan_terakhir(zip(riwayat["nama_pic"], riwayat["jabatan_pic"]), pic_n),
-                               opsi_jab) if pic_n else ""
-                pic_j = st.selectbox("Jabatan PIC", opsi_jab, accept_new_options=True,
-                                     index=opsi_jab.index(jab0) if jab0 in opsi_jab else None,
-                                     placeholder="Ketik untuk mencari, atau tulis jabatan baru",
-                                     key=f"pic_j_{r['id']}_{n_i}_{pic_n or ''}")
-                st.caption("Pilihan diambil dari data yang pernah dicatat. Nama atau jabatan baru bisa langsung diketik.")
-                with st.form(f"inter_{n_i}"):
-                    a1, a2, a3 = st.columns(3)
-                    tgl_i = a1.date_input("Tanggal", value=hari_ini())
-                    jenis = a2.selectbox("Jenis", JENIS)
-                    site = a3.selectbox("Jobsite", ids_site, index=ids_site.index(r["id"]),
-                                        format_func=lambda i: nama_site[i])
-                    lokasi_i = st.text_input("Lokasi interaksi")
-                    ringkasan = st.text_area("Ringkasan")
-                    hasil = st.text_input("Hasil / tindak lanjut (opsional)")
-                    if st.form_submit_button("Simpan interaksi"):
-                        try:
-                            tambah_interaksi(ws_i, {
-                                "tanggal": tgl_i.isoformat(), "id_pelanggan": site,
-                                "nama_customer": r["nama_customer"], "jenis": jenis,
-                                "ringkasan": ringkasan.strip(), "hasil": hasil.strip(),
-                                "nama_pic": kanonik(pic_n, opsi_pic), "jabatan_pic": kanonik(pic_j, opsi_jab),
-                                "lokasi": " ".join(lokasi_i.split()),
-                                "dicatat_oleh": pengguna["username"]})
-                        except ValueError as e:
-                            st.error(str(e))
-                        except Exception as e:
-                            st.error(f"Gagal menyimpan: {e}")
-                        else:
-                            pesan = "Interaksi tersimpan."
-                            try:  # perbarui 'terakhir dihubungi' di semua jobsite customer ini bila lebih baru
-                                terbaru = max([x for x in serumpun_df["terakhir_dihubungi"] if x] + [""])
-                                if tgl_i.isoformat() > terbaru:
-                                    edit_kolom(sambung(), ids_site, {"terakhir_dihubungi": tgl_i.isoformat()})
-                            except Exception as e:
-                                pesan = f"Interaksi tersimpan, tetapi gagal memperbarui 'terakhir dihubungi': {e}"
-                            muat.clear()
-                            muat_interaksi.clear()
-                            st.session_state["n_inter"] = st.session_state.get("n_inter", 0) + 1
-                            st.session_state["pesan"] = pesan
-                            st.rerun()
-        elif ws_i is None:
-            st.caption("Mode lokal: pencatatan interaksi aktif setelah terhubung ke Google Sheets.")
-
-        if bisa_ubah and ws_i is not None and not riwayat.empty:
-            bisa = riwayat if pengguna["peran"] == "admin" else riwayat[riwayat["dicatat_oleh"] == pengguna["username"]]
-            if not bisa.empty:
-                with st.expander("Ubah interaksi"):
-                    if len(bisa) < len(riwayat):
-                        st.caption("Anda hanya dapat mengubah interaksi yang Anda catat sendiri.")
-                    label = {i: f"{t} · {j} · {s[:40]}" for i, t, j, s in
-                             zip(bisa["id"], bisa["tanggal"], bisa["jenis"], bisa["ringkasan"])}
-                    id_pilih = st.selectbox("Pilih interaksi", list(label), format_func=lambda i: label[i],
-                                            key=f"pilih_inter_{r['id']}")
-                    it_e = bisa[bisa["id"] == id_pilih].iloc[0]
-                    tg0 = pd.to_datetime(it_e["tanggal"], errors="coerce")
-                    with st.form(f"ubah_inter_{id_pilih}"):
-                        f1, f2 = st.columns(2)
-                        tgl_e = f1.date_input("Tanggal", value=hari_ini() if pd.isna(tg0) else tg0.date())
-                        jenis_e = f2.selectbox("Jenis", JENIS, index=JENIS.index(it_e["jenis"])
-                                               if it_e["jenis"] in JENIS else len(JENIS) - 1)
-                        ringkasan_e = st.text_area("Ringkasan", value=it_e["ringkasan"])
-                        hasil_e = st.text_input("Hasil / tindak lanjut (opsional)", value=it_e["hasil"])
-                        w1, w2, w3 = st.columns(3)
-                        nama_k = kanonik(it_e["nama_pic"], opsi_pic)
-                        pic_n_e = w1.selectbox("Nama PIC customer", opsi_pic, accept_new_options=True,
-                                               index=opsi_pic.index(nama_k) if nama_k in opsi_pic else None,
-                                               placeholder="Ketik atau pilih", key=f"pic_n_e_{id_pilih}")
-                        jab_k = kanonik(it_e["jabatan_pic"], opsi_jab)
-                        pic_j_e = w2.selectbox("Jabatan PIC", opsi_jab, accept_new_options=True,
-                                               index=opsi_jab.index(jab_k) if jab_k in opsi_jab else None,
-                                               placeholder="Ketik atau pilih", key=f"pic_j_e_{id_pilih}")
-                        lokasi_e = w3.text_input("Lokasi interaksi", value=it_e["lokasi"])
-                        if st.form_submit_button("Simpan perubahan"):
+            ws_i = sambung_interaksi()
+            if bisa_input and ws_i is not None:
+                with st.expander("Catat interaksi baru"):
+                    ids_site = serumpun_df["id"].tolist()
+                    nama_site = dict(zip(serumpun_df["id"], serumpun_df["nama_jobsite"]))
+                    n_i = st.session_state.get("n_inter", 0)
+                    pic_n = st.selectbox("Nama PIC customer", opsi_pic, index=None, accept_new_options=True,
+                                         placeholder="Ketik untuk mencari, atau tulis nama baru",
+                                         key=f"pic_n_{r['id']}_{n_i}")
+                    jab0 = kanonik(jabatan_terakhir(zip(riwayat["nama_pic"], riwayat["jabatan_pic"]), pic_n),
+                                   opsi_jab) if pic_n else ""
+                    pic_j = st.selectbox("Jabatan PIC", opsi_jab, accept_new_options=True,
+                                         index=opsi_jab.index(jab0) if jab0 in opsi_jab else None,
+                                         placeholder="Ketik untuk mencari, atau tulis jabatan baru",
+                                         key=f"pic_j_{r['id']}_{n_i}_{pic_n or ''}")
+                    st.caption("Pilihan diambil dari data yang pernah dicatat. Nama atau jabatan baru bisa langsung diketik.")
+                    with st.form(f"inter_{n_i}"):
+                        a1, a2, a3 = st.columns(3)
+                        tgl_i = a1.date_input("Tanggal", value=hari_ini())
+                        jenis = a2.selectbox("Jenis", JENIS)
+                        site = a3.selectbox("Jobsite", ids_site, index=ids_site.index(r["id"]),
+                                            format_func=lambda i: nama_site[i])
+                        lokasi_i = st.text_input("Lokasi interaksi")
+                        ringkasan = st.text_area("Ringkasan")
+                        hasil = st.text_input("Hasil / tindak lanjut (opsional)")
+                        if st.form_submit_button("Simpan interaksi"):
                             try:
-                                ubah_interaksi(ws_i, id_pilih, {"tanggal": tgl_e.isoformat(), "jenis": jenis_e,
-                                                                "ringkasan": ringkasan_e.strip(),
-                                                                "hasil": hasil_e.strip(), "nama_pic": kanonik(pic_n_e, opsi_pic),
-                                                                "jabatan_pic": kanonik(pic_j_e, opsi_jab), "lokasi": lokasi_e.strip()},
-                                          pengguna["username"])
+                                tambah_interaksi(ws_i, {
+                                    "tanggal": tgl_i.isoformat(), "id_pelanggan": site,
+                                    "nama_customer": r["nama_customer"], "jenis": jenis,
+                                    "ringkasan": ringkasan.strip(), "hasil": hasil.strip(),
+                                    "nama_pic": kanonik(pic_n, opsi_pic), "jabatan_pic": kanonik(pic_j, opsi_jab),
+                                    "lokasi": " ".join(lokasi_i.split()),
+                                    "dicatat_oleh": pengguna["username"]})
                             except ValueError as e:
                                 st.error(str(e))
                             except Exception as e:
                                 st.error(f"Gagal menyimpan: {e}")
                             else:
-                                pesan = "Interaksi diperbarui."
-                                try:  # 'terakhir dihubungi' ikut maju bila tanggal baru lebih baru dari yang tercatat
-                                    ids_semua = serumpun_df["id"].tolist()
+                                pesan = "Interaksi tersimpan."
+                                try:  # perbarui 'terakhir dihubungi' di semua jobsite customer ini bila lebih baru
                                     terbaru = max([x for x in serumpun_df["terakhir_dihubungi"] if x] + [""])
-                                    if tgl_e.isoformat() > terbaru:
-                                        edit_kolom(sambung(), ids_semua, {"terakhir_dihubungi": tgl_e.isoformat()})
+                                    if tgl_i.isoformat() > terbaru:
+                                        edit_kolom(sambung(), ids_site, {"terakhir_dihubungi": tgl_i.isoformat()})
                                 except Exception as e:
-                                    pesan = f"Interaksi diperbarui, tetapi gagal memperbarui 'terakhir dihubungi': {e}"
+                                    pesan = f"Interaksi tersimpan, tetapi gagal memperbarui 'terakhir dihubungi': {e}"
                                 muat.clear()
                                 muat_interaksi.clear()
+                                st.session_state["n_inter"] = st.session_state.get("n_inter", 0) + 1
                                 st.session_state["pesan"] = pesan
                                 st.rerun()
+            elif ws_i is None:
+                st.caption("Mode lokal: pencatatan interaksi aktif setelah terhubung ke Google Sheets.")
 
-        ws_t = sambung_tugas()
-        tg_c = muat_tugas()
-        tg_semua = tg_c[tg_c["kunci"] == kunci_r]
-        tg_c = tg_semua[tg_semua["status"] != "selesai"]
-        if not tg_c.empty:
-            st.markdown("**Tugas terbuka**")
-            for _, t in tg_c.sort_values("tempo").iterrows():
-                st.write(f"{t['jatuh_tempo'] or 'tanpa tanggal'} · {t['judul']} (untuk {t['ditugaskan_ke'] or '-'})")
-        tg_selesai = tg_semua[tg_semua["status"] == "selesai"].sort_values("selesai_pada", ascending=False)
-        if not tg_selesai.empty:
-            with st.expander(f"Tugas selesai ({len(tg_selesai)})"):
-                for _, t in tg_selesai.head(20).iterrows():
-                    st.write(f"✓ {t['judul']} · jatuh tempo {t['jatuh_tempo'] or '-'} · "
-                             f"selesai {t['selesai_pada'][:10] or '-'} (untuk {t['ditugaskan_ke'] or '-'})"
-                             + (f" · diubah oleh {t['diubah_oleh']}" if t["diubah_oleh"] else ""))
+            if bisa_edit and ws_i is not None and not riwayat.empty:
+                bisa = riwayat if pengguna["peran"] == "admin" else riwayat[riwayat["dicatat_oleh"] == pengguna["username"]]
+                if not bisa.empty:
+                    with st.expander("Ubah interaksi"):
+                        if len(bisa) < len(riwayat):
+                            st.caption("Anda hanya dapat mengubah interaksi yang Anda catat sendiri.")
+                        label = {i: f"{t} · {j} · {s[:40]}" for i, t, j, s in
+                                 zip(bisa["id"], bisa["tanggal"], bisa["jenis"], bisa["ringkasan"])}
+                        id_pilih = st.selectbox("Pilih interaksi", list(label), format_func=lambda i: label[i],
+                                                key=f"pilih_inter_{r['id']}")
+                        it_e = bisa[bisa["id"] == id_pilih].iloc[0]
+                        tg0 = pd.to_datetime(it_e["tanggal"], errors="coerce")
+                        with st.form(f"ubah_inter_{id_pilih}"):
+                            f1, f2 = st.columns(2)
+                            tgl_e = f1.date_input("Tanggal", value=hari_ini() if pd.isna(tg0) else tg0.date())
+                            jenis_e = f2.selectbox("Jenis", JENIS, index=JENIS.index(it_e["jenis"])
+                                                   if it_e["jenis"] in JENIS else len(JENIS) - 1)
+                            ringkasan_e = st.text_area("Ringkasan", value=it_e["ringkasan"])
+                            hasil_e = st.text_input("Hasil / tindak lanjut (opsional)", value=it_e["hasil"])
+                            w1, w2, w3 = st.columns(3)
+                            nama_k = kanonik(it_e["nama_pic"], opsi_pic)
+                            pic_n_e = w1.selectbox("Nama PIC customer", opsi_pic, accept_new_options=True,
+                                                   index=opsi_pic.index(nama_k) if nama_k in opsi_pic else None,
+                                                   placeholder="Ketik atau pilih", key=f"pic_n_e_{id_pilih}")
+                            jab_k = kanonik(it_e["jabatan_pic"], opsi_jab)
+                            pic_j_e = w2.selectbox("Jabatan PIC", opsi_jab, accept_new_options=True,
+                                                   index=opsi_jab.index(jab_k) if jab_k in opsi_jab else None,
+                                                   placeholder="Ketik atau pilih", key=f"pic_j_e_{id_pilih}")
+                            lokasi_e = w3.text_input("Lokasi interaksi", value=it_e["lokasi"])
+                            if st.form_submit_button("Simpan perubahan"):
+                                try:
+                                    ubah_interaksi(ws_i, id_pilih, {"tanggal": tgl_e.isoformat(), "jenis": jenis_e,
+                                                                    "ringkasan": ringkasan_e.strip(),
+                                                                    "hasil": hasil_e.strip(), "nama_pic": kanonik(pic_n_e, opsi_pic),
+                                                                    "jabatan_pic": kanonik(pic_j_e, opsi_jab), "lokasi": lokasi_e.strip()},
+                                              pengguna["username"])
+                                except ValueError as e:
+                                    st.error(str(e))
+                                except Exception as e:
+                                    st.error(f"Gagal menyimpan: {e}")
+                                else:
+                                    pesan = "Interaksi diperbarui."
+                                    try:  # 'terakhir dihubungi' ikut maju bila tanggal baru lebih baru dari yang tercatat
+                                        ids_semua = serumpun_df["id"].tolist()
+                                        terbaru = max([x for x in serumpun_df["terakhir_dihubungi"] if x] + [""])
+                                        if tgl_e.isoformat() > terbaru:
+                                            edit_kolom(sambung(), ids_semua, {"terakhir_dihubungi": tgl_e.isoformat()})
+                                    except Exception as e:
+                                        pesan = f"Interaksi diperbarui, tetapi gagal memperbarui 'terakhir dihubungi': {e}"
+                                    muat.clear()
+                                    muat_interaksi.clear()
+                                    st.session_state["pesan"] = pesan
+                                    st.rerun()
 
-        if bisa_ubah and ws_t is not None and not tg_semua.empty:
-            if pengguna["peran"] == "admin":
-                tg_bisa = tg_semua
-            else:  # non-admin: tugas yang ia buat atau yang ditugaskan kepadanya
-                tg_bisa = tg_semua[(tg_semua["dibuat_oleh"] == pengguna["username"])
-                                   | (tg_semua["ditugaskan_ke"] == pengguna["username"])]
-            if not tg_bisa.empty:
-                tg_bisa = tg_bisa.assign(_selesai=tg_bisa["status"] == "selesai").sort_values(["_selesai", "tempo"])
-                with st.expander("Ubah tugas"):
-                    if len(tg_bisa) < len(tg_semua):
-                        st.caption("Anda hanya dapat mengubah tugas yang Anda buat atau yang ditugaskan kepada Anda.")
-                    label_t = {i: ("✓ " if s == "selesai" else "") + f"{j or 'tanpa tanggal'} · {u[:40]}"
-                               for i, j, u, s in zip(tg_bisa["id"], tg_bisa["jatuh_tempo"],
-                                                     tg_bisa["judul"], tg_bisa["status"])}
-                    id_t = st.selectbox("Pilih tugas", list(label_t), format_func=lambda i: label_t[i],
-                                        key=f"pilih_tugas_{r['id']}")
-                    t_e = tg_bisa[tg_bisa["id"] == id_t].iloc[0]
-                    opsi_e = sorted(muat_user_aktif()) if pengguna["peran"] == "admin" else [pengguna["username"]]
-                    if t_e["ditugaskan_ke"] and t_e["ditugaskan_ke"] not in opsi_e:
-                        opsi_e.append(t_e["ditugaskan_ke"])
-                    opsi_e = opsi_e or [pengguna["username"]]
-                    tempo0 = pd.to_datetime(t_e["jatuh_tempo"], errors="coerce")
-                    with st.form(f"ubah_tugas_{id_t}"):
-                        judul_e = st.text_input("Judul tugas", value=t_e["judul"])
-                        g1, g2, g3 = st.columns(3)
-                        tempo_e = g1.date_input("Jatuh tempo", value=hari_ini() if pd.isna(tempo0) else tempo0.date())
-                        pemilik_e = g2.selectbox("Ditugaskan ke", opsi_e,
-                                                 index=opsi_e.index(t_e["ditugaskan_ke"])
-                                                 if t_e["ditugaskan_ke"] in opsi_e else 0)
-                        status_e = g3.selectbox("Status", ["belum", "selesai"],
-                                                index=1 if t_e["status"] == "selesai" else 0)
-                        if st.form_submit_button("Simpan perubahan"):
-                            isi_t = {"judul": judul_e.strip(), "jatuh_tempo": tempo_e.isoformat(),
-                                     "ditugaskan_ke": pemilik_e}
-                            if status_e != t_e["status"]:
-                                isi_t["status"] = status_e
+            ws_t = sambung_tugas()
+            tg_c = muat_tugas()
+            tg_semua = tg_c[tg_c["kunci"] == kunci_r]
+            tg_c = tg_semua[tg_semua["status"] != "selesai"]
+            if not tg_c.empty:
+                st.markdown("**Tugas terbuka**")
+                for _, t in tg_c.sort_values("tempo").iterrows():
+                    st.write(f"{t['jatuh_tempo'] or 'tanpa tanggal'} · {t['judul']} (untuk {t['ditugaskan_ke'] or '-'})")
+            tg_selesai = tg_semua[tg_semua["status"] == "selesai"].sort_values("selesai_pada", ascending=False)
+            if not tg_selesai.empty:
+                with st.expander(f"Tugas selesai ({len(tg_selesai)})"):
+                    for _, t in tg_selesai.head(20).iterrows():
+                        st.write(f"✓ {t['judul']} · jatuh tempo {t['jatuh_tempo'] or '-'} · "
+                                 f"selesai {t['selesai_pada'][:10] or '-'} (untuk {t['ditugaskan_ke'] or '-'})"
+                                 + (f" · diubah oleh {t['diubah_oleh']}" if t["diubah_oleh"] else ""))
+
+            if bisa_edit and ws_t is not None and not tg_semua.empty:
+                if pengguna["peran"] == "admin":
+                    tg_bisa = tg_semua
+                else:  # non-admin: tugas yang ia buat atau yang ditugaskan kepadanya
+                    tg_bisa = tg_semua[(tg_semua["dibuat_oleh"] == pengguna["username"])
+                                       | (tg_semua["ditugaskan_ke"] == pengguna["username"])]
+                if not tg_bisa.empty:
+                    tg_bisa = tg_bisa.assign(_selesai=tg_bisa["status"] == "selesai").sort_values(["_selesai", "tempo"])
+                    with st.expander("Ubah tugas"):
+                        if len(tg_bisa) < len(tg_semua):
+                            st.caption("Anda hanya dapat mengubah tugas yang Anda buat atau yang ditugaskan kepada Anda.")
+                        label_t = {i: ("✓ " if s == "selesai" else "") + f"{j or 'tanpa tanggal'} · {u[:40]}"
+                                   for i, j, u, s in zip(tg_bisa["id"], tg_bisa["jatuh_tempo"],
+                                                         tg_bisa["judul"], tg_bisa["status"])}
+                        id_t = st.selectbox("Pilih tugas", list(label_t), format_func=lambda i: label_t[i],
+                                            key=f"pilih_tugas_{r['id']}")
+                        t_e = tg_bisa[tg_bisa["id"] == id_t].iloc[0]
+                        opsi_e = sorted(muat_user_aktif()) if pengguna["peran"] == "admin" else [pengguna["username"]]
+                        if t_e["ditugaskan_ke"] and t_e["ditugaskan_ke"] not in opsi_e:
+                            opsi_e.append(t_e["ditugaskan_ke"])
+                        opsi_e = opsi_e or [pengguna["username"]]
+                        tempo0 = pd.to_datetime(t_e["jatuh_tempo"], errors="coerce")
+                        with st.form(f"ubah_tugas_{id_t}"):
+                            judul_e = st.text_input("Judul tugas", value=t_e["judul"])
+                            g1, g2, g3 = st.columns(3)
+                            tempo_e = g1.date_input("Jatuh tempo", value=hari_ini() if pd.isna(tempo0) else tempo0.date())
+                            pemilik_e = g2.selectbox("Ditugaskan ke", opsi_e,
+                                                     index=opsi_e.index(t_e["ditugaskan_ke"])
+                                                     if t_e["ditugaskan_ke"] in opsi_e else 0)
+                            status_e = g3.selectbox("Status", ["belum", "selesai"],
+                                                    index=1 if t_e["status"] == "selesai" else 0)
+                            if st.form_submit_button("Simpan perubahan"):
+                                isi_t = {"judul": judul_e.strip(), "jatuh_tempo": tempo_e.isoformat(),
+                                         "ditugaskan_ke": pemilik_e}
+                                if status_e != t_e["status"]:
+                                    isi_t["status"] = status_e
+                                try:
+                                    ubah_tugas(ws_t, id_t, isi_t, pengguna["username"])
+                                except ValueError as e:
+                                    st.error(str(e))
+                                except Exception as e:
+                                    st.error(f"Gagal menyimpan: {e}")
+                                else:
+                                    muat_tugas.clear()
+                                    st.session_state["pesan"] = "Tugas diperbarui."
+                                    st.rerun()
+
+            if bisa_input and ws_t is not None:
+                with st.expander("Buat tugas follow-up"):
+                    peta_user = muat_user_aktif()  # {username: marketing}
+                    opsi_user = (sorted(peta_user) if pengguna["peran"] == "admin" else []) or [pengguna["username"]]
+                    pemilik_awal = next((u for u, m in peta_user.items()
+                                         if r["marketing"] and m.strip().lower() == r["marketing"].strip().lower()),
+                                        pengguna["username"])
+                    with st.form(f"tugas_{st.session_state.get('n_tugas', 0)}"):
+                        judul_t = st.text_input("Judul tugas (misalnya: telepon untuk penawaran)")
+                        b1, b2 = st.columns(2)
+                        tempo_t = b1.date_input("Jatuh tempo", value=hari_ini() + timedelta(days=3))
+                        pemilik = b2.selectbox("Ditugaskan ke", opsi_user,
+                                               index=opsi_user.index(pemilik_awal)
+                                               if pemilik_awal in opsi_user else 0)
+                        if st.form_submit_button("Simpan tugas"):
                             try:
-                                ubah_tugas(ws_t, id_t, isi_t, pengguna["username"])
+                                tambah_tugas(ws_t, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
+                                                    "judul": judul_t.strip(), "jatuh_tempo": tempo_t.isoformat(),
+                                                    "ditugaskan_ke": pemilik, "dibuat_oleh": pengguna["username"]})
                             except ValueError as e:
                                 st.error(str(e))
                             except Exception as e:
                                 st.error(f"Gagal menyimpan: {e}")
                             else:
                                 muat_tugas.clear()
-                                st.session_state["pesan"] = "Tugas diperbarui."
+                                st.session_state["n_tugas"] = st.session_state.get("n_tugas", 0) + 1
+                                st.session_state["pesan"] = "Tugas tersimpan."
                                 st.rerun()
 
-        if bisa_ubah and ws_t is not None:
-            with st.expander("Buat tugas follow-up"):
-                peta_user = muat_user_aktif()  # {username: marketing}
-                opsi_user = (sorted(peta_user) if pengguna["peran"] == "admin" else []) or [pengguna["username"]]
-                pemilik_awal = next((u for u, m in peta_user.items()
-                                     if r["marketing"] and m.strip().lower() == r["marketing"].strip().lower()),
-                                    pengguna["username"])
-                with st.form(f"tugas_{st.session_state.get('n_tugas', 0)}"):
-                    judul_t = st.text_input("Judul tugas (misalnya: telepon untuk penawaran)")
-                    b1, b2 = st.columns(2)
-                    tempo_t = b1.date_input("Jatuh tempo", value=hari_ini() + timedelta(days=3))
-                    pemilik = b2.selectbox("Ditugaskan ke", opsi_user,
-                                           index=opsi_user.index(pemilik_awal)
-                                           if pemilik_awal in opsi_user else 0)
-                    if st.form_submit_button("Simpan tugas"):
-                        try:
-                            tambah_tugas(ws_t, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
-                                                "judul": judul_t.strip(), "jatuh_tempo": tempo_t.isoformat(),
-                                                "ditugaskan_ke": pemilik, "dibuat_oleh": pengguna["username"]})
-                        except ValueError as e:
-                            st.error(str(e))
-                        except Exception as e:
-                            st.error(f"Gagal menyimpan: {e}")
-                        else:
-                            muat_tugas.clear()
-                            st.session_state["n_tugas"] = st.session_state.get("n_tugas", 0) + 1
-                            st.session_state["pesan"] = "Tugas tersimpan."
-                            st.rerun()
+            ws_d = sambung_deal()
+            dl_c = muat_deal()
+            dl_semua = dl_c[dl_c["kunci"] == kunci_r]
+            dl_c = dl_semua[~dl_semua["tahap"].isin(TERTUTUP)]
+            if not dl_c.empty:
+                st.markdown("**Peluang penjualan terbuka**")
+                for _, d_ in dl_c.iterrows():
+                    st.write(f"{d_['nama_deal']} · {d_['tahap']} · {rp(d_['nilai_n'])}"
+                             f" (closing {d_['tgl_closing_perkiraan'] or '-'})")
+            dl_tutup = dl_semua[dl_semua["tahap"].isin(TERTUTUP)].sort_values("tgl_diperbarui", ascending=False)
+            if not dl_tutup.empty:
+                with st.expander(f"Peluang selesai ({len(dl_tutup)})"):
+                    for _, d_ in dl_tutup.head(20).iterrows():
+                        st.write(f"{'✓' if d_['tahap'] == 'Menang' else '✗'} {d_['nama_deal']} · {d_['tahap']} · "
+                                 f"{rp(d_['nilai_n'])} · {d_['tgl_diperbarui'] or '-'}"
+                                 + (f" · diubah oleh {d_['diubah_oleh']}" if d_["diubah_oleh"] else ""))
 
-        ws_d = sambung_deal()
-        dl_c = muat_deal()
-        dl_semua = dl_c[dl_c["kunci"] == kunci_r]
-        dl_c = dl_semua[~dl_semua["tahap"].isin(TERTUTUP)]
-        if not dl_c.empty:
-            st.markdown("**Peluang penjualan terbuka**")
-            for _, d_ in dl_c.iterrows():
-                st.write(f"{d_['nama_deal']} · {d_['tahap']} · {rp(d_['nilai_n'])}"
-                         f" (closing {d_['tgl_closing_perkiraan'] or '-'})")
-        dl_tutup = dl_semua[dl_semua["tahap"].isin(TERTUTUP)].sort_values("tgl_diperbarui", ascending=False)
-        if not dl_tutup.empty:
-            with st.expander(f"Peluang selesai ({len(dl_tutup)})"):
-                for _, d_ in dl_tutup.head(20).iterrows():
-                    st.write(f"{'✓' if d_['tahap'] == 'Menang' else '✗'} {d_['nama_deal']} · {d_['tahap']} · "
-                             f"{rp(d_['nilai_n'])} · {d_['tgl_diperbarui'] or '-'}"
-                             + (f" · diubah oleh {d_['diubah_oleh']}" if d_["diubah_oleh"] else ""))
+            if bisa_edit and ws_d is not None and not dl_semua.empty:
+                dl_urut = dl_semua.assign(_tutup=dl_semua["tahap"].isin(TERTUTUP)).sort_values(["_tutup", "tgl_closing_perkiraan"])
+                with st.expander("Ubah peluang"):
+                    label_d = {i: f"{n[:40]} · {t} · {rp(v)}" for i, n, t, v in
+                               zip(dl_urut["id"], dl_urut["nama_deal"], dl_urut["tahap"], dl_urut["nilai_n"])}
+                    id_d = st.selectbox("Pilih peluang", list(label_d), format_func=lambda i: label_d[i],
+                                        key=f"pilih_deal_{r['id']}")
+                    d_e = dl_urut[dl_urut["id"] == id_d].iloc[0]
+                    closing0 = pd.to_datetime(d_e["tgl_closing_perkiraan"], errors="coerce")
+                    with st.form(f"ubah_deal_{id_d}"):
+                        nama_e = st.text_input("Nama peluang", value=d_e["nama_deal"])
+                        h1, h2, h3 = st.columns(3)
+                        nilai_e = h1.number_input("Nilai (Rp)", min_value=0, step=1_000_000, value=int(d_e["nilai_n"]))
+                        tahap_e = h2.selectbox("Tahap", TAHAP, index=TAHAP.index(d_e["tahap"]) if d_e["tahap"] in TAHAP else 0)
+                        closing_e = h3.date_input("Perkiraan closing",
+                                                  value=hari_ini() if pd.isna(closing0) else closing0.date())
+                        if st.form_submit_button("Simpan perubahan"):
+                            try:
+                                ubah_deal(ws_d, id_d, {"nama_deal": nama_e.strip(), "nilai": int(nilai_e),
+                                                       "tahap": tahap_e, "tgl_closing_perkiraan": closing_e.isoformat()},
+                                          pengguna["username"])
+                            except ValueError as e:
+                                st.error(str(e))
+                            except Exception as e:
+                                st.error(f"Gagal menyimpan: {e}")
+                            else:
+                                muat_deal.clear()
+                                st.session_state["pesan"] = "Peluang diperbarui."
+                                st.rerun()
 
-        if bisa_ubah and ws_d is not None and not dl_semua.empty:
-            dl_urut = dl_semua.assign(_tutup=dl_semua["tahap"].isin(TERTUTUP)).sort_values(["_tutup", "tgl_closing_perkiraan"])
-            with st.expander("Ubah peluang"):
-                label_d = {i: f"{n[:40]} · {t} · {rp(v)}" for i, n, t, v in
-                           zip(dl_urut["id"], dl_urut["nama_deal"], dl_urut["tahap"], dl_urut["nilai_n"])}
-                id_d = st.selectbox("Pilih peluang", list(label_d), format_func=lambda i: label_d[i],
-                                    key=f"pilih_deal_{r['id']}")
-                d_e = dl_urut[dl_urut["id"] == id_d].iloc[0]
-                closing0 = pd.to_datetime(d_e["tgl_closing_perkiraan"], errors="coerce")
-                with st.form(f"ubah_deal_{id_d}"):
-                    nama_e = st.text_input("Nama peluang", value=d_e["nama_deal"])
-                    h1, h2, h3 = st.columns(3)
-                    nilai_e = h1.number_input("Nilai (Rp)", min_value=0, step=1_000_000, value=int(d_e["nilai_n"]))
-                    tahap_e = h2.selectbox("Tahap", TAHAP, index=TAHAP.index(d_e["tahap"]) if d_e["tahap"] in TAHAP else 0)
-                    closing_e = h3.date_input("Perkiraan closing",
-                                              value=hari_ini() if pd.isna(closing0) else closing0.date())
-                    if st.form_submit_button("Simpan perubahan"):
-                        try:
-                            ubah_deal(ws_d, id_d, {"nama_deal": nama_e.strip(), "nilai": int(nilai_e),
-                                                   "tahap": tahap_e, "tgl_closing_perkiraan": closing_e.isoformat()},
-                                      pengguna["username"])
-                        except ValueError as e:
-                            st.error(str(e))
-                        except Exception as e:
-                            st.error(f"Gagal menyimpan: {e}")
-                        else:
-                            muat_deal.clear()
-                            st.session_state["pesan"] = "Peluang diperbarui."
-                            st.rerun()
+            if bisa_input and ws_d is not None:
+                with st.expander("Buat peluang penjualan"):
+                    with st.form(f"deal_{st.session_state.get('n_deal', 0)}"):
+                        nama_d = st.text_input("Nama peluang (misalnya: pengadaan paket B)")
+                        e1, e2, e3 = st.columns(3)
+                        nilai_d = e1.number_input("Nilai (Rp)", min_value=0, step=1_000_000)
+                        tahap_d = e2.selectbox("Tahap", [t for t in TAHAP if t not in TERTUTUP])
+                        tempo_d = e3.date_input("Perkiraan closing", value=hari_ini() + timedelta(days=30))
+                        if st.form_submit_button("Simpan peluang"):
+                            try:
+                                tambah_deal(ws_d, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
+                                                   "nama_deal": nama_d.strip(), "tahap": tahap_d,
+                                                   "nilai": int(nilai_d), "tgl_closing_perkiraan": tempo_d.isoformat(),
+                                                   "dibuat_oleh": pengguna["username"]})
+                            except ValueError as e:
+                                st.error(str(e))
+                            except Exception as e:
+                                st.error(f"Gagal menyimpan: {e}")
+                            else:
+                                muat_deal.clear()
+                                st.session_state["n_deal"] = st.session_state.get("n_deal", 0) + 1
+                                st.session_state["pesan"] = "Peluang penjualan tersimpan."
+                                st.rerun()
 
-        if bisa_ubah and ws_d is not None:
-            with st.expander("Buat peluang penjualan"):
-                with st.form(f"deal_{st.session_state.get('n_deal', 0)}"):
-                    nama_d = st.text_input("Nama peluang (misalnya: pengadaan paket B)")
-                    e1, e2, e3 = st.columns(3)
-                    nilai_d = e1.number_input("Nilai (Rp)", min_value=0, step=1_000_000)
-                    tahap_d = e2.selectbox("Tahap", [t for t in TAHAP if t not in TERTUTUP])
-                    tempo_d = e3.date_input("Perkiraan closing", value=hari_ini() + timedelta(days=30))
-                    if st.form_submit_button("Simpan peluang"):
-                        try:
-                            tambah_deal(ws_d, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
-                                               "nama_deal": nama_d.strip(), "tahap": tahap_d,
-                                               "nilai": int(nilai_d), "tgl_closing_perkiraan": tempo_d.isoformat(),
-                                               "dibuat_oleh": pengguna["username"]})
-                        except ValueError as e:
-                            st.error(str(e))
-                        except Exception as e:
-                            st.error(f"Gagal menyimpan: {e}")
-                        else:
-                            muat_deal.clear()
-                            st.session_state["n_deal"] = st.session_state.get("n_deal", 0) + 1
-                            st.session_state["pesan"] = "Peluang penjualan tersimpan."
-                            st.rerun()
+            with st.expander("Ubah status / catatan"):
+                ws = sambung()
+                if not bisa_edit:
+                    st.info("Anda tidak memiliki hak edit data.")
+                elif ws is None:
+                    st.info("Mode lokal: pengeditan aktif setelah aplikasi terhubung ke Google Sheets.")
+                else:
+                    serumpun = df[df["nama_customer"].map(kunci_nama) == kunci_nama(r["nama_customer"])]["id"].tolist()
+                    opsi = STATUS + ([r["status"]] if r["status"] not in STATUS else [])
+                    tgl0 = pd.to_datetime(r["terakhir_dihubungi"], errors="coerce")
+                    with st.form(f"edit_{r['id']}"):
+                        status = st.selectbox("Status", opsi, index=opsi.index(r["status"]))
+                        tgl = st.date_input("Terakhir dihubungi", value=None if pd.isna(tgl0) else tgl0.date())
+                        catatan = st.text_area("Catatan", value=r["catatan"])
+                        mk_pilih, mk_baru = r["marketing"], ""
+                        if pengguna["peran"] == "admin":
+                            daftar_mk = sorted(x for x in df["marketing"].unique() if x)
+                            opsi_mk = [""] + daftar_mk
+                            mk_pilih = st.selectbox("Marketing (berlaku untuk semua jobsite customer ini)", opsi_mk,
+                                                    index=opsi_mk.index(r["marketing"]))
+                            mk_baru = st.text_input("Marketing baru (isi hanya jika namanya belum ada di daftar)")
+                        semua = st.checkbox(f"Terapkan ke semua jobsite customer ini ({len(serumpun)} baris)")
+                        if st.form_submit_button("Simpan"):
+                            ids = serumpun if semua else [r["id"]]
+                            try:
+                                edit_kolom(ws, ids, {"status": status, "catatan": catatan,
+                                                     "terakhir_dihubungi": tgl.isoformat() if tgl else ""})
+                            except Exception as e:
+                                st.error(f"Gagal menyimpan: {e}")
+                            else:
+                                muat.clear()
+                                mk_final = mk_baru.strip() or mk_pilih
+                                pesan_mk = ""
+                                if mk_final != r["marketing"]:
+                                    try:
+                                        edit_kolom(ws, serumpun, {"marketing": mk_final})
+                                    except Exception as e:
+                                        pesan_mk = f" Marketing gagal disimpan: {e}"
+                                st.session_state["pesan"] = f"Tersimpan untuk {len(ids)} baris." + pesan_mk
+                                st.rerun()
 
-        with st.expander("Ubah status / catatan"):
-            ws = sambung()
-            if not bisa_ubah:
-                st.info("Peran Anda hanya dapat melihat data.")
-            elif ws is None:
-                st.info("Mode lokal: pengeditan aktif setelah aplikasi terhubung ke Google Sheets.")
-            else:
-                serumpun = df[df["nama_customer"].map(kunci_nama) == kunci_nama(r["nama_customer"])]["id"].tolist()
-                opsi = STATUS + ([r["status"]] if r["status"] not in STATUS else [])
-                tgl0 = pd.to_datetime(r["terakhir_dihubungi"], errors="coerce")
-                with st.form(f"edit_{r['id']}"):
-                    status = st.selectbox("Status", opsi, index=opsi.index(r["status"]))
-                    tgl = st.date_input("Terakhir dihubungi", value=None if pd.isna(tgl0) else tgl0.date())
-                    catatan = st.text_area("Catatan", value=r["catatan"])
-                    mk_pilih, mk_baru = r["marketing"], ""
-                    if pengguna["peran"] == "admin":
-                        daftar_mk = sorted(x for x in df["marketing"].unique() if x)
-                        opsi_mk = [""] + daftar_mk
-                        mk_pilih = st.selectbox("Marketing (berlaku untuk semua jobsite customer ini)", opsi_mk,
-                                                index=opsi_mk.index(r["marketing"]))
-                        mk_baru = st.text_input("Marketing baru (isi hanya jika namanya belum ada di daftar)")
-                    semua = st.checkbox(f"Terapkan ke semua jobsite customer ini ({len(serumpun)} baris)")
-                    if st.form_submit_button("Simpan"):
-                        ids = serumpun if semua else [r["id"]]
+if tab2 is not None:
+    with tab2:
+        cg = st.text_input("Cari grup", key="cg")
+        g = grup[grup["nama_grup"].str.contains(cg, case=False, regex=False)] if cg else grup
+        st.dataframe(g, hide_index=True, width="stretch",
+                     column_config={"total_plafon": st.column_config.NumberColumn(
+                         "Total plafon", format="Rp %d")})
+        if len(g):
+            nama = g.set_index("kd_group")["nama_grup"]
+            pilih = st.selectbox("Lihat anggota grup", g["kd_group"],
+                                 format_func=lambda k: f"{k} — {nama[k]}")
+            st.dataframe(cust[cust["kd_group"] == pilih][["nama_customer", "cara_bayar", "jumlah_jobsite", "plafon"]],
+                         hide_index=True, width="stretch", column_config=PLAFON)
+
+if tab3 is not None:
+    with tab3:
+        ws = sambung()
+        if not bisa_input:
+            st.info("Anda tidak memiliki hak input data.")
+        elif ws is None:
+            st.info("Mode lokal: penambahan pelanggan aktif setelah aplikasi terhubung ke Google Sheets.")
+        else:
+            # key berubah setelah sukses supaya isian form kosong lagi
+            with st.form(f"tambah_{st.session_state.get('n_tambah', 0)}"):
+                c1, c2 = st.columns(2)
+                nama = c1.text_input("Nama customer *")
+                jobsite = c2.text_input("Jobsite / cabang (opsional)")
+                alamat = st.text_input("Alamat")
+                c3, c4, c5 = st.columns(3)
+                wilayah = c3.text_input("Wilayah")
+                kota = c4.text_input("Kota")
+                grup_in = c5.text_input("Kode grup (kosong = grup sendiri)")
+                c6, c7, c8 = st.columns(3)
+                telp = c6.text_input("Telepon")
+                kontak = c7.text_input("Kontak")
+                npwp = c8.text_input("NPWP")
+                c9, c10, c11 = st.columns(3)
+                cb = c9.selectbox("Cara bayar", ["Tunai", "Kredit"])
+                jt = c10.number_input("Jatuh tempo (hari)", min_value=0, step=1)
+                plafon = c11.number_input("Plafon kredit (Rp)", min_value=0, step=1_000_000)
+                c12, c13 = st.columns([1, 2])
+                status = c12.selectbox("Status", STATUS)
+                kode = c13.text_input("Kode customer (kosong = dibuat otomatis, CRM-0001 dst.)")
+                mk_pilih, mk_baru = pengguna.get("marketing", ""), ""
+                if pengguna["peran"] == "admin":
+                    daftar_mk = sorted(x for x in df["marketing"].unique() if x)
+                    m1, m2 = st.columns(2)
+                    mk_pilih = m1.selectbox("Marketing", [""] + daftar_mk)
+                    mk_baru = m2.text_input("Marketing baru (jika namanya belum ada di daftar)")
+                catatan = st.text_area("Catatan")
+
+                if st.form_submit_button("Tambah"):
+                    nama = nama.strip()
+                    ada = df[df["nama_customer"].map(kunci_nama) == kunci_nama(nama)]
+                    ada_lain = ada.empty and not df_semua[df_semua["nama_customer"].map(kunci_nama) == kunci_nama(nama)].empty
+                    if not nama:
+                        st.error("Nama customer wajib diisi.")
+                    elif ada_lain:
+                        st.error("Nama customer ini sudah terdaftar atas marketing lain. Hubungi admin.")
+                    elif cb == "Tunai" and plafon > 0:
+                        st.error("Plafon hanya untuk pembayaran kredit.")
+                    elif cb == "Kredit" and not ada.empty and ada["plafon"].max() not in (0, plafon):
+                        st.error(f"Customer ini sudah ada dengan plafon {rp(ada['plafon'].max())}. "
+                                 "Plafon berlaku per nama customer, samakan angkanya.")
+                    else:
+                        j = jobsite.strip()
+                        rec = {"id": kode.strip(), "nama_customer": nama,
+                               "nama_jobsite": f"{nama} - {j}" if j else nama,
+                               "alamat": alamat.strip(), "wilayah": wilayah.strip(), "kota": kota.strip(),
+                               "jobsite": j, "telp": telp.strip(), "kontak": kontak.strip(),
+                               "npwp": npwp.strip(), "tk": "T" if cb == "Tunai" else "K",
+                               "jt_tempo": int(jt), "plafon": int(plafon), "kd_group": grup_in.strip(),
+                               "status": status, "catatan": catatan.strip(), "terakhir_dihubungi": "",
+                               "marketing": mk_baru.strip() or mk_pilih}
                         try:
-                            edit_kolom(ws, ids, {"status": status, "catatan": catatan,
-                                                 "terakhir_dihubungi": tgl.isoformat() if tgl else ""})
+                            kode_baru = tambah_pelanggan(ws, rec)
                         except Exception as e:
                             st.error(f"Gagal menyimpan: {e}")
                         else:
                             muat.clear()
-                            mk_final = mk_baru.strip() or mk_pilih
-                            pesan_mk = ""
-                            if mk_final != r["marketing"]:
-                                try:
-                                    edit_kolom(ws, serumpun, {"marketing": mk_final})
-                                except Exception as e:
-                                    pesan_mk = f" Marketing gagal disimpan: {e}"
-                            st.session_state["pesan"] = f"Tersimpan untuk {len(ids)} baris." + pesan_mk
+                            st.session_state["n_tambah"] = st.session_state.get("n_tambah", 0) + 1
+                            st.session_state["pesan"] = f"Pelanggan ditambahkan (kode {kode_baru})."
                             st.rerun()
 
-with tab2:
-    cg = st.text_input("Cari grup", key="cg")
-    g = grup[grup["nama_grup"].str.contains(cg, case=False, regex=False)] if cg else grup
-    st.dataframe(g, hide_index=True, width="stretch",
-                 column_config={"total_plafon": st.column_config.NumberColumn(
-                     "Total plafon", format="Rp %d")})
-    if len(g):
-        nama = g.set_index("kd_group")["nama_grup"]
-        pilih = st.selectbox("Lihat anggota grup", g["kd_group"],
-                             format_func=lambda k: f"{k} — {nama[k]}")
-        st.dataframe(cust[cust["kd_group"] == pilih][["nama_customer", "cara_bayar", "jumlah_jobsite", "plafon"]],
-                     hide_index=True, width="stretch", column_config=PLAFON)
-
-with tab3:
-    ws = sambung()
-    if not bisa_ubah:
-        st.info("Peran Anda hanya dapat melihat data.")
-    elif ws is None:
-        st.info("Mode lokal: penambahan pelanggan aktif setelah aplikasi terhubung ke Google Sheets.")
-    else:
-        # key berubah setelah sukses supaya isian form kosong lagi
-        with st.form(f"tambah_{st.session_state.get('n_tambah', 0)}"):
-            c1, c2 = st.columns(2)
-            nama = c1.text_input("Nama customer *")
-            jobsite = c2.text_input("Jobsite / cabang (opsional)")
-            alamat = st.text_input("Alamat")
-            c3, c4, c5 = st.columns(3)
-            wilayah = c3.text_input("Wilayah")
-            kota = c4.text_input("Kota")
-            grup_in = c5.text_input("Kode grup (kosong = grup sendiri)")
-            c6, c7, c8 = st.columns(3)
-            telp = c6.text_input("Telepon")
-            kontak = c7.text_input("Kontak")
-            npwp = c8.text_input("NPWP")
-            c9, c10, c11 = st.columns(3)
-            cb = c9.selectbox("Cara bayar", ["Tunai", "Kredit"])
-            jt = c10.number_input("Jatuh tempo (hari)", min_value=0, step=1)
-            plafon = c11.number_input("Plafon kredit (Rp)", min_value=0, step=1_000_000)
-            c12, c13 = st.columns([1, 2])
-            status = c12.selectbox("Status", STATUS)
-            kode = c13.text_input("Kode customer (kosong = dibuat otomatis, CRM-0001 dst.)")
-            mk_pilih, mk_baru = pengguna.get("marketing", ""), ""
-            if pengguna["peran"] == "admin":
-                daftar_mk = sorted(x for x in df["marketing"].unique() if x)
-                m1, m2 = st.columns(2)
-                mk_pilih = m1.selectbox("Marketing", [""] + daftar_mk)
-                mk_baru = m2.text_input("Marketing baru (jika namanya belum ada di daftar)")
-            catatan = st.text_area("Catatan")
-
-            if st.form_submit_button("Tambah"):
-                nama = nama.strip()
-                ada = df[df["nama_customer"].map(kunci_nama) == kunci_nama(nama)]
-                ada_lain = ada.empty and not df_semua[df_semua["nama_customer"].map(kunci_nama) == kunci_nama(nama)].empty
-                if not nama:
-                    st.error("Nama customer wajib diisi.")
-                elif ada_lain:
-                    st.error("Nama customer ini sudah terdaftar atas marketing lain. Hubungi admin.")
-                elif cb == "Tunai" and plafon > 0:
-                    st.error("Plafon hanya untuk pembayaran kredit.")
-                elif cb == "Kredit" and not ada.empty and ada["plafon"].max() not in (0, plafon):
-                    st.error(f"Customer ini sudah ada dengan plafon {rp(ada['plafon'].max())}. "
-                             "Plafon berlaku per nama customer, samakan angkanya.")
-                else:
-                    j = jobsite.strip()
-                    rec = {"id": kode.strip(), "nama_customer": nama,
-                           "nama_jobsite": f"{nama} - {j}" if j else nama,
-                           "alamat": alamat.strip(), "wilayah": wilayah.strip(), "kota": kota.strip(),
-                           "jobsite": j, "telp": telp.strip(), "kontak": kontak.strip(),
-                           "npwp": npwp.strip(), "tk": "T" if cb == "Tunai" else "K",
-                           "jt_tempo": int(jt), "plafon": int(plafon), "kd_group": grup_in.strip(),
-                           "status": status, "catatan": catatan.strip(), "terakhir_dihubungi": "",
-                           "marketing": mk_baru.strip() or mk_pilih}
-                    try:
-                        kode_baru = tambah_pelanggan(ws, rec)
-                    except Exception as e:
-                        st.error(f"Gagal menyimpan: {e}")
-                    else:
-                        muat.clear()
-                        st.session_state["n_tambah"] = st.session_state.get("n_tambah", 0) + 1
-                        st.session_state["pesan"] = f"Pelanggan ditambahkan (kode {kode_baru})."
-                        st.rerun()
-
-if len(tabs) > 8:  # tab khusus admin
-    with tabs[8]:
+if tab_pengguna is not None:  # tab khusus admin
+    with tab_pengguna:
         if ws_p is None:
             st.info("Manajemen pengguna aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
@@ -1741,131 +1838,134 @@ if len(tabs) > 8:  # tab khusus admin
                             st.session_state["pesan"] = f"Perubahan untuk {pilih} tersimpan."
                             st.rerun()
 
-with tab_tugas:
-    ws_t = sambung_tugas()
-    hari = pd.Timestamp(hari_ini())
-    if ws_t is None:
-        st.info("Mode lokal: tugas aktif setelah aplikasi terhubung ke Google Sheets.")
-    else:
-        tg = muat_tugas()
-        if pengguna["peran"] != "admin":  # hanya tugas untuk customer yang boleh dilihat
-            tg = tg[tg["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
-        saya = st.checkbox("Hanya tugas saya", value=True)
-        buka = tg[tg["status"] != "selesai"]
-        if saya:
-            buka = buka[buka["ditugaskan_ke"] == pengguna["username"]]
-        buka = buka.assign(selisih=(buka["tempo"] - hari).dt.days).sort_values(["tempo", "id"])
-
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Terlambat", int((buka["selisih"] < 0).sum()))
-        m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
-        m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
-        if buka.empty:
-            st.caption("Tidak ada tugas terbuka. Buat tugas dari halaman detail pelanggan (tab Pelanggan).")
-
-        kelompok = [("Terlambat", buka["selisih"] < 0), ("Hari ini", buka["selisih"] == 0),
-                    ("7 hari ke depan", (buka["selisih"] > 0) & (buka["selisih"] <= 7)),
-                    ("Lebih dari 7 hari / tanpa tanggal", ~(buka["selisih"] <= 7))]
-        for nama_k, mask in kelompok:
-            g = buka[mask]
-            if g.empty:
-                continue
-            st.markdown(f":red[**{nama_k}**] ({len(g)})" if nama_k == "Terlambat" else f"**{nama_k}** ({len(g)})")
-            for _, t in g.iterrows():
-                c1, c2 = st.columns([6, 1])
-                c1.markdown(f"{t['judul']} · **{t['nama_customer']}**  \n"
-                            f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}")
-                if bisa_ubah and c2.button("Selesai", key=f"selesai_{t['id']}"):
-                    try:
-                        selesaikan(ws_t, t["id"])
-                    except Exception as e:
-                        st.error(f"Gagal menyimpan: {e}")
-                    else:
-                        muat_tugas.clear()
-                        st.session_state["pesan"] = "Tugas ditandai selesai."
-                        st.rerun()
-
-        with st.expander("Pelanggan yang lama tidak dihubungi"):
-            batas = st.slider("Lebih dari (hari)", 7, 180, 30)
-            hanya_plafon = st.checkbox("Hanya yang punya plafon", value=True)
-            cu = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).groupby("kunci", as_index=False)
-                    .agg(nama_customer=("nama_customer", "first"),
-                         terakhir_dihubungi=("terakhir_dihubungi", "max"), plafon=("plafon", "max")))
-            cu["hari_sejak"] = (hari - pd.to_datetime(cu["terakhir_dihubungi"], errors="coerce")).dt.days
-            lama = cu[(cu["hari_sejak"] > batas) | cu["hari_sejak"].isna()]
-            if hanya_plafon:
-                lama = lama[lama["plafon"] > 0]
-            st.caption(f"{len(lama)} customer. Kolom tanggal kosong = belum pernah ada interaksi tercatat.")
-            st.dataframe(lama.sort_values("plafon", ascending=False)
-                         [["nama_customer", "terakhir_dihubungi", "hari_sejak", "plafon"]],
-                         hide_index=True, width="stretch", column_config=PLAFON)
-
-with tab2:
-    with st.expander("Ringkasan per marketing"):
-        if df["marketing"].eq("").all():
-            st.caption("Kolom marketing belum terisi.")
+if tab_tugas is not None:
+    with tab_tugas:
+        ws_t = sambung_tugas()
+        hari = pd.Timestamp(hari_ini())
+        if ws_t is None:
+            st.info("Mode lokal: tugas aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
-            dm = df.assign(kunci=df["nama_customer"].map(kunci_nama),
-                           marketing=df["marketing"].replace("", "(belum ada)"))
-            per = dm.groupby(["marketing", "kunci"], as_index=False).agg(
-                plafon=("plafon", "max"), jobsite=("id", "count"))
-            ringkas = (per.groupby("marketing", as_index=False)
-                          .agg(customer=("kunci", "count"), jobsite=("jobsite", "sum"),
-                               total_plafon=("plafon", "sum"))
-                          .sort_values("total_plafon", ascending=False))
-            st.dataframe(ringkas, hide_index=True, width="stretch",
-                         column_config={"total_plafon": st.column_config.NumberColumn(
-                             "Total plafon", format="Rp %d")})
+            tg = muat_tugas()
+            if pengguna["peran"] != "admin":  # hanya tugas untuk customer yang boleh dilihat
+                tg = tg[tg["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+            saya = st.checkbox("Hanya tugas saya", value=True)
+            buka = tg[tg["status"] != "selesai"]
+            if saya:
+                buka = buka[buka["ditugaskan_ke"] == pengguna["username"]]
+            buka = buka.assign(selisih=(buka["tempo"] - hari).dt.days).sort_values(["tempo", "id"])
 
-with tab_pipeline:
-    if sambung_deal() is None:
-        st.info("Mode lokal: pipeline aktif setelah aplikasi terhubung ke Google Sheets.")
-    else:
-        kunci_ok = df["nama_customer"].map(kunci_nama)
-        peta_mk = df.assign(kunci=kunci_ok).drop_duplicates("kunci").set_index("kunci")["marketing"]
-        dl = muat_deal()
-        dl = dl[dl["kunci"].isin(set(kunci_ok))]  # hanya customer yang boleh dilihat (admin: semua)
-        dl = dl.assign(marketing=dl["kunci"].map(peta_mk).fillna(""))
-        if pengguna["peran"] == "admin":
-            mk_p = st.multiselect("Marketing", sorted(x for x in dl["marketing"].unique() if x), key="mk_pipeline")
-            if mk_p:
-                dl = dl[dl["marketing"].isin(mk_p)]
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Terlambat", int((buka["selisih"] < 0).sum()))
+            m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
+            m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
+            if buka.empty:
+                st.caption("Tidak ada tugas terbuka. Buat tugas dari halaman detail pelanggan (tab Pelanggan).")
 
-        terbuka = dl[~dl["tahap"].isin(TERTUTUP)]
-        menang = dl[dl["tahap"] == "Menang"]
-        selesai = len(menang) + int((dl["tahap"] == "Kalah").sum())
-        bulan = hari_ini().isoformat()[:7]
-        q1, q2, q3, q4 = st.columns(4)
-        q1.metric("Peluang terbuka", len(terbuka))
-        q2.metric("Nilai pipeline", rp(terbuka["nilai_n"].sum()))
-        q3.metric("Menang bulan ini", rp(menang[menang["tgl_diperbarui"].str[:7] == bulan]["nilai_n"].sum()))
-        q4.metric("Win rate", f"{len(menang) / selesai:.0%}" if selesai else "-")
+            kelompok = [("Terlambat", buka["selisih"] < 0), ("Hari ini", buka["selisih"] == 0),
+                        ("7 hari ke depan", (buka["selisih"] > 0) & (buka["selisih"] <= 7)),
+                        ("Lebih dari 7 hari / tanpa tanggal", ~(buka["selisih"] <= 7))]
+            for nama_k, mask in kelompok:
+                g = buka[mask]
+                if g.empty:
+                    continue
+                st.markdown(f":red[**{nama_k}**] ({len(g)})" if nama_k == "Terlambat" else f"**{nama_k}** ({len(g)})")
+                for _, t in g.iterrows():
+                    c1, c2 = st.columns([6, 1])
+                    c1.markdown(f"{t['judul']} · **{t['nama_customer']}**  \n"
+                                f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}")
+                    if bisa_edit and c2.button("Selesai", key=f"selesai_{t['id']}"):
+                        try:
+                            selesaikan(ws_t, t["id"])
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            muat_tugas.clear()
+                            st.session_state["pesan"] = "Tugas ditandai selesai."
+                            st.rerun()
 
-        galat = st.session_state.pop("galat_deal", None)
-        if galat:
-            st.error(f"Gagal menyimpan: {galat}")
-        if dl.empty:
-            st.caption("Belum ada peluang penjualan. Buat dari halaman detail pelanggan (tab Pelanggan).")
-        semua_k = st.checkbox("Tampilkan semua kartu", value=False)
-        for kol, tahap in zip(st.columns(len(TAHAP)), TAHAP):
-            g = dl[dl["tahap"] == tahap]
-            g = (g.sort_values("tgl_diperbarui", ascending=False) if tahap in TERTUTUP
-                 else g.sort_values("tgl_closing_perkiraan"))
-            kol.markdown(f"**{tahap}**")
-            kol.caption(f"{len(g)} · {rp(g['nilai_n'].sum())}")
-            for _, d_ in (g if semua_k else g.head(10)).iterrows():
-                with kol.container(border=True):
-                    st.markdown(f"**{d_['nama_deal']}**")
-                    st.caption(d_["nama_customer"] + (f" · {d_['marketing']}"
-                               if pengguna["peran"] == "admin" and d_["marketing"] else ""))
-                    st.write(rp(d_["nilai_n"]) + (f" · closing {d_['tgl_closing_perkiraan']}"
-                             if d_["tgl_closing_perkiraan"] and tahap not in TERTUTUP else ""))
-                    kunci_w = f"tahap_{d_['id']}"
-                    st.session_state[kunci_w] = tahap  # data di Sheet adalah acuan
-                    st.selectbox("Tahap", TAHAP, key=kunci_w, label_visibility="collapsed",
-                                 disabled=not bisa_ubah, on_change=pindah_tahap_cb, args=(d_["id"],))
-            if not semua_k and len(g) > 10:
-                kol.caption(f"+{len(g) - 10} lainnya")
+            with st.expander("Pelanggan yang lama tidak dihubungi"):
+                batas = st.slider("Lebih dari (hari)", 7, 180, 30)
+                hanya_plafon = st.checkbox("Hanya yang punya plafon", value=True)
+                cu = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).groupby("kunci", as_index=False)
+                        .agg(nama_customer=("nama_customer", "first"),
+                             terakhir_dihubungi=("terakhir_dihubungi", "max"), plafon=("plafon", "max")))
+                cu["hari_sejak"] = (hari - pd.to_datetime(cu["terakhir_dihubungi"], errors="coerce")).dt.days
+                lama = cu[(cu["hari_sejak"] > batas) | cu["hari_sejak"].isna()]
+                if hanya_plafon:
+                    lama = lama[lama["plafon"] > 0]
+                st.caption(f"{len(lama)} customer. Kolom tanggal kosong = belum pernah ada interaksi tercatat.")
+                st.dataframe(lama.sort_values("plafon", ascending=False)
+                             [["nama_customer", "terakhir_dihubungi", "hari_sejak", "plafon"]],
+                             hide_index=True, width="stretch", column_config=PLAFON)
+
+if tab2 is not None:
+    with tab2:
+        with st.expander("Ringkasan per marketing"):
+            if df["marketing"].eq("").all():
+                st.caption("Kolom marketing belum terisi.")
+            else:
+                dm = df.assign(kunci=df["nama_customer"].map(kunci_nama),
+                               marketing=df["marketing"].replace("", "(belum ada)"))
+                per = dm.groupby(["marketing", "kunci"], as_index=False).agg(
+                    plafon=("plafon", "max"), jobsite=("id", "count"))
+                ringkas = (per.groupby("marketing", as_index=False)
+                              .agg(customer=("kunci", "count"), jobsite=("jobsite", "sum"),
+                                   total_plafon=("plafon", "sum"))
+                              .sort_values("total_plafon", ascending=False))
+                st.dataframe(ringkas, hide_index=True, width="stretch",
+                             column_config={"total_plafon": st.column_config.NumberColumn(
+                                 "Total plafon", format="Rp %d")})
+
+if tab_pipeline is not None:
+    with tab_pipeline:
+        if sambung_deal() is None:
+            st.info("Mode lokal: pipeline aktif setelah aplikasi terhubung ke Google Sheets.")
+        else:
+            kunci_ok = df["nama_customer"].map(kunci_nama)
+            peta_mk = df.assign(kunci=kunci_ok).drop_duplicates("kunci").set_index("kunci")["marketing"]
+            dl = muat_deal()
+            dl = dl[dl["kunci"].isin(set(kunci_ok))]  # hanya customer yang boleh dilihat (admin: semua)
+            dl = dl.assign(marketing=dl["kunci"].map(peta_mk).fillna(""))
+            if pengguna["peran"] == "admin":
+                mk_p = st.multiselect("Marketing", sorted(x for x in dl["marketing"].unique() if x), key="mk_pipeline")
+                if mk_p:
+                    dl = dl[dl["marketing"].isin(mk_p)]
+
+            terbuka = dl[~dl["tahap"].isin(TERTUTUP)]
+            menang = dl[dl["tahap"] == "Menang"]
+            selesai = len(menang) + int((dl["tahap"] == "Kalah").sum())
+            bulan = hari_ini().isoformat()[:7]
+            q1, q2, q3, q4 = st.columns(4)
+            q1.metric("Peluang terbuka", len(terbuka))
+            q2.metric("Nilai pipeline", rp(terbuka["nilai_n"].sum()))
+            q3.metric("Menang bulan ini", rp(menang[menang["tgl_diperbarui"].str[:7] == bulan]["nilai_n"].sum()))
+            q4.metric("Win rate", f"{len(menang) / selesai:.0%}" if selesai else "-")
+
+            galat = st.session_state.pop("galat_deal", None)
+            if galat:
+                st.error(f"Gagal menyimpan: {galat}")
+            if dl.empty:
+                st.caption("Belum ada peluang penjualan. Buat dari halaman detail pelanggan (tab Pelanggan).")
+            semua_k = st.checkbox("Tampilkan semua kartu", value=False)
+            for kol, tahap in zip(st.columns(len(TAHAP)), TAHAP):
+                g = dl[dl["tahap"] == tahap]
+                g = (g.sort_values("tgl_diperbarui", ascending=False) if tahap in TERTUTUP
+                     else g.sort_values("tgl_closing_perkiraan"))
+                kol.markdown(f"**{tahap}**")
+                kol.caption(f"{len(g)} · {rp(g['nilai_n'].sum())}")
+                for _, d_ in (g if semua_k else g.head(10)).iterrows():
+                    with kol.container(border=True):
+                        st.markdown(f"**{d_['nama_deal']}**")
+                        st.caption(d_["nama_customer"] + (f" · {d_['marketing']}"
+                                   if pengguna["peran"] == "admin" and d_["marketing"] else ""))
+                        st.write(rp(d_["nilai_n"]) + (f" · closing {d_['tgl_closing_perkiraan']}"
+                                 if d_["tgl_closing_perkiraan"] and tahap not in TERTUTUP else ""))
+                        kunci_w = f"tahap_{d_['id']}"
+                        st.session_state[kunci_w] = tahap  # data di Sheet adalah acuan
+                        st.selectbox("Tahap", TAHAP, key=kunci_w, label_visibility="collapsed",
+                                     disabled=not bisa_edit, on_change=pindah_tahap_cb, args=(d_["id"],))
+                if not semua_k and len(g) > 10:
+                    kol.caption(f"+{len(g) - 10} lainnya")
 
 
 # ---------------- Catat cepat (layar ringkas untuk ponsel) ----------------
@@ -1877,166 +1977,168 @@ def _cepat_sel():  # memilih dari pencarian mengosongkan tombol
     st.session_state[f"cepat_pill_{st.session_state.get('n_cepat', 0)}"] = None
 
 
-with tab_cepat:
-    ws_ic = sambung_interaksi()
-    if "pesan_cepat" in st.session_state:
-        st.success(st.session_state.pop("pesan_cepat"))
-    if not bisa_ubah:
-        st.info("Peran Anda hanya dapat melihat data, jadi tidak dapat mencatat interaksi.")
-    elif ws_ic is None:
-        st.info("Mode lokal: pencatatan interaksi aktif setelah aplikasi terhubung ke Google Sheets.")
-    elif df.empty:
-        st.info("Belum ada pelanggan yang dapat Anda lihat.")
-    else:
-        n_c = st.session_state.get("n_cepat", 0)
-        kunci_df = df["nama_customer"].map(kunci_nama)
-        pel = df.assign(kunci=kunci_df).groupby("kunci", as_index=False).agg(nama=("nama_customer", "first"))
-        inter_c = muat_interaksi()
-        inter_c = inter_c[inter_c["kunci"].isin(set(kunci_df))]  # hanya customer yang boleh dilihat
-        milik = inter_c[inter_c["dicatat_oleh"] == pengguna["username"]]
-        pel["saya"] = pel["kunci"].map(milik.groupby("kunci").size()).fillna(0).astype(int)
-        pel["total"] = pel["kunci"].map(inter_c.groupby("kunci").size()).fillna(0).astype(int)
-        pel["terakhir"] = pel["kunci"].map(inter_c.groupby("kunci")["tanggal"].max()).fillna("")
-        # paling sering Anda catat di atas; seri -> paling banyak dicatat siapa pun -> paling baru -> abjad
-        pel = pel.sort_values(["saya", "total", "terakhir", "nama"], ascending=[False, False, False, True])
-        nama_k = dict(zip(pel["kunci"], pel["nama"]))
-        etiket = {k: nama_k[k] + (f" · {s}×" if s else "") for k, s in zip(pel["kunci"], pel["saya"])}
-
-        sering = pel[pel["saya"] > 0]["kunci"].head(6).tolist()
-        if sering:
-            pil = st.pills("Sering dikunjungi", sering, selection_mode="single", format_func=lambda k: nama_k[k],
-                           key=f"cepat_pill_{n_c}", on_change=_cepat_pill)
+if tab_cepat is not None:
+    with tab_cepat:
+        ws_ic = sambung_interaksi()
+        if "pesan_cepat" in st.session_state:
+            st.success(st.session_state.pop("pesan_cepat"))
+        if not bisa_input:
+            st.info("Anda tidak memiliki hak input data, jadi tidak dapat mencatat interaksi.")
+        elif ws_ic is None:
+            st.info("Mode lokal: pencatatan interaksi aktif setelah aplikasi terhubung ke Google Sheets.")
+        elif df.empty:
+            st.info("Belum ada pelanggan yang dapat Anda lihat.")
         else:
-            pil = None
-            st.caption("Pelanggan yang sering Anda catat akan muncul di sini sebagai tombol pintas.")
-        sel = st.selectbox("Pelanggan", pel["kunci"].tolist(), index=None, format_func=lambda k: etiket[k],
-                           placeholder="Ketik untuk mencari pelanggan", key=f"cepat_sel_{n_c}", on_change=_cepat_sel)
-        kunci_p = sel or pil
+            n_c = st.session_state.get("n_cepat", 0)
+            kunci_df = df["nama_customer"].map(kunci_nama)
+            pel = df.assign(kunci=kunci_df).groupby("kunci", as_index=False).agg(nama=("nama_customer", "first"))
+            inter_c = muat_interaksi()
+            inter_c = inter_c[inter_c["kunci"].isin(set(kunci_df))]  # hanya customer yang boleh dilihat
+            milik = inter_c[inter_c["dicatat_oleh"] == pengguna["username"]]
+            pel["saya"] = pel["kunci"].map(milik.groupby("kunci").size()).fillna(0).astype(int)
+            pel["total"] = pel["kunci"].map(inter_c.groupby("kunci").size()).fillna(0).astype(int)
+            pel["terakhir"] = pel["kunci"].map(inter_c.groupby("kunci")["tanggal"].max()).fillna("")
+            # paling sering Anda catat di atas; seri -> paling banyak dicatat siapa pun -> paling baru -> abjad
+            pel = pel.sort_values(["saya", "total", "terakhir", "nama"], ascending=[False, False, False, True])
+            nama_k = dict(zip(pel["kunci"], pel["nama"]))
+            etiket = {k: nama_k[k] + (f" · {s}×" if s else "") for k, s in zip(pel["kunci"], pel["saya"])}
 
-        if not kunci_p:
-            st.caption("Pilih pelanggan untuk mulai mencatat.")
-        else:
-            sites = df[kunci_df == kunci_p]
-            riw_c = inter_c[inter_c["kunci"] == kunci_p]
-            nama_c = sites["nama_customer"].iloc[0]
-            st.markdown(f"**{nama_c}**")
-            if riw_c.empty:
-                st.caption("Belum ada interaksi tercatat untuk customer ini.")
+            sering = pel[pel["saya"] > 0]["kunci"].head(6).tolist()
+            if sering:
+                pil = st.pills("Sering dikunjungi", sering, selection_mode="single", format_func=lambda k: nama_k[k],
+                               key=f"cepat_pill_{n_c}", on_change=_cepat_pill)
             else:
-                t_ = riw_c.iloc[0]
-                ket = info_kontak(t_["nama_pic"], t_["jabatan_pic"], t_["lokasi"])
-                st.caption(f"Terakhir: {t_['tanggal']} · {t_['jenis']} · {t_['dicatat_oleh']}" + (f" · {ket}" if ket else ""))
+                pil = None
+                st.caption("Pelanggan yang sering Anda catat akan muncul di sini sebagai tombol pintas.")
+            sel = st.selectbox("Pelanggan", pel["kunci"].tolist(), index=None, format_func=lambda k: etiket[k],
+                               placeholder="Ketik untuk mencari pelanggan", key=f"cepat_sel_{n_c}", on_change=_cepat_sel)
+            kunci_p = sel or pil
 
-            ids_s = sites["id"].tolist()
-            nama_s = dict(zip(sites["id"], sites["nama_jobsite"]))
-            if len(ids_s) > 1:
-                awal_s = next((i for i in riw_c["id_pelanggan"] if i in ids_s), ids_s[0])
-                site_c = st.selectbox("Jobsite", ids_s, index=ids_s.index(awal_s), format_func=lambda i: nama_s[i],
-                                      key=f"cepat_site_{n_c}_{kunci_p}")
+            if not kunci_p:
+                st.caption("Pilih pelanggan untuk mulai mencatat.")
             else:
-                site_c = ids_s[0]
+                sites = df[kunci_df == kunci_p]
+                riw_c = inter_c[inter_c["kunci"] == kunci_p]
+                nama_c = sites["nama_customer"].iloc[0]
+                st.markdown(f"**{nama_c}**")
+                if riw_c.empty:
+                    st.caption("Belum ada interaksi tercatat untuk customer ini.")
+                else:
+                    t_ = riw_c.iloc[0]
+                    ket = info_kontak(t_["nama_pic"], t_["jabatan_pic"], t_["lokasi"])
+                    st.caption(f"Terakhir: {t_['tanggal']} · {t_['jenis']} · {t_['dicatat_oleh']}" + (f" · {ket}" if ket else ""))
 
-            opsi_pic_c = opsi_unik(inter_c["nama_pic"], riw_c["nama_pic"])
-            opsi_jab_c = opsi_unik(inter_c["jabatan_pic"], riw_c["jabatan_pic"])
-            pic_c = st.selectbox("Nama PIC customer", opsi_pic_c, index=None, accept_new_options=True,
-                                 placeholder="Ketik atau pilih nama PIC", key=f"cepat_pic_{n_c}_{kunci_p}")
-            jab0 = kanonik(jabatan_terakhir(zip(riw_c["nama_pic"], riw_c["jabatan_pic"]), pic_c),
-                           opsi_jab_c) if pic_c else ""
-            jab_c = st.selectbox("Jabatan PIC", opsi_jab_c, accept_new_options=True,
-                                 index=opsi_jab_c.index(jab0) if jab0 in opsi_jab_c else None,
-                                 placeholder="Ketik atau pilih jabatan", key=f"cepat_jab_{n_c}_{kunci_p}_{pic_c or ''}")
+                ids_s = sites["id"].tolist()
+                nama_s = dict(zip(sites["id"], sites["nama_jobsite"]))
+                if len(ids_s) > 1:
+                    awal_s = next((i for i in riw_c["id_pelanggan"] if i in ids_s), ids_s[0])
+                    site_c = st.selectbox("Jobsite", ids_s, index=ids_s.index(awal_s), format_func=lambda i: nama_s[i],
+                                          key=f"cepat_site_{n_c}_{kunci_p}")
+                else:
+                    site_c = ids_s[0]
 
-            with st.form(f"cepat_form_{n_c}"):
-                f1, f2 = st.columns(2)
-                jenis_c = f1.selectbox("Jenis", JENIS, index=JENIS.index("Kunjungan"))
-                tgl_c = f2.date_input("Tanggal", value=hari_ini())
-                lokasi_c = st.text_input("Lokasi")
-                ringkasan_c = st.text_area("Ringkasan", height=100)
-                hasil_c = st.text_input("Hasil / tindak lanjut (opsional)")
-                if st.form_submit_button("Simpan interaksi", type="primary"):
-                    try:
-                        tambah_interaksi(ws_ic, {
-                            "tanggal": tgl_c.isoformat(), "id_pelanggan": site_c, "nama_customer": nama_c,
-                            "jenis": jenis_c, "nama_pic": kanonik(pic_c, opsi_pic_c),
-                            "jabatan_pic": kanonik(jab_c, opsi_jab_c), "lokasi": " ".join(lokasi_c.split()),
-                            "ringkasan": ringkasan_c.strip(), "hasil": hasil_c.strip(),
-                            "dicatat_oleh": pengguna["username"]})
-                    except ValueError as e:
-                        st.error(str(e))
-                    except Exception as e:
-                        st.error(f"Gagal menyimpan: {e}")
-                    else:
-                        pesan_c = f"Tersimpan: {jenis_c} dengan {nama_c}."
-                        try:  # 'terakhir dihubungi' di semua jobsite customer ini ikut maju bila tanggalnya lebih baru
-                            terbaru = max([x for x in sites["terakhir_dihubungi"] if x] + [""])
-                            if tgl_c.isoformat() > terbaru:
-                                edit_kolom(sambung(), ids_s, {"terakhir_dihubungi": tgl_c.isoformat()})
+                opsi_pic_c = opsi_unik(inter_c["nama_pic"], riw_c["nama_pic"])
+                opsi_jab_c = opsi_unik(inter_c["jabatan_pic"], riw_c["jabatan_pic"])
+                pic_c = st.selectbox("Nama PIC customer", opsi_pic_c, index=None, accept_new_options=True,
+                                     placeholder="Ketik atau pilih nama PIC", key=f"cepat_pic_{n_c}_{kunci_p}")
+                jab0 = kanonik(jabatan_terakhir(zip(riw_c["nama_pic"], riw_c["jabatan_pic"]), pic_c),
+                               opsi_jab_c) if pic_c else ""
+                jab_c = st.selectbox("Jabatan PIC", opsi_jab_c, accept_new_options=True,
+                                     index=opsi_jab_c.index(jab0) if jab0 in opsi_jab_c else None,
+                                     placeholder="Ketik atau pilih jabatan", key=f"cepat_jab_{n_c}_{kunci_p}_{pic_c or ''}")
+
+                with st.form(f"cepat_form_{n_c}"):
+                    f1, f2 = st.columns(2)
+                    jenis_c = f1.selectbox("Jenis", JENIS, index=JENIS.index("Kunjungan"))
+                    tgl_c = f2.date_input("Tanggal", value=hari_ini())
+                    lokasi_c = st.text_input("Lokasi")
+                    ringkasan_c = st.text_area("Ringkasan", height=100)
+                    hasil_c = st.text_input("Hasil / tindak lanjut (opsional)")
+                    if st.form_submit_button("Simpan interaksi", type="primary"):
+                        try:
+                            tambah_interaksi(ws_ic, {
+                                "tanggal": tgl_c.isoformat(), "id_pelanggan": site_c, "nama_customer": nama_c,
+                                "jenis": jenis_c, "nama_pic": kanonik(pic_c, opsi_pic_c),
+                                "jabatan_pic": kanonik(jab_c, opsi_jab_c), "lokasi": " ".join(lokasi_c.split()),
+                                "ringkasan": ringkasan_c.strip(), "hasil": hasil_c.strip(),
+                                "dicatat_oleh": pengguna["username"]})
+                        except ValueError as e:
+                            st.error(str(e))
                         except Exception as e:
-                            pesan_c += f" Namun gagal memperbarui 'terakhir dihubungi': {e}"
-                        muat.clear()
-                        muat_interaksi.clear()
-                        st.session_state["n_cepat"] = n_c + 1
-                        st.session_state["pesan_cepat"] = pesan_c
-                        st.rerun()
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            pesan_c = f"Tersimpan: {jenis_c} dengan {nama_c}."
+                            try:  # 'terakhir dihubungi' di semua jobsite customer ini ikut maju bila tanggalnya lebih baru
+                                terbaru = max([x for x in sites["terakhir_dihubungi"] if x] + [""])
+                                if tgl_c.isoformat() > terbaru:
+                                    edit_kolom(sambung(), ids_s, {"terakhir_dihubungi": tgl_c.isoformat()})
+                            except Exception as e:
+                                pesan_c += f" Namun gagal memperbarui 'terakhir dihubungi': {e}"
+                            muat.clear()
+                            muat_interaksi.clear()
+                            st.session_state["n_cepat"] = n_c + 1
+                            st.session_state["pesan_cepat"] = pesan_c
+                            st.rerun()
 
 
 # ---------------- Tab Keluhan (ringkasan semua keluhan) ----------------
-with tab_keluhan:
-    if sambung_keluhan() is None:
-        st.info("Mode lokal: keluhan aktif setelah aplikasi terhubung ke Google Sheets.")
-    else:
-        kl_a = muat_keluhan()
-        if pengguna["peran"] != "admin":  # hanya keluhan customer yang boleh dilihat akun ini
-            kl_a = kl_a[kl_a["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
-        terbuka_a = kl_a[kl_a["status"].isin(TERBUKA)]
-        umur_a = pd.to_numeric(terbuka_a["tanggal"].map(umur_hari), errors="coerce")
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Keluhan terbuka", len(terbuka_a))
-        m2.metric("Prioritas tinggi", int((terbuka_a["prioritas"] == "Tinggi").sum()))
-        m3.metric("Terbuka > 7 hari", int((umur_a > 7).sum()))
-
-        f1, f2, f3 = st.columns([2, 2, 2])
-        pilih_status = f1.multiselect("Status", STATUS_KELUHAN, default=list(TERBUKA))
-        pilih_kat = f2.multiselect("Kategori", KATEGORI)
-        saya_k = f3.checkbox("Hanya tanggung jawab saya")
-        v = kl_a[kl_a["status"].isin(pilih_status)] if pilih_status else kl_a
-        if pilih_kat:
-            v = v[v["kategori"].isin(pilih_kat)]
-        if saya_k:
-            v = v[v["penanggung_jawab"] == pengguna["username"]]
-        v = v.sort_values(["_rank", "tanggal"]).reset_index(drop=True)
-        v = v.assign(umur_hari=pd.to_numeric(v["tanggal"].map(umur_hari), errors="coerce"))
-        if v.empty:
-            st.caption("Tidak ada keluhan yang cocok. Catat keluhan baru di bawah atau dari halaman detail pelanggan.")
+if tab_keluhan is not None:
+    with tab_keluhan:
+        if sambung_keluhan() is None:
+            st.info("Mode lokal: keluhan aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
-            st.caption(f"{len(v)} keluhan, prioritas tertinggi dan terlama di atas. Klik satu baris untuk membuka.")
-            sel_k = st.dataframe(
-                v[["id", "tanggal", "nama_customer", "judul", "kategori", "prioritas", "status",
-                   "penanggung_jawab", "umur_hari"]],
-                hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                key="tabel_keluhan")
-            if sel_k.selection.rows:
-                baris_k = v.iloc[sel_k.selection.rows[0]]
-                st.divider()
-                st.subheader(baris_k["nama_customer"])
-                kartu_keluhan(baris_k)
-                if bisa_ubah:
-                    with st.expander("Perbarui keluhan ini", expanded=True):
-                        panel_ubah_keluhan(kl_a[kl_a["id"] == baris_k["id"]], "tk")
+            kl_a = muat_keluhan()
+            if pengguna["peran"] != "admin":  # hanya keluhan customer yang boleh dilihat akun ini
+                kl_a = kl_a[kl_a["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+            terbuka_a = kl_a[kl_a["status"].isin(TERBUKA)]
+            umur_a = pd.to_numeric(terbuka_a["tanggal"].map(umur_hari), errors="coerce")
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Keluhan terbuka", len(terbuka_a))
+            m2.metric("Prioritas tinggi", int((terbuka_a["prioritas"] == "Tinggi").sum()))
+            m3.metric("Terbuka > 7 hari", int((umur_a > 7).sum()))
 
-        if bisa_ubah:
-            with st.expander("Catat keluhan baru"):
-                pel_k = (df.assign(kunci=df["nama_customer"].map(kunci_nama))
-                           .groupby("kunci", as_index=False).agg(nama=("nama_customer", "first")))
-                peta_nama = dict(zip(pel_k["kunci"], pel_k["nama"]))
-                kc = st.selectbox("Customer", sorted(peta_nama, key=lambda k: peta_nama[k]), index=None,
-                                  format_func=lambda k: peta_nama[k], placeholder="Ketik untuk mencari customer",
-                                  key=f"kl_cust_{st.session_state.get('n_keluhan', 0)}")
-                if kc:
-                    sites_k = df[df["nama_customer"].map(kunci_nama) == kc]
-                    riw_k = muat_interaksi()
-                    riw_k = riw_k[riw_k["kunci"] == kc]
-                    form_keluhan_baru(peta_nama[kc], sites_k, riw_k, "tk")
+            f1, f2, f3 = st.columns([2, 2, 2])
+            pilih_status = f1.multiselect("Status", STATUS_KELUHAN, default=list(TERBUKA))
+            pilih_kat = f2.multiselect("Kategori", KATEGORI)
+            saya_k = f3.checkbox("Hanya tanggung jawab saya")
+            v = kl_a[kl_a["status"].isin(pilih_status)] if pilih_status else kl_a
+            if pilih_kat:
+                v = v[v["kategori"].isin(pilih_kat)]
+            if saya_k:
+                v = v[v["penanggung_jawab"] == pengguna["username"]]
+            v = v.sort_values(["_rank", "tanggal"]).reset_index(drop=True)
+            v = v.assign(umur_hari=pd.to_numeric(v["tanggal"].map(umur_hari), errors="coerce"))
+            if v.empty:
+                st.caption("Tidak ada keluhan yang cocok. Catat keluhan baru di bawah atau dari halaman detail pelanggan.")
+            else:
+                st.caption(f"{len(v)} keluhan, prioritas tertinggi dan terlama di atas. Klik satu baris untuk membuka.")
+                sel_k = st.dataframe(
+                    v[["id", "tanggal", "nama_customer", "judul", "kategori", "prioritas", "status",
+                       "penanggung_jawab", "umur_hari"]],
+                    hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                    key="tabel_keluhan")
+                if sel_k.selection.rows:
+                    baris_k = v.iloc[sel_k.selection.rows[0]]
+                    st.divider()
+                    st.subheader(baris_k["nama_customer"])
+                    kartu_keluhan(baris_k)
+                    if bisa_edit:
+                        with st.expander("Perbarui keluhan ini", expanded=True):
+                            panel_ubah_keluhan(kl_a[kl_a["id"] == baris_k["id"]], "tk")
+
+            if bisa_input:
+                with st.expander("Catat keluhan baru"):
+                    pel_k = (df.assign(kunci=df["nama_customer"].map(kunci_nama))
+                               .groupby("kunci", as_index=False).agg(nama=("nama_customer", "first")))
+                    peta_nama = dict(zip(pel_k["kunci"], pel_k["nama"]))
+                    kc = st.selectbox("Customer", sorted(peta_nama, key=lambda k: peta_nama[k]), index=None,
+                                      format_func=lambda k: peta_nama[k], placeholder="Ketik untuk mencari customer",
+                                      key=f"kl_cust_{st.session_state.get('n_keluhan', 0)}")
+                    if kc:
+                        sites_k = df[df["nama_customer"].map(kunci_nama) == kc]
+                        riw_k = muat_interaksi()
+                        riw_k = riw_k[riw_k["kunci"] == kc]
+                        form_keluhan_baru(peta_nama[kc], sites_k, riw_k, "tk")
 
 
 # ---------------- Tab Dokumen (unggah ke Google Drive, daftar, ubah, hapus) ----------------
@@ -2082,402 +2184,403 @@ def dasar_dokumen(jenis, cust, no, tgl_iso, nilai, ref, ket, kuantitas="", satua
             "harga_per_kg": harga_per_kg if harga_per_kg is not None else ""}
 
 
-with tab_dokumen:
-    ws_dk = sambung_dokumen()
-    if ws_dk is None:
-        st.info("Mode lokal: arsip dokumen aktif setelah aplikasi terhubung ke Google Sheets dan Google Drive.")
-    else:
-        sesi, drive_pesan = None, ""
-        try:
-            sesi = sesi_drive()
-        except Exception as e:
-            drive_pesan = str(e)
-        unik_c = {}
-        for n in df["nama_customer"]:
-            unik_c.setdefault(kunci_nama(n), n)
-        nama_opsi = sorted(unik_c.values())
+if tab_dokumen is not None:
+    with tab_dokumen:
+        ws_dk = sambung_dokumen()
+        if ws_dk is None:
+            st.info("Mode lokal: arsip dokumen aktif setelah aplikasi terhubung ke Google Sheets dan Google Drive.")
+        else:
+            sesi, drive_pesan = None, ""
+            try:
+                sesi = sesi_drive()
+            except Exception as e:
+                drive_pesan = str(e)
+            unik_c = {}
+            for n in df["nama_customer"]:
+                unik_c.setdefault(kunci_nama(n), n)
+            nama_opsi = sorted(unik_c.values())
 
-        blok_wa()
-        if bisa_ubah:
-            st.subheader("Unggah dokumen")
-            if sesi is None:
-                st.warning(f"Google Drive belum siap: {drive_pesan} Ikuti langkah di PANDUAN_DRIVE.md, lalu Reboot aplikasi.")
-            else:
-                n_d = st.session_state.get("n_dok", 0)
-                berkas_list = st.file_uploader(
-                    f"Pilih file dokumen (PDF, JPG, atau PNG; maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file). "
-                    f"Beberapa file sekaligus (maks. {MAKS_BERKAS_BUKTI}) hanya untuk Bukti Pembayaran.",
-                    type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"dok_file_{n_d}")
-                files = [(b.name, b.getvalue()) for b in (berkas_list or [])]
-                shas = [sha256_hex(isi) for _, isi in files]
-                galat_berkas = galat_unggahan(files) if files else []
-                if not files:
-                    st.caption(f"PDF (maksimal {MAKS_HALAMAN} halaman), JPG, atau PNG; ukuran maksimal {MAKS_MB} MB per file. "
-                               "Isiannya dibaca otomatis dari dokumen, lalu bisa Anda koreksi sebelum disimpan.")
-                elif galat_berkas:
-                    for g in galat_berkas:
-                        st.error(g)
+            blok_wa()
+            if bisa_input:
+                st.subheader("Unggah dokumen")
+                if sesi is None:
+                    st.warning(f"Google Drive belum siap: {drive_pesan} Ikuti langkah di PANDUAN_DRIVE.md, lalu Reboot aplikasi.")
                 else:
-                    banyak = len(files) > 1
-                    tok = sha256_hex("".join(sorted(shas)).encode())[:10]
-                    mode_baca, ai, model_ai = siapkan_ai()
-                    if banyak:
-                        st.caption(f"{len(files)} file digabung menjadi satu Bukti Pembayaran: tanggal diambil dari yang "
-                                   "terlama, nilai dan biaya admin dijumlahkan, data yang berbeda-beda dirinci di keterangan.")
-                    hasil, cache_baca = ambil_hasil(files, tok, None, ai, model_ai, mode_baca, nama_opsi,
-                                                    (f"Membaca {len(files)} file" + (", bisa memakan beberapa menit..." if len(files) > 5 else "..."))
-                                                    if banyak else "Membaca dokumen...")
-                    tampil_status_baca(hasil)
-                    ver = st.session_state.get(f"dok_ver_{tok}", 0)
-                    tk = f"{tok}_{ver}"
-
-                    jenis_aw = BUKTI if banyak else (hasil.get("jenis") if hasil.get("jenis") in JENIS_DOKUMEN else None)
-                    c1, c2 = st.columns(2)
-                    jenis_f = c1.selectbox("Jenis dokumen", JENIS_DOKUMEN, index=_idx(JENIS_DOKUMEN, jenis_aw, None),
-                                           placeholder="Pilih jenis dokumen", disabled=banyak, key=f"dok_j_{tk}")
-                    tgl_aw = date.fromisoformat(hasil["tanggal_dokumen"]) if hasil.get("tanggal_dokumen") else hari_ini()
-                    tgl_f = c2.date_input("Tanggal dokumen", value=tgl_aw, key=f"dok_t_{tk}")
-                    terbaca = hasil.get("nama_customer", "")
-                    cocok, skor = cocokkan_customer(terbaca, nama_opsi) if terbaca else ("", 0.0)
-                    awal_c = cocok if skor >= 0.8 else None
-                    cust_f = st.selectbox("Nama customer", nama_opsi, index=_idx(nama_opsi, awal_c, None),
-                                          accept_new_options=pengguna["peran"] == "admin",
-                                          placeholder="Ketik untuk mencari customer", key=f"dok_c_{tk}")
-                    if terbaca:
-                        st.caption(f"{'Pembayar' if jenis_f == BUKTI else 'Customer'} terbaca di dokumen: {terbaca}"
-                                   + (f" · cocok {int(skor * 100)}% dengan daftar customer, pastikan sudah benar"
-                                      if awal_c and skor < 1 else "")
-                                   + ("" if awal_c else " · tidak ada yang cocok di daftar customer, pilih manual"))
-                    cust_final = (unik_c.get(kunci_nama(cust_f)) or " ".join(str(cust_f).split())) if cust_f else ""
-                    kc_final = kunci_nama(cust_final)
-
-                    bank_f = rek_f = sumber_f = jtrx_f = satuan_f = cara_f = aspal_f = ""
-                    biaya_f, kuantitas_f, kuantitas_ok, harga_f = 0, "", True, ""
-                    if jenis_f == BUKTI:
-                        hb0 = form_bukti(hasil, tk, "Nomor dokumen (untuk bukti pembayaran: ID transaksi, boleh kosong)")
-                        no_f, nilai_f, ref_f, ket_f = hb0["no"], hb0["nilai"], hb0["ref"], hb0["ket"]
-                        bank_f, rek_f, biaya_f, jtrx_f, sumber_f = hb0["bank"], hb0["rek"], hb0["biaya"], hb0["jtrx"], hb0["sumber"]
+                    n_d = st.session_state.get("n_dok", 0)
+                    berkas_list = st.file_uploader(
+                        f"Pilih file dokumen (PDF, JPG, atau PNG; maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file). "
+                        f"Beberapa file sekaligus (maks. {MAKS_BERKAS_BUKTI}) hanya untuk Bukti Pembayaran.",
+                        type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"dok_file_{n_d}")
+                    files = [(b.name, b.getvalue()) for b in (berkas_list or [])]
+                    shas = [sha256_hex(isi) for _, isi in files]
+                    galat_berkas = galat_unggahan(files) if files else []
+                    if not files:
+                        st.caption(f"PDF (maksimal {MAKS_HALAMAN} halaman), JPG, atau PNG; ukuran maksimal {MAKS_MB} MB per file. "
+                                   "Isiannya dibaca otomatis dari dokumen, lalu bisa Anda koreksi sebelum disimpan.")
+                    elif galat_berkas:
+                        for g in galat_berkas:
+                            st.error(g)
                     else:
-                        no_f = st.text_input("Nomor dokumen", value=hasil.get("no_dokumen", ""), key=f"dok_n_{tk}")
-                        d1, d2 = st.columns(2)
-                        nilai_f = d1.number_input("Total nilai PO (Rp), biarkan 0 bila tidak ada" if jenis_f == "PO"
-                                                  else "Nilai (Rp), biarkan 0 bila tidak ada", min_value=0,
-                                                  value=int(hasil.get("nilai") or 0), step=1000, format="%d", key=f"dok_v_{tk}")
-                        ref_f = d2.text_input("Nomor referensi (PO / penawaran / faktur terkait)",
-                                              value=hasil.get("no_referensi", ""), key=f"dok_r_{tk}")
-                        if jenis_f == "PO":
-                            cara_cust = ""
-                            if cust_final:
-                                baris_c = df[df["nama_customer"].map(kunci_nama) == kc_final]
-                                cara_cust = baris_c["cara_bayar"].iloc[0] if not baris_c.empty else ""
-                            cara_aw = hasil.get("cara_bayar") or (cara_cust if cara_cust in CARA_BAYAR_DOK else "")
-                            q1, q2, q3 = st.columns([2, 1, 2])
-                            kuantitas_t = q1.text_input("Kuantitas / tonase PO (contoh 36.000 atau 12,5)",
-                                                        value=fmt_angka_id(hasil.get("kuantitas")), key=f"dok_q_{tk}")
-                            ops = list(dict.fromkeys(OPSI_SATUAN + ([hasil["satuan"]] if hasil.get("satuan") else [])))
-                            satuan_f = q2.selectbox("Satuan", ops, index=_idx(ops, hasil.get("satuan"), None),
-                                                    accept_new_options=True, placeholder="ton, kg, ...",
-                                                    key=f"dok_s_{tk}") or ""
-                            cara_f = q3.selectbox("Cara pembayaran", CARA_BAYAR_DOK, index=_idx(CARA_BAYAR_DOK, cara_aw, None),
-                                                  format_func=lambda c: "CBD (Cash Before Delivery)" if c == "CBD" else c,
-                                                  placeholder="Pilih cara pembayaran",
-                                                  key=f"dok_cb_{tk}_{kc_final}") or ""
-                            if not hasil.get("cara_bayar") and cara_cust in CARA_BAYAR_DOK:
-                                st.caption(f"Cara bayar customer ini di data pelanggan: {cara_cust}.")
-                            opsi_a = list(dict.fromkeys(OPSI_ASPAL + ([hasil["jenis_aspal"]] if hasil.get("jenis_aspal") else [])))
-                            aspal_f = st.selectbox("Jenis aspal", opsi_a, index=_idx(opsi_a, hasil.get("jenis_aspal"), None),
-                                                   accept_new_options=True, placeholder="Ketik atau pilih jenis aspal",
-                                                   key=f"dok_ja_{tk}") or ""
-                            if kuantitas_t.strip():
-                                kuantitas_f = parse_kuantitas(kuantitas_t)
-                                if kuantitas_f is None:
-                                    kuantitas_ok = False
-                                    st.error("Kuantitas tidak terbaca sebagai angka. Contoh: 36.000 atau 12,5.")
-                            harga_t = st.text_input("Harga per kg (Rp, contoh 17.500 atau 17.250,5)",
-                                                    value=fmt_angka_id(hasil.get("harga_per_kg")), key=f"dok_h_{tk}")
-                            if harga_t.strip():
-                                harga_f = parse_kuantitas(harga_t)
-                                if harga_f is None:
-                                    kuantitas_ok = False
-                                    st.error("Harga per kg tidak terbaca sebagai angka. Contoh: 17.500 atau 17.250,5.")
-                            # periksa kewajaran: total nilai kira-kira kuantitas (kg) x harga per kg (+ PPN)
-                            kg_ = kuantitas_f * (1000 if satuan_f == "ton" else 1) if kuantitas_f and satuan_f in ("kg", "ton") else None
-                            if kg_ and harga_f and nilai_f:
-                                dasar_ = kg_ * harga_f
-                                if abs(nilai_f - dasar_) <= 0.01 * nilai_f:
-                                    st.caption(f"Total nilai sesuai kuantitas × harga per kg ({rp(round(dasar_))}, belum termasuk PPN).")
-                                elif any(abs(nilai_f - dasar_ * (1 + t_)) <= 0.01 * nilai_f for t_ in (0.11, 0.12)):
-                                    st.caption(f"Total nilai sesuai kuantitas × harga per kg ditambah PPN ({rp(round(dasar_))} + PPN).")
-                                else:
-                                    st.warning(f"Total nilai {rp(nilai_f)} tidak sama dengan kuantitas × harga per kg ({rp(round(dasar_))}). "
-                                               "Periksa kuantitas, harga per kg, atau total nilai.")
-                            elif kg_ and harga_f and not nilai_f:
-                                st.caption(f"Perkiraan total nilai = kuantitas × harga per kg = {rp(round(kg_ * harga_f))} (belum termasuk PPN).")
-                            elif kg_ and nilai_f and not harga_f:
-                                st.caption(f"Perkiraan harga per kg = total nilai ÷ kuantitas = Rp{fmt_angka_id(round(nilai_f / kg_, 2))} "
-                                           "(bila total belum termasuk PPN).")
-                        ket_f = st.text_area("Keterangan (proyek / lokasi / barang)", value=hasil.get("keterangan", ""),
-                                             height=120, key=f"dok_k_{tk}")
-                    if st.button("Baca ulang sesuai jenis dokumen yang dipilih", key=f"dok_ulang_{tk}"):
-                        if not jenis_f:
-                            st.warning("Pilih jenis dokumen dulu.")
-                        else:
-                            with st.spinner("Membaca ulang..."):
-                                try:
-                                    cache_baca[tok] = baca_banyak(files, jenis_f, ai, model_ai, mode_baca, nama_opsi)
-                                except Exception as e:
-                                    cache_baca[tok] = {"_error": str(e)[:300]}
-                            st.session_state[f"dok_ver_{tok}"] = ver + 1  # isian dimuat ulang dari hasil baru
-                            st.rerun()
+                        banyak = len(files) > 1
+                        tok = sha256_hex("".join(sorted(shas)).encode())[:10]
+                        mode_baca, ai, model_ai = siapkan_ai()
+                        if banyak:
+                            st.caption(f"{len(files)} file digabung menjadi satu Bukti Pembayaran: tanggal diambil dari yang "
+                                       "terlama, nilai dan biaya admin dijumlahkan, data yang berbeda-beda dirinci di keterangan.")
+                        hasil, cache_baca = ambil_hasil(files, tok, None, ai, model_ai, mode_baca, nama_opsi,
+                                                        (f"Membaca {len(files)} file" + (", bisa memakan beberapa menit..." if len(files) > 5 else "..."))
+                                                        if banyak else "Membaca dokumen...")
+                        tampil_status_baca(hasil)
+                        ver = st.session_state.get(f"dok_ver_{tok}", 0)
+                        tk = f"{tok}_{ver}"
 
-                    # --- PO dengan cara bayar Tunai / CBD: bukti pembayaran boleh dilampirkan sekaligus
-                    files_b, hb, galat_b, shas_b = [], None, [], []
-                    if jenis_f == "PO" and cara_f in ("Tunai", "CBD"):
-                        st.markdown("**Bukti pembayaran (opsional)**")
-                        st.caption(f"Cara pembayaran {cara_f}: bukti pembayarannya bisa langsung diunggah di sini "
-                                   "(boleh beberapa file). Disimpan sebagai Bukti Pembayaran dengan referensi nomor PO ini.")
-                        berkas_b = st.file_uploader("Unggah bukti pembayaran (PDF, JPG, atau PNG)",
-                                                    type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True,
-                                                    key=f"dok_bukti_{n_d}")
-                        files_b = [(b.name, b.getvalue()) for b in (berkas_b or [])]
-                        shas_b = [sha256_hex(isi) for _, isi in files_b]
-                        galat_b = galat_unggahan(files_b) if files_b else []
-                        if files_b and galat_b:
-                            for g in galat_b:
-                                st.error(g)
-                        elif files_b:
-                            tok_b = sha256_hex("".join(sorted(shas_b)).encode())[:10]
-                            hasil_b, cache_b = ambil_hasil(files_b, tok_b, BUKTI, ai, model_ai, mode_baca, nama_opsi,
-                                                           f"Membaca {len(files_b)} bukti pembayaran...")
-                            tampil_status_baca(hasil_b)
-                            ver_b = st.session_state.get(f"dok_verb_{tok_b}", 0)
-                            tkb = f"{tok_b}_{ver_b}"
-                            pembayar = hasil_b.get("nama_customer", "")
-                            if pembayar and cust_final and cocokkan_customer(pembayar, [cust_final])[1] < 0.8:
-                                st.warning(f"Pembayar di bukti ({pembayar}) tampak berbeda dari customer PO ({cust_final}). "
-                                           "Pastikan bukti ini milik PO ini.")
-                            hb = form_bukti(hasil_b, tkb, "ID transaksi bukti pembayaran (boleh kosong bila tidak terbaca)",
-                                            tampil_ref=False, dengan_tanggal=True)
-                            if nilai_f and hb["nilai"]:
-                                st.caption(f"Nilai PO {rp(nilai_f)} · bukti pembayaran {rp(hb['nilai'])}"
-                                           + (" · lunas" if hb["nilai"] >= nilai_f else f" · kurang {rp(nilai_f - hb['nilai'])}"))
-                            if st.button("Baca ulang bukti pembayaran", key=f"dok_ulangb_{tkb}"):
+                        jenis_aw = BUKTI if banyak else (hasil.get("jenis") if hasil.get("jenis") in JENIS_DOKUMEN else None)
+                        c1, c2 = st.columns(2)
+                        jenis_f = c1.selectbox("Jenis dokumen", JENIS_DOKUMEN, index=_idx(JENIS_DOKUMEN, jenis_aw, None),
+                                               placeholder="Pilih jenis dokumen", disabled=banyak, key=f"dok_j_{tk}")
+                        tgl_aw = date.fromisoformat(hasil["tanggal_dokumen"]) if hasil.get("tanggal_dokumen") else hari_ini()
+                        tgl_f = c2.date_input("Tanggal dokumen", value=tgl_aw, key=f"dok_t_{tk}")
+                        terbaca = hasil.get("nama_customer", "")
+                        cocok, skor = cocokkan_customer(terbaca, nama_opsi) if terbaca else ("", 0.0)
+                        awal_c = cocok if skor >= 0.8 else None
+                        cust_f = st.selectbox("Nama customer", nama_opsi, index=_idx(nama_opsi, awal_c, None),
+                                              accept_new_options=pengguna["peran"] == "admin",
+                                              placeholder="Ketik untuk mencari customer", key=f"dok_c_{tk}")
+                        if terbaca:
+                            st.caption(f"{'Pembayar' if jenis_f == BUKTI else 'Customer'} terbaca di dokumen: {terbaca}"
+                                       + (f" · cocok {int(skor * 100)}% dengan daftar customer, pastikan sudah benar"
+                                          if awal_c and skor < 1 else "")
+                                       + ("" if awal_c else " · tidak ada yang cocok di daftar customer, pilih manual"))
+                        cust_final = (unik_c.get(kunci_nama(cust_f)) or " ".join(str(cust_f).split())) if cust_f else ""
+                        kc_final = kunci_nama(cust_final)
+
+                        bank_f = rek_f = sumber_f = jtrx_f = satuan_f = cara_f = aspal_f = ""
+                        biaya_f, kuantitas_f, kuantitas_ok, harga_f = 0, "", True, ""
+                        if jenis_f == BUKTI:
+                            hb0 = form_bukti(hasil, tk, "Nomor dokumen (untuk bukti pembayaran: ID transaksi, boleh kosong)")
+                            no_f, nilai_f, ref_f, ket_f = hb0["no"], hb0["nilai"], hb0["ref"], hb0["ket"]
+                            bank_f, rek_f, biaya_f, jtrx_f, sumber_f = hb0["bank"], hb0["rek"], hb0["biaya"], hb0["jtrx"], hb0["sumber"]
+                        else:
+                            no_f = st.text_input("Nomor dokumen", value=hasil.get("no_dokumen", ""), key=f"dok_n_{tk}")
+                            d1, d2 = st.columns(2)
+                            nilai_f = d1.number_input("Total nilai PO (Rp), biarkan 0 bila tidak ada" if jenis_f == "PO"
+                                                      else "Nilai (Rp), biarkan 0 bila tidak ada", min_value=0,
+                                                      value=int(hasil.get("nilai") or 0), step=1000, format="%d", key=f"dok_v_{tk}")
+                            ref_f = d2.text_input("Nomor referensi (PO / penawaran / faktur terkait)",
+                                                  value=hasil.get("no_referensi", ""), key=f"dok_r_{tk}")
+                            if jenis_f == "PO":
+                                cara_cust = ""
+                                if cust_final:
+                                    baris_c = df[df["nama_customer"].map(kunci_nama) == kc_final]
+                                    cara_cust = baris_c["cara_bayar"].iloc[0] if not baris_c.empty else ""
+                                cara_aw = hasil.get("cara_bayar") or (cara_cust if cara_cust in CARA_BAYAR_DOK else "")
+                                q1, q2, q3 = st.columns([2, 1, 2])
+                                kuantitas_t = q1.text_input("Kuantitas / tonase PO (contoh 36.000 atau 12,5)",
+                                                            value=fmt_angka_id(hasil.get("kuantitas")), key=f"dok_q_{tk}")
+                                ops = list(dict.fromkeys(OPSI_SATUAN + ([hasil["satuan"]] if hasil.get("satuan") else [])))
+                                satuan_f = q2.selectbox("Satuan", ops, index=_idx(ops, hasil.get("satuan"), None),
+                                                        accept_new_options=True, placeholder="ton, kg, ...",
+                                                        key=f"dok_s_{tk}") or ""
+                                cara_f = q3.selectbox("Cara pembayaran", CARA_BAYAR_DOK, index=_idx(CARA_BAYAR_DOK, cara_aw, None),
+                                                      format_func=lambda c: "CBD (Cash Before Delivery)" if c == "CBD" else c,
+                                                      placeholder="Pilih cara pembayaran",
+                                                      key=f"dok_cb_{tk}_{kc_final}") or ""
+                                if not hasil.get("cara_bayar") and cara_cust in CARA_BAYAR_DOK:
+                                    st.caption(f"Cara bayar customer ini di data pelanggan: {cara_cust}.")
+                                opsi_a = list(dict.fromkeys(OPSI_ASPAL + ([hasil["jenis_aspal"]] if hasil.get("jenis_aspal") else [])))
+                                aspal_f = st.selectbox("Jenis aspal", opsi_a, index=_idx(opsi_a, hasil.get("jenis_aspal"), None),
+                                                       accept_new_options=True, placeholder="Ketik atau pilih jenis aspal",
+                                                       key=f"dok_ja_{tk}") or ""
+                                if kuantitas_t.strip():
+                                    kuantitas_f = parse_kuantitas(kuantitas_t)
+                                    if kuantitas_f is None:
+                                        kuantitas_ok = False
+                                        st.error("Kuantitas tidak terbaca sebagai angka. Contoh: 36.000 atau 12,5.")
+                                harga_t = st.text_input("Harga per kg (Rp, contoh 17.500 atau 17.250,5)",
+                                                        value=fmt_angka_id(hasil.get("harga_per_kg")), key=f"dok_h_{tk}")
+                                if harga_t.strip():
+                                    harga_f = parse_kuantitas(harga_t)
+                                    if harga_f is None:
+                                        kuantitas_ok = False
+                                        st.error("Harga per kg tidak terbaca sebagai angka. Contoh: 17.500 atau 17.250,5.")
+                                # periksa kewajaran: total nilai kira-kira kuantitas (kg) x harga per kg (+ PPN)
+                                kg_ = kuantitas_f * (1000 if satuan_f == "ton" else 1) if kuantitas_f and satuan_f in ("kg", "ton") else None
+                                if kg_ and harga_f and nilai_f:
+                                    dasar_ = kg_ * harga_f
+                                    if abs(nilai_f - dasar_) <= 0.01 * nilai_f:
+                                        st.caption(f"Total nilai sesuai kuantitas × harga per kg ({rp(round(dasar_))}, belum termasuk PPN).")
+                                    elif any(abs(nilai_f - dasar_ * (1 + t_)) <= 0.01 * nilai_f for t_ in (0.11, 0.12)):
+                                        st.caption(f"Total nilai sesuai kuantitas × harga per kg ditambah PPN ({rp(round(dasar_))} + PPN).")
+                                    else:
+                                        st.warning(f"Total nilai {rp(nilai_f)} tidak sama dengan kuantitas × harga per kg ({rp(round(dasar_))}). "
+                                                   "Periksa kuantitas, harga per kg, atau total nilai.")
+                                elif kg_ and harga_f and not nilai_f:
+                                    st.caption(f"Perkiraan total nilai = kuantitas × harga per kg = {rp(round(kg_ * harga_f))} (belum termasuk PPN).")
+                                elif kg_ and nilai_f and not harga_f:
+                                    st.caption(f"Perkiraan harga per kg = total nilai ÷ kuantitas = Rp{fmt_angka_id(round(nilai_f / kg_, 2))} "
+                                               "(bila total belum termasuk PPN).")
+                            ket_f = st.text_area("Keterangan (proyek / lokasi / barang)", value=hasil.get("keterangan", ""),
+                                                 height=120, key=f"dok_k_{tk}")
+                        if st.button("Baca ulang sesuai jenis dokumen yang dipilih", key=f"dok_ulang_{tk}"):
+                            if not jenis_f:
+                                st.warning("Pilih jenis dokumen dulu.")
+                            else:
                                 with st.spinner("Membaca ulang..."):
                                     try:
-                                        cache_b[tok_b] = baca_banyak(files_b, BUKTI, ai, model_ai, mode_baca, nama_opsi)
+                                        cache_baca[tok] = baca_banyak(files, jenis_f, ai, model_ai, mode_baca, nama_opsi)
                                     except Exception as e:
-                                        cache_b[tok_b] = {"_error": str(e)[:300]}
-                                st.session_state[f"dok_verb_{tok_b}"] = ver_b + 1
+                                        cache_baca[tok] = {"_error": str(e)[:300]}
+                                st.session_state[f"dok_ver_{tok}"] = ver + 1  # isian dimuat ulang dari hasil baru
                                 st.rerun()
 
-                    # --- kirim WhatsApp ke staf admin (minta dibuatkan Surat Perintah Kirim)
-                    kirim_wa, nomor_wa, label_wa = False, "", ""
-                    if jenis_f in ("PO", BUKTI):
-                        kirim_wa = st.checkbox("Kirim WhatsApp ke staf admin untuk pembuatan Surat Perintah Kirim", value=True,
-                                               key=f"dok_wa_{tk}")
-                        if kirim_wa:
-                            st.caption("Setelah tersimpan muncul tombol WhatsApp berisi data dan tautan unduh file. Tautan dibuat "
-                                       "bisa dibuka siapa saja yang memegang link (tanpa login Google); bisa dicabut kapan saja "
-                                       "dari Daftar dokumen.")
-                            nomor_wa, label_wa = pilih_penerima_wa(tk)
-                    siap, lanjut = bool(jenis_f and cust_final and (no_f.strip() or jenis_f == BUKTI)), False
-                    if siap and not kuantitas_ok:
-                        siap = False
-                    if siap and kirim_wa and not nomor_wa:
-                        siap = False
-                        st.caption("Pilih nomor WhatsApp tujuan, atau hilangkan centang Kirim WhatsApp.")
-                    if siap and files_b and galat_b:
-                        siap = False
-                    if siap:
-                        nm = nama_file_dokumen(jenis_f, tgl_f.isoformat(), no_f, cust_final,
-                                               files[0][0].rsplit(".", 1)[-1], 1, len(files))
-                        st.caption("Akan disimpan di: folder utama / " + " / ".join(jalur_folder(jenis_f, cust_final))
-                                   + " / " + nm + (f" (dan {len(files) - 1} file lain)" if banyak else "")
-                                   + (f" · bukti pembayaran ({len(files_b)} file) ke folder {BUKTI} / {cust_final}" if hb else ""))
-                        baris_dok = muat_dokumen().to_dict("records")
-                        semua_sha = shas + shas_b
-                        dup_file = next((d_ for s_ in semua_sha for d_ in [cari_duplikat(baris_dok, s_, jenis_f, cust_final, "")]
-                                         if d_ and d_[0] == "file"), None)
-                        dup_no = cari_duplikat(baris_dok, "", jenis_f, cust_final, no_f)
-                        lanjut = True
-                        if dup_file:
-                            st.error(f"Ada file yang sudah pernah diunggah ({dup_file[1]['jenis']} {dup_file[1]['no_dokumen']}, "
-                                     f"{dup_file[1]['nama_customer']}). Hapus file itu dari daftar unggahan.")
-                            lanjut = False
-                        elif dup_no:
-                            st.warning(f"Sudah ada {jenis_f} dengan nomor yang sama untuk customer ini "
-                                       f"(diunggah {dup_no[1]['diunggah_pada'][:10]} oleh {dup_no[1]['diunggah_oleh']}).")
-                            lanjut = st.checkbox("Tetap simpan sebagai dokumen baru", key=f"dok_dup_{tk}")
-                    else:
-                        st.caption("Lengkapi jenis dokumen dan nama customer" + ("" if jenis_f == BUKTI else ", serta nomor dokumen")
-                                   + " untuk menyimpan.")
-                    if st.button("Simpan ke Google Drive", type="primary", disabled=not (siap and lanjut),
-                                 key=f"dok_simpan_{tk}"):
-                        tersimpan_b, folder_b = [], ""
-                        try:
-                            with st.spinner("Menyimpan ke Google Drive..."):
-                                tersimpan, folder = simpan_ke_drive(sesi, files, jenis_f, tgl_f.isoformat(),
-                                                                    no_f.strip() or "-", cust_final)
-                                if hb is not None and files_b:
-                                    try:
-                                        tersimpan_b, folder_b = simpan_ke_drive(sesi, files_b, BUKTI, hb["tgl"].isoformat(),
-                                                                                hb["no"].strip() or "-", cust_final)
-                                    except Exception:
-                                        batalkan_unggahan(sesi, tersimpan)  # PO dan bukti disimpan bersama atau tidak sama sekali
-                                        raise
-                        except Exception as e:
-                            st.error((str(e) if isinstance(e, drive_io.DriveError) else f"Gagal menyimpan ke Drive: {e}")
-                                     + " Tidak ada file yang tersimpan.")
+                        # --- PO dengan cara bayar Tunai / CBD: bukti pembayaran boleh dilampirkan sekaligus
+                        files_b, hb, galat_b, shas_b = [], None, [], []
+                        if jenis_f == "PO" and cara_f in ("Tunai", "CBD"):
+                            st.markdown("**Bukti pembayaran (opsional)**")
+                            st.caption(f"Cara pembayaran {cara_f}: bukti pembayarannya bisa langsung diunggah di sini "
+                                       "(boleh beberapa file). Disimpan sebagai Bukti Pembayaran dengan referensi nomor PO ini.")
+                            berkas_b = st.file_uploader("Unggah bukti pembayaran (PDF, JPG, atau PNG)",
+                                                        type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True,
+                                                        key=f"dok_bukti_{n_d}")
+                            files_b = [(b.name, b.getvalue()) for b in (berkas_b or [])]
+                            shas_b = [sha256_hex(isi) for _, isi in files_b]
+                            galat_b = galat_unggahan(files_b) if files_b else []
+                            if files_b and galat_b:
+                                for g in galat_b:
+                                    st.error(g)
+                            elif files_b:
+                                tok_b = sha256_hex("".join(sorted(shas_b)).encode())[:10]
+                                hasil_b, cache_b = ambil_hasil(files_b, tok_b, BUKTI, ai, model_ai, mode_baca, nama_opsi,
+                                                               f"Membaca {len(files_b)} bukti pembayaran...")
+                                tampil_status_baca(hasil_b)
+                                ver_b = st.session_state.get(f"dok_verb_{tok_b}", 0)
+                                tkb = f"{tok_b}_{ver_b}"
+                                pembayar = hasil_b.get("nama_customer", "")
+                                if pembayar and cust_final and cocokkan_customer(pembayar, [cust_final])[1] < 0.8:
+                                    st.warning(f"Pembayar di bukti ({pembayar}) tampak berbeda dari customer PO ({cust_final}). "
+                                               "Pastikan bukti ini milik PO ini.")
+                                hb = form_bukti(hasil_b, tkb, "ID transaksi bukti pembayaran (boleh kosong bila tidak terbaca)",
+                                                tampil_ref=False, dengan_tanggal=True)
+                                if nilai_f and hb["nilai"]:
+                                    st.caption(f"Nilai PO {rp(nilai_f)} · bukti pembayaran {rp(hb['nilai'])}"
+                                               + (" · lunas" if hb["nilai"] >= nilai_f else f" · kurang {rp(nilai_f - hb['nilai'])}"))
+                                if st.button("Baca ulang bukti pembayaran", key=f"dok_ulangb_{tkb}"):
+                                    with st.spinner("Membaca ulang..."):
+                                        try:
+                                            cache_b[tok_b] = baca_banyak(files_b, BUKTI, ai, model_ai, mode_baca, nama_opsi)
+                                        except Exception as e:
+                                            cache_b[tok_b] = {"_error": str(e)[:300]}
+                                    st.session_state[f"dok_verb_{tok_b}"] = ver_b + 1
+                                    st.rerun()
+
+                        # --- kirim WhatsApp ke staf admin (minta dibuatkan Surat Perintah Kirim)
+                        kirim_wa, nomor_wa, label_wa = False, "", ""
+                        if jenis_f in ("PO", BUKTI):
+                            kirim_wa = st.checkbox("Kirim WhatsApp ke staf admin untuk pembuatan Surat Perintah Kirim", value=True,
+                                                   key=f"dok_wa_{tk}")
+                            if kirim_wa:
+                                st.caption("Setelah tersimpan muncul tombol WhatsApp berisi data dan tautan unduh file. Tautan dibuat "
+                                           "bisa dibuka siapa saja yang memegang link (tanpa login Google); bisa dicabut kapan saja "
+                                           "dari Daftar dokumen.")
+                                nomor_wa, label_wa = pilih_penerima_wa(tk)
+                        siap, lanjut = bool(jenis_f and cust_final and (no_f.strip() or jenis_f == BUKTI)), False
+                        if siap and not kuantitas_ok:
+                            siap = False
+                        if siap and kirim_wa and not nomor_wa:
+                            siap = False
+                            st.caption("Pilih nomor WhatsApp tujuan, atau hilangkan centang Kirim WhatsApp.")
+                        if siap and files_b and galat_b:
+                            siap = False
+                        if siap:
+                            nm = nama_file_dokumen(jenis_f, tgl_f.isoformat(), no_f, cust_final,
+                                                   files[0][0].rsplit(".", 1)[-1], 1, len(files))
+                            st.caption("Akan disimpan di: folder utama / " + " / ".join(jalur_folder(jenis_f, cust_final))
+                                       + " / " + nm + (f" (dan {len(files) - 1} file lain)" if banyak else "")
+                                       + (f" · bukti pembayaran ({len(files_b)} file) ke folder {BUKTI} / {cust_final}" if hb else ""))
+                            baris_dok = muat_dokumen().to_dict("records")
+                            semua_sha = shas + shas_b
+                            dup_file = next((d_ for s_ in semua_sha for d_ in [cari_duplikat(baris_dok, s_, jenis_f, cust_final, "")]
+                                             if d_ and d_[0] == "file"), None)
+                            dup_no = cari_duplikat(baris_dok, "", jenis_f, cust_final, no_f)
+                            lanjut = True
+                            if dup_file:
+                                st.error(f"Ada file yang sudah pernah diunggah ({dup_file[1]['jenis']} {dup_file[1]['no_dokumen']}, "
+                                         f"{dup_file[1]['nama_customer']}). Hapus file itu dari daftar unggahan.")
+                                lanjut = False
+                            elif dup_no:
+                                st.warning(f"Sudah ada {jenis_f} dengan nomor yang sama untuk customer ini "
+                                           f"(diunggah {dup_no[1]['diunggah_pada'][:10]} oleh {dup_no[1]['diunggah_oleh']}).")
+                                lanjut = st.checkbox("Tetap simpan sebagai dokumen baru", key=f"dok_dup_{tk}")
                         else:
+                            st.caption("Lengkapi jenis dokumen dan nama customer" + ("" if jenis_f == BUKTI else ", serta nomor dokumen")
+                                       + " untuk menyimpan.")
+                        if st.button("Simpan ke Google Drive", type="primary", disabled=not (siap and lanjut),
+                                     key=f"dok_simpan_{tk}"):
+                            tersimpan_b, folder_b = [], ""
                             try:
-                                id_utama = catat_dokumen(ws_dk, dasar_dokumen(jenis_f, cust_final, no_f.strip() or "-", tgl_f.isoformat(),
-                                                                              nilai_f, ref_f, ket_f, kuantitas_f, satuan_f, cara_f,
-                                                                              bank_f, rek_f, biaya_f, sumber_f, jtrx_f, aspal_f, harga_f or ""),
-                                                         tersimpan, folder)
+                                with st.spinner("Menyimpan ke Google Drive..."):
+                                    tersimpan, folder = simpan_ke_drive(sesi, files, jenis_f, tgl_f.isoformat(),
+                                                                        no_f.strip() or "-", cust_final)
+                                    if hb is not None and files_b:
+                                        try:
+                                            tersimpan_b, folder_b = simpan_ke_drive(sesi, files_b, BUKTI, hb["tgl"].isoformat(),
+                                                                                    hb["no"].strip() or "-", cust_final)
+                                        except Exception:
+                                            batalkan_unggahan(sesi, tersimpan)  # PO dan bukti disimpan bersama atau tidak sama sekali
+                                            raise
                             except Exception as e:
-                                batalkan_dok = "File sudah tersimpan di Google Drive (" + ", ".join(b_["drive_url"] for b_ in tersimpan)
-                                st.warning(f"{batalkan_dok}), tetapi gagal dicatat di daftar: {e}")
+                                st.error((str(e) if isinstance(e, drive_io.DriveError) else f"Gagal menyimpan ke Drive: {e}")
+                                         + " Tidak ada file yang tersimpan.")
                             else:
-                                pesan = (f"Tersimpan: {jenis_f} {no_f.strip() or '-'} ({cust_final}), {len(files)} file, di {folder}.")
-                                id_bukti = None
-                                if tersimpan_b:
-                                    try:
-                                        id_bukti = catat_dokumen(ws_dk, dasar_dokumen(
-                                            BUKTI, cust_final, hb["no"].strip() or "-", hb["tgl"].isoformat(), hb["nilai"],
-                                            no_f.strip(), hb["ket"], bank=hb["bank"], rek=hb["rek"], biaya=hb["biaya"],
-                                            sumber=hb["sumber"], jtrx=hb["jtrx"]), tersimpan_b, folder_b)
-                                        pesan += f" Bukti pembayaran ({len(tersimpan_b)} file) juga tersimpan."
-                                    except Exception as e:
-                                        pesan += (" PERHATIAN: bukti pembayaran sudah di Google Drive ("
-                                                  + ", ".join(b_["drive_url"] for b_ in tersimpan_b)
-                                                  + f") tetapi gagal dicatat di daftar: {e}")
-                                if kirim_wa and nomor_wa:
-                                    info_utama = {"nama_customer": cust_final, "no_dokumen": no_f.strip() or "-",
-                                                  "tanggal_dokumen": tgl_f.isoformat(), "jenis_aspal": aspal_f,
-                                                  "kuantitas": kuantitas_f, "satuan": satuan_f, "cara_bayar": cara_f,
-                                                  "harga_per_kg": harga_f or "",
-                                                  "nilai": int(nilai_f) if nilai_f else "", "keterangan": ket_f}
-                                    if jenis_f == "PO":
-                                        po_wa = (id_utama, info_utama, tersimpan)
-                                        bukti_wa = ([(id_bukti, {"nama_customer": cust_final, "tanggal_dokumen": hb["tgl"].isoformat(),
-                                                                 "nilai": int(hb["nilai"]) if hb["nilai"] else "",
-                                                                 "bank_tujuan": hb["bank"], "no_rekening_tujuan": hb["rek"]},
-                                                     tersimpan_b)] if tersimpan_b else [])
-                                        ref_wa = ""
-                                    else:  # bukti pembayaran berdiri sendiri; cari PO yang dirujuk di arsip
-                                        po_baris = [r_ for r_ in baris_dok if r_["jenis"] == "PO" and ref_f.strip()
-                                                    and r_["no_dokumen"].lower() == ref_f.strip().lower()
-                                                    and kunci_nama(r_["nama_customer"]) == kc_final]
-                                        po_wa = (po_baris[0]["id"], _info_po(po_baris[0]), daftar_berkas(po_baris[0])) if po_baris else None
-                                        bukti_wa = [(id_utama, {"nama_customer": cust_final, "tanggal_dokumen": tgl_f.isoformat(),
-                                                                "nilai": int(nilai_f) if nilai_f else "", "bank_tujuan": bank_f,
-                                                                "no_rekening_tujuan": rek_f}, tersimpan)]
-                                        ref_wa = ref_f.strip()
-                                    st.session_state["wa_spk"] = bagikan_dan_siapkan_wa(sesi, ws_dk, po_wa, bukti_wa, nomor_wa,
-                                                                                       label_wa, ref_wa)
-                                muat_dokumen.clear()
-                                cache_baca.pop(tok, None)
-                                st.session_state["n_dok"] = n_d + 1
-                                st.session_state["pesan"] = pesan
-                                st.rerun()
+                                try:
+                                    id_utama = catat_dokumen(ws_dk, dasar_dokumen(jenis_f, cust_final, no_f.strip() or "-", tgl_f.isoformat(),
+                                                                                  nilai_f, ref_f, ket_f, kuantitas_f, satuan_f, cara_f,
+                                                                                  bank_f, rek_f, biaya_f, sumber_f, jtrx_f, aspal_f, harga_f or ""),
+                                                             tersimpan, folder)
+                                except Exception as e:
+                                    batalkan_dok = "File sudah tersimpan di Google Drive (" + ", ".join(b_["drive_url"] for b_ in tersimpan)
+                                    st.warning(f"{batalkan_dok}), tetapi gagal dicatat di daftar: {e}")
+                                else:
+                                    pesan = (f"Tersimpan: {jenis_f} {no_f.strip() or '-'} ({cust_final}), {len(files)} file, di {folder}.")
+                                    id_bukti = None
+                                    if tersimpan_b:
+                                        try:
+                                            id_bukti = catat_dokumen(ws_dk, dasar_dokumen(
+                                                BUKTI, cust_final, hb["no"].strip() or "-", hb["tgl"].isoformat(), hb["nilai"],
+                                                no_f.strip(), hb["ket"], bank=hb["bank"], rek=hb["rek"], biaya=hb["biaya"],
+                                                sumber=hb["sumber"], jtrx=hb["jtrx"]), tersimpan_b, folder_b)
+                                            pesan += f" Bukti pembayaran ({len(tersimpan_b)} file) juga tersimpan."
+                                        except Exception as e:
+                                            pesan += (" PERHATIAN: bukti pembayaran sudah di Google Drive ("
+                                                      + ", ".join(b_["drive_url"] for b_ in tersimpan_b)
+                                                      + f") tetapi gagal dicatat di daftar: {e}")
+                                    if kirim_wa and nomor_wa:
+                                        info_utama = {"nama_customer": cust_final, "no_dokumen": no_f.strip() or "-",
+                                                      "tanggal_dokumen": tgl_f.isoformat(), "jenis_aspal": aspal_f,
+                                                      "kuantitas": kuantitas_f, "satuan": satuan_f, "cara_bayar": cara_f,
+                                                      "harga_per_kg": harga_f or "",
+                                                      "nilai": int(nilai_f) if nilai_f else "", "keterangan": ket_f}
+                                        if jenis_f == "PO":
+                                            po_wa = (id_utama, info_utama, tersimpan)
+                                            bukti_wa = ([(id_bukti, {"nama_customer": cust_final, "tanggal_dokumen": hb["tgl"].isoformat(),
+                                                                     "nilai": int(hb["nilai"]) if hb["nilai"] else "",
+                                                                     "bank_tujuan": hb["bank"], "no_rekening_tujuan": hb["rek"]},
+                                                         tersimpan_b)] if tersimpan_b else [])
+                                            ref_wa = ""
+                                        else:  # bukti pembayaran berdiri sendiri; cari PO yang dirujuk di arsip
+                                            po_baris = [r_ for r_ in baris_dok if r_["jenis"] == "PO" and ref_f.strip()
+                                                        and r_["no_dokumen"].lower() == ref_f.strip().lower()
+                                                        and kunci_nama(r_["nama_customer"]) == kc_final]
+                                            po_wa = (po_baris[0]["id"], _info_po(po_baris[0]), daftar_berkas(po_baris[0])) if po_baris else None
+                                            bukti_wa = [(id_utama, {"nama_customer": cust_final, "tanggal_dokumen": tgl_f.isoformat(),
+                                                                    "nilai": int(nilai_f) if nilai_f else "", "bank_tujuan": bank_f,
+                                                                    "no_rekening_tujuan": rek_f}, tersimpan)]
+                                            ref_wa = ref_f.strip()
+                                        st.session_state["wa_spk"] = bagikan_dan_siapkan_wa(sesi, ws_dk, po_wa, bukti_wa, nomor_wa,
+                                                                                           label_wa, ref_wa)
+                                    muat_dokumen.clear()
+                                    cache_baca.pop(tok, None)
+                                    st.session_state["n_dok"] = n_d + 1
+                                    st.session_state["pesan"] = pesan
+                                    st.rerun()
 
-        st.subheader("Daftar dokumen")
-        dk = muat_dokumen()
-        if pengguna["peran"] != "admin":  # hanya dokumen customer yang boleh dilihat akun ini
-            dk = dk[dk["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
-        g1, g2 = st.columns([2, 3])
-        pilih_j = g1.multiselect("Jenis", JENIS_DOKUMEN, key="dok_filter_jenis")
-        cari_d = g2.text_input("Cari (customer, nomor, referensi, keterangan)", key="dok_cari")
-        v = dk
-        if pilih_j:
-            v = v[v["jenis"].isin(pilih_j)]
-        if cari_d.strip():
-            gabung = (v["nama_customer"] + " " + v["no_dokumen"] + " " + v["no_referensi"] + " " + v["keterangan"]).str.lower()
-            v = v[gabung.str.contains(cari_d.strip().lower(), regex=False)]
-        v = v.sort_values("tanggal_dokumen", ascending=False).reset_index(drop=True)
-        if v.empty:
-            st.caption("Belum ada dokumen yang cocok.")
-        else:
-            st.caption(f"{len(v)} dokumen. Klik satu baris untuk membuka.")
-            tampil = v[["tanggal_dokumen", "jenis", "nama_customer", "no_dokumen"]].assign(
-                nilai=pd.to_numeric(v["nilai"], errors="coerce"),
-                jenis_aspal=v["jenis_aspal"], harga_per_kg=[fmt_angka_id(h) for h in v["harga_per_kg"]],
-                kuantitas=[fmt_kuantitas(k, s) for k, s in zip(v["kuantitas"], v["satuan"])],
-                cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], diunggah_oleh=v["diunggah_oleh"])
-            sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
-                                 selection_mode="single-row", key="tabel_dokumen",
-                                 column_config={"nilai": st.column_config.NumberColumn("Nilai", format="Rp %d")})
-            if sel_d.selection.rows:
-                bd_ = v.iloc[sel_d.selection.rows[0]]
-                st.divider()
-                st.markdown(f"**{bd_['jenis']} · {bd_['no_dokumen']}**")
-                st.caption(ringkas_dokumen(bd_) + f" · diunggah {bd_['diunggah_pada'][:10]} oleh {bd_['diunggah_oleh']}"
-                           + (f" · diubah {bd_['diubah_pada'][:10]} oleh {bd_['diubah_oleh']}" if bd_["diubah_oleh"] else ""))
-                rinci = rincian_dokumen(bd_)
-                if rinci:
-                    st.markdown("  \n".join(rinci))
-                if bd_["keterangan"]:
-                    st.text(bd_["keterangan"])
-                # dokumen terkait: yang merujuk nomor ini, atau yang nomornya dirujuk dokumen ini
-                lain = dk[(dk["kunci"] == bd_["kunci"]) & (dk["id"] != bd_["id"])]
-                no_ini, ref_ini = str(bd_["no_dokumen"]).lower(), str(bd_["no_referensi"]).lower()
-                terkait = lain[((lain["no_referensi"].str.lower() == no_ini) & (no_ini not in ("", "-")))
-                               | ((lain["no_dokumen"].str.lower() == ref_ini) & (ref_ini != ""))]
-                if not terkait.empty:
-                    st.caption("Dokumen terkait: " + "; ".join(f"{r_['jenis']} {r_['no_dokumen']} ({r_['tanggal_dokumen']})"
-                                                               for _, r_ in terkait.iterrows()))
-                    if bd_["jenis"] == "PO":
-                        bayar = pd.to_numeric(terkait[terkait["jenis"] == BUKTI]["nilai"], errors="coerce").fillna(0).sum()
-                        if bayar:
-                            st.caption(f"Bukti pembayaran terkait: total {rp(int(bayar))}"
-                                       + (f" dari nilai PO {rp(bd_['nilai'])}" if str(bd_["nilai"]).isdigit() else ""))
-                tombol_unduh_dokumen(bd_, "tab")
-                if bd_["tautan_publik"] == "ya":
-                    st.caption("Tautan unduh file ini aktif: bisa dibuka siapa saja yang memegang link.")
-                if bisa_ubah and bd_["jenis"] in ("PO", BUKTI) and sesi is not None:
-                    with st.expander("Kirim ke WhatsApp (minta Surat Perintah Kirim)"):
-                        nomor_k, label_k = pilih_penerima_wa(f"kartu{bd_['id']}")
-                        if st.button("Siapkan pesan WhatsApp", disabled=not nomor_k, key=f"wa_kartu_{bd_['id']}"):
-                            po_k, bukti_k, ref_k = data_wa_dari_baris(bd_, dk)
-                            st.session_state["wa_spk"] = bagikan_dan_siapkan_wa(sesi, ws_dk, po_k, bukti_k, nomor_k, label_k, ref_k)
+            st.subheader("Daftar dokumen")
+            dk = muat_dokumen()
+            if pengguna["peran"] != "admin":  # hanya dokumen customer yang boleh dilihat akun ini
+                dk = dk[dk["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+            g1, g2 = st.columns([2, 3])
+            pilih_j = g1.multiselect("Jenis", JENIS_DOKUMEN, key="dok_filter_jenis")
+            cari_d = g2.text_input("Cari (customer, nomor, referensi, keterangan)", key="dok_cari")
+            v = dk
+            if pilih_j:
+                v = v[v["jenis"].isin(pilih_j)]
+            if cari_d.strip():
+                gabung = (v["nama_customer"] + " " + v["no_dokumen"] + " " + v["no_referensi"] + " " + v["keterangan"]).str.lower()
+                v = v[gabung.str.contains(cari_d.strip().lower(), regex=False)]
+            v = v.sort_values("tanggal_dokumen", ascending=False).reset_index(drop=True)
+            if v.empty:
+                st.caption("Belum ada dokumen yang cocok.")
+            else:
+                st.caption(f"{len(v)} dokumen. Klik satu baris untuk membuka.")
+                tampil = v[["tanggal_dokumen", "jenis", "nama_customer", "no_dokumen"]].assign(
+                    nilai=pd.to_numeric(v["nilai"], errors="coerce"),
+                    jenis_aspal=v["jenis_aspal"], harga_per_kg=[fmt_angka_id(h) for h in v["harga_per_kg"]],
+                    kuantitas=[fmt_kuantitas(k, s) for k, s in zip(v["kuantitas"], v["satuan"])],
+                    cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], diunggah_oleh=v["diunggah_oleh"])
+                sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
+                                     selection_mode="single-row", key="tabel_dokumen",
+                                     column_config={"nilai": st.column_config.NumberColumn("Nilai", format="Rp %d")})
+                if sel_d.selection.rows:
+                    bd_ = v.iloc[sel_d.selection.rows[0]]
+                    st.divider()
+                    st.markdown(f"**{bd_['jenis']} · {bd_['no_dokumen']}**")
+                    st.caption(ringkas_dokumen(bd_) + f" · diunggah {bd_['diunggah_pada'][:10]} oleh {bd_['diunggah_oleh']}"
+                               + (f" · diubah {bd_['diubah_pada'][:10]} oleh {bd_['diubah_oleh']}" if bd_["diubah_oleh"] else ""))
+                    rinci = rincian_dokumen(bd_)
+                    if rinci:
+                        st.markdown("  \n".join(rinci))
+                    if bd_["keterangan"]:
+                        st.text(bd_["keterangan"])
+                    # dokumen terkait: yang merujuk nomor ini, atau yang nomornya dirujuk dokumen ini
+                    lain = dk[(dk["kunci"] == bd_["kunci"]) & (dk["id"] != bd_["id"])]
+                    no_ini, ref_ini = str(bd_["no_dokumen"]).lower(), str(bd_["no_referensi"]).lower()
+                    terkait = lain[((lain["no_referensi"].str.lower() == no_ini) & (no_ini not in ("", "-")))
+                                   | ((lain["no_dokumen"].str.lower() == ref_ini) & (ref_ini != ""))]
+                    if not terkait.empty:
+                        st.caption("Dokumen terkait: " + "; ".join(f"{r_['jenis']} {r_['no_dokumen']} ({r_['tanggal_dokumen']})"
+                                                                   for _, r_ in terkait.iterrows()))
+                        if bd_["jenis"] == "PO":
+                            bayar = pd.to_numeric(terkait[terkait["jenis"] == BUKTI]["nilai"], errors="coerce").fillna(0).sum()
+                            if bayar:
+                                st.caption(f"Bukti pembayaran terkait: total {rp(int(bayar))}"
+                                           + (f" dari nilai PO {rp(bd_['nilai'])}" if str(bd_["nilai"]).isdigit() else ""))
+                    tombol_unduh_dokumen(bd_, "tab")
+                    if bd_["tautan_publik"] == "ya":
+                        st.caption("Tautan unduh file ini aktif: bisa dibuka siapa saja yang memegang link.")
+                    if bisa_edit and bd_["jenis"] in ("PO", BUKTI) and sesi is not None:
+                        with st.expander("Kirim ke WhatsApp (minta Surat Perintah Kirim)"):
+                            nomor_k, label_k = pilih_penerima_wa(f"kartu{bd_['id']}")
+                            if st.button("Siapkan pesan WhatsApp", disabled=not nomor_k, key=f"wa_kartu_{bd_['id']}"):
+                                po_k, bukti_k, ref_k = data_wa_dari_baris(bd_, dk)
+                                st.session_state["wa_spk"] = bagikan_dan_siapkan_wa(sesi, ws_dk, po_k, bukti_k, nomor_k, label_k, ref_k)
+                                st.rerun()
+                    if bd_["tautan_publik"] == "ya" and sesi is not None and bisa_edit and (pengguna["peran"] == "admin" or bd_["diunggah_oleh"] == pengguna["username"]):
+                        if st.button("Cabut tautan unduh (tidak bisa dibuka lewat link lagi)", key=f"cabut_{bd_['id']}"):
+                            gagal_c = []
+                            for b_ in daftar_berkas(bd_):
+                                try:
+                                    drive_io.cabut_tautan(sesi, b_["drive_file_id"])
+                                except Exception as e:
+                                    gagal_c.append(f"{b_.get('nama_file')} ({str(e)[:60]})")
+                            if not gagal_c:
+                                set_tautan_publik(ws_dk, bd_["id"], False)
+                            muat_dokumen.clear()
+                            st.session_state["pesan"] = ("Tautan unduh dicabut." if not gagal_c
+                                                         else "Sebagian tautan belum bisa dicabut: " + "; ".join(gagal_c))
                             st.rerun()
-                if bd_["tautan_publik"] == "ya" and sesi is not None and (pengguna["peran"] == "admin" or bd_["diunggah_oleh"] == pengguna["username"]):
-                    if st.button("Cabut tautan unduh (tidak bisa dibuka lewat link lagi)", key=f"cabut_{bd_['id']}"):
-                        gagal_c = []
-                        for b_ in daftar_berkas(bd_):
-                            try:
-                                drive_io.cabut_tautan(sesi, b_["drive_file_id"])
-                            except Exception as e:
-                                gagal_c.append(f"{b_.get('nama_file')} ({str(e)[:60]})")
-                        if not gagal_c:
-                            set_tautan_publik(ws_dk, bd_["id"], False)
-                        muat_dokumen.clear()
-                        st.session_state["pesan"] = ("Tautan unduh dicabut." if not gagal_c
-                                                     else "Sebagian tautan belum bisa dicabut: " + "; ".join(gagal_c))
-                        st.rerun()
-                if pengguna["peran"] == "admin":
-                    for i_b, b_ in enumerate(daftar_berkas(bd_), 1):
-                        if b_.get("drive_url"):
-                            st.link_button("Buka di Google Drive" if len(daftar_berkas(bd_)) == 1
-                                           else f"Buka file {i_b} di Google Drive", b_["drive_url"])
-                if bisa_ubah:
-                    with st.expander("Ubah data dokumen"):
-                        panel_ubah_dokumen(bd_, sesi, ws_dk, nama_opsi, unik_c)
-                    if pengguna["peran"] == "admin" or bd_["diunggah_oleh"] == pengguna["username"]:
+                    if pengguna["peran"] == "admin":
+                        for i_b, b_ in enumerate(daftar_berkas(bd_), 1):
+                            if b_.get("drive_url"):
+                                st.link_button("Buka di Google Drive" if len(daftar_berkas(bd_)) == 1
+                                               else f"Buka file {i_b} di Google Drive", b_["drive_url"])
+                    if bisa_edit:
+                        with st.expander("Ubah data dokumen"):
+                            panel_ubah_dokumen(bd_, sesi, ws_dk, nama_opsi, unik_c)
+                    if hak["hapus_semua"] or (hak["hapus_sendiri"] and bd_["diunggah_oleh"] == pengguna["username"]):
                         with st.expander("Hapus dokumen"):
                             panel_hapus_dokumen(bd_, sesi, ws_dk)
 
-        if pengguna["peran"] == "admin":
-            with st.expander("Pengaturan dan tes koneksi (admin)"):
-                st.markdown(f"- Folder utama Drive (`drive_folder_id`): {'terisi' if _rahasia('drive_folder_id') else 'BELUM diisi'}\n"
-                            f"- Akses pribadi (OAuth): {'dipakai' if _rahasia('drive_refresh_token') else 'tidak dipakai (memakai service account / Shared Drive)'}\n"
-                            f"- Pembaca dokumen (`pembaca`): {(_rahasia('pembaca') or 'otomatis')} "
-                            "(otomatis = Claude bila ada, jika tidak pembacaan lokal; lokal = tanpa AI)\n"
-                            f"- Kunci Claude (`anthropic_api_key`): {'terisi' if _rahasia('anthropic_api_key') else 'belum diisi'}\n"
-                            f"- OCR lokal (Tesseract) untuk foto/scan: {'terpasang' if shutil.which('tesseract') else 'BELUM terpasang (butuh packages.txt)'}")
-                if st.button("Tes koneksi Google Drive", key="dok_tes"):
-                    try:
-                        nama_akar = drive_io.cek_folder(sesi_drive(), drive_io.id_folder(_rahasia("drive_folder_id")))
-                        st.success(f"Terhubung. Folder utama: {nama_akar}")
-                    except Exception as e:
-                        st.error(str(e))
+            if pengguna["peran"] == "admin":
+                with st.expander("Pengaturan dan tes koneksi (admin)"):
+                    st.markdown(f"- Folder utama Drive (`drive_folder_id`): {'terisi' if _rahasia('drive_folder_id') else 'BELUM diisi'}\n"
+                                f"- Akses pribadi (OAuth): {'dipakai' if _rahasia('drive_refresh_token') else 'tidak dipakai (memakai service account / Shared Drive)'}\n"
+                                f"- Pembaca dokumen (`pembaca`): {(_rahasia('pembaca') or 'otomatis')} "
+                                "(otomatis = Claude bila ada, jika tidak pembacaan lokal; lokal = tanpa AI)\n"
+                                f"- Kunci Claude (`anthropic_api_key`): {'terisi' if _rahasia('anthropic_api_key') else 'belum diisi'}\n"
+                                f"- OCR lokal (Tesseract) untuk foto/scan: {'terpasang' if shutil.which('tesseract') else 'BELUM terpasang (butuh packages.txt)'}")
+                    if st.button("Tes koneksi Google Drive", key="dok_tes"):
+                        try:
+                            nama_akar = drive_io.cek_folder(sesi_drive(), drive_io.id_folder(_rahasia("drive_folder_id")))
+                            st.success(f"Terhubung. Folder utama: {nama_akar}")
+                        except Exception as e:
+                            st.error(str(e))

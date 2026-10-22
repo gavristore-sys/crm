@@ -186,6 +186,40 @@ yang memegang link** (tidak bisa dicari lewat pencarian). Karena itu, kirim pesa
 dicabut kapan saja dengan tombol **Cabut tautan unduh** pada kartu dokumen (admin atau pengunggah). Bila administrator
 Google Workspace melarang berbagi tautan, aplikasi memberi peringatan dan tautan hanya bisa dibuka akun yang diberi akses.
 
+## Hak akses pengguna (menu di sidebar kiri)
+
+Khusus admin: di sidebar kiri buka **🔐 Hak akses pengguna**. Pilih satu pengguna, lalu atur dua hal:
+
+1. **Menu yang ditampilkan**: Catat cepat, Pelanggan, Grup, Tambah pelanggan, Tugas, Keluhan, Dokumen, Pipeline. Menu yang tidak
+   dipilih tidak tampil dan kodenya tidak dijalankan sama sekali untuk pengguna itu (datanya tidak dimuat). Menu
+   **Pengguna** tetap khusus admin dan tidak bisa diberikan.
+2. **Hak atas data**: *Lihat* selalu aktif untuk menu yang tampil. Tambahan yang bisa dipilih: **Input** (menambah data),
+   **Edit** (mengubah data), **Hapus** (menghapus data), atau centang **Semua hak**.
+
+Klik **Simpan hak akses**. **Kembalikan ke hak bawaan peran** menghapus pengaturan khusus. **Tampilkan ringkasan semua
+pengguna** menampilkan tabel menu dan hak setiap akun. Tab **HakAkses** dibuat otomatis di Sheet.
+
+Hak bawaan bila admin belum mengatur apa pun (perilaku lama tidak berubah):
+
+| Peran | Menu | Hak |
+|---|---|---|
+| admin | semua + Pengguna | lihat, input, edit, hapus (tidak bisa dibatasi, supaya tidak terkunci) |
+| staf | semua | lihat, input, edit, hapus **hanya dokumen yang ia unggah sendiri** |
+| lihat | semua | lihat saja |
+
+Catatan penting:
+- Setelah admin mengatur hak khusus, hak itu menggantikan bawaan peran. **Hapus** artinya boleh menghapus dokumen siapa pun
+  yang bisa ia lihat (bukan hanya miliknya).
+- Saat ini fitur **hapus** hanya ada untuk **Dokumen**. Interaksi, tugas, peluang, keluhan, dan kontak belum punya hapus,
+  jadi hak Hapus belum berpengaruh di sana.
+- Input mencakup: tambah pelanggan, catat interaksi (termasuk Catat cepat), buat tugas, buat peluang, catat keluhan, tambah
+  kontak, dan unggah dokumen. Edit mencakup: ubah status atau catatan pelanggan, ubah interaksi, tugas, peluang, keluhan,
+  kontak, dokumen, menyelesaikan tugas, memindahkan tahap peluang, serta mengirim ulang atau mencabut tautan WhatsApp dokumen.
+- Pembatasan marketing (hanya melihat customer miliknya) tetap berlaku di atas hak akses ini.
+- Ringkasan angka di bagian atas (jumlah customer dan total plafon) hanya tampil untuk akun yang punya menu Pelanggan atau Grup.
+- Akun tanpa menu sama sekali melihat pesan agar menghubungi admin.
+- Perubahan hak berlaku paling lambat sekitar satu menit setelah disimpan (atau saat pengguna memuat ulang halaman).
+
 ## Setelah semua terisi
 
 1. Unggah ke GitHub: `app.py`, `dokumen.py`, `drive_io.py`, `baca_dokumen.py`, `baca_lokal.py`, `requirements.txt`, dan `packages.txt`.
