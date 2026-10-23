@@ -78,11 +78,17 @@ def susun_pesan(nama, kelompok, hari, url=""):
     return "\n".join(baris).strip()
 
 
-def kirim_fonnte(token, nomor, pesan, timeout=30):
-    """(berhasil, keterangan). Token dikirim apa adanya di header Authorization (tanpa 'Bearer')."""
+def kirim_fonnte(token, nomor, pesan, timeout=30, url=None, nama_file=None):
+    """(berhasil, keterangan). Token dikirim apa adanya di header Authorization (tanpa 'Bearer').
+    Bila `url` diberikan, Fonnte mengambil file dari alamat itu dan mengirimkannya sebagai lampiran; `pesan` menjadi
+    keterangannya, dan `nama_file` nama yang tampil di WhatsApp. Alamat file harus bisa dibuka tanpa login."""
     import requests
-    r = requests.post(API_FONNTE, headers={"Authorization": token},
-                      data={"target": nomor, "message": pesan}, timeout=timeout)
+    data = {"target": nomor, "message": pesan}
+    if url:
+        data["url"] = url
+        if nama_file:
+            data["filename"] = nama_file
+    r = requests.post(API_FONNTE, headers={"Authorization": token}, data=data, timeout=timeout)
     try:
         data = r.json()
     except ValueError:
