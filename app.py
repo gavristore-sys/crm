@@ -1,4 +1,5 @@
 import hmac
+import time
 import json
 import shutil
 from datetime import date, timedelta
@@ -9,11 +10,12 @@ from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
                   masuk, tambah_pengguna, ubah_nomor_wa, ws_pengguna)
-from wa import normalisasi_nomor, samarkan
+from wa import kirim_fonnte, normalisasi_nomor, samarkan
+from stafwa import baca as baca_staf, nonaktifkan_staf, tambah_staf, ws_staf
 from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, info_kontak, jabatan_terakhir, kanonik, opsi_unik
 from interaksi import tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
-from tugas import KOLOM as KOLOM_TUGAS, hari_ini, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
+from tugas import KOLOM as KOLOM_TUGAS, hari_ini, sekarang, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
 from tugas import baca as baca_tugas
 from deal import KOLOM as KOLOM_DEAL, TAHAP, TERTUTUP, tambah_deal, ubah_deal, ws_deal
 from deal import baca as baca_deal
@@ -25,13 +27,13 @@ from keluhan import KOLOM as KOLOM_KELUHAN
 from keluhan import baca as baca_keluhan
 from dokumen import JENIS as JENIS_DOKUMEN, KOLOM as KOLOM_DOKUMEN, cari_duplikat, jalur_folder, sha256_hex, tambah_dokumen, ws_dokumen
 from dokumen import BUKTI, MAKS_BERKAS_BUKTI, MAKS_HALAMAN, MAKS_MB, cek_isian, daftar_berkas, hapus_dokumen
-from dokumen import periksa_berkas, set_tautan_publik, ubah_dokumen
+from dokumen import periksa_berkas, set_tautan_publik, set_wa_terkirim, ubah_dokumen
 from dokumen import CARA_BAYAR as CARA_BAYAR_DOK
 from dokumen import baca as baca_dokumen_sheet, nama_file as nama_file_dokumen
 from baca_dokumen import MODEL_BAWAAN, bukti_kosong, cocokkan_customer, gabung_bukti, parse_kuantitas
 from baca_dokumen import baca as baca_isi_dokumen
 from baca_lokal import baca as baca_lokal_isi
-from pesan_spk import fmt_angka_id, fmt_kuantitas, susun_pesan_spk
+from pesan_spk import fmt_angka_id, fmt_kuantitas, keterangan_bukti, keterangan_po, susun_pesan_spk
 from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak, simpan_hak, ws_hak
 from hakakses import baca as baca_hak
 import drive_io
@@ -328,6 +330,49 @@ def panel_hak_akses():
         st.dataframe(pd.DataFrame(baris), hide_index=True, width="stretch")
 
 
+@st.cache_resource
+def sambung_staf_wa():
+    """Tab 'StafWA' (dibuat otomatis jika belum ada), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else ws_staf(sh)
+
+
+def panel_staf_wa():
+    """Kelola daftar staf penerima WhatsApp (khusus admin). Akun pengguna yang punya nomor WhatsApp otomatis ikut
+    menjadi pilihan; di sini admin menambahkan staf yang tidak punya akun."""
+    ws_s = sambung_staf_wa()
+    if ws_s is None:
+        st.caption("Mode lokal: daftar staf aktif setelah aplikasi terhubung ke Google Sheets.")
+        return
+    staf = baca_staf(ws_s)
+    if staf:
+        st.markdown("\n".join(f"- {x['nama']} · {samarkan(x['no_wa'])}" for x in staf))
+    else:
+        st.caption("Belum ada staf yang ditambahkan di sini. Akun pengguna yang punya nomor WhatsApp juga otomatis menjadi pilihan.")
+    n_s = st.session_state.get("n_staf_wa", 0)
+    nama_s = st.text_input("Nama staf", key=f"staf_nama_{n_s}")
+    no_s = st.text_input("Nomor WhatsApp (contoh 0812xxxxxxx)", key=f"staf_no_{n_s}")
+    if st.button("Tambah staf", key="staf_tambah"):
+        try:
+            tambah_staf(ws_s, nama_s, no_s, pengguna["username"])
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            muat_staf_wa.clear()
+            st.session_state["n_staf_wa"] = n_s + 1
+            st.session_state["pesan"] = f"Staf {nama_s.strip()} ditambahkan."
+            st.rerun()
+    if staf:
+        nama_dari = {x["no_wa"]: x["nama"] for x in staf}
+        hapus_n = st.selectbox("Keluarkan staf dari daftar", list(nama_dari), index=None, format_func=lambda n: nama_dari[n],
+                               placeholder="Pilih staf", key="staf_hapus")
+        if hapus_n and st.button("Keluarkan", key="staf_keluar"):
+            nonaktifkan_staf(ws_s, hapus_n)
+            muat_staf_wa.clear()
+            st.session_state["pesan"] = f"Staf {nama_dari[hapus_n]} dikeluarkan dari daftar."
+            st.rerun()
+
+
 @st.cache_data(ttl=300)
 def muat_penerima_wa():
     """Pengguna aktif berperan admin / staf yang punya nomor WhatsApp: [{username, nama, no_wa}]."""
@@ -337,6 +382,24 @@ def muat_penerima_wa():
     return [{"username": str(u["username"]), "nama": str(u.get("nama", "")), "no_wa": str(u.get("no_wa", ""))}
             for u in baca(ws) if str(u["aktif"]).strip().lower() == "ya"
             and str(u.get("peran", "")) in ("admin", "staf") and str(u.get("no_wa", "")).strip()]
+
+
+@st.cache_data(ttl=60)
+def muat_staf_wa():
+    """Staf yang bisa dipilih sebagai penerima WhatsApp: akun pengguna admin/staf yang punya nomor WhatsApp, ditambah staf
+    yang didaftarkan admin (nama di daftar admin menimpa nama akun). Nama dibuat unik. -> [{nama, no_wa}]"""
+    ws = sambung_staf_wa()
+    daftar = {u["no_wa"]: u["nama"] or u["username"] for u in muat_penerima_wa()}
+    for x in (baca_staf(ws) if ws is not None else []):
+        daftar[x["no_wa"]] = x["nama"]
+    hasil = sorted(({"nama": n, "no_wa": no} for no, n in daftar.items()), key=lambda x: x["nama"].lower())
+    hitung = {}
+    for h_ in hasil:
+        hitung[h_["nama"]] = hitung.get(h_["nama"], 0) + 1
+    for h_ in hasil:
+        if hitung[h_["nama"]] > 1:
+            h_["nama"] = f"{h_['nama']} (…{h_['no_wa'][-4:]})"
+    return hasil
 
 
 def pengaturan_awal(ws_p):
@@ -449,6 +512,8 @@ with st.sidebar:
         if pengguna["peran"] == "admin":
             with st.expander("🔐 Hak akses pengguna"):
                 panel_hak_akses()
+            with st.expander("📇 Staf penerima WhatsApp"):
+                panel_staf_wa()
         if st.button("Keluar"):
             st.session_state.clear()
             st.rerun()
@@ -937,66 +1002,91 @@ OPSI_ASPAL = ["Aspal curah Pen 60/70", "Aspal drum Pen 60/70", "Aspal curah Pen 
               "Aspal emulsi", "Aspal modifikasi (PMB)"]
 
 
-def pilih_penerima_wa(kp):
-    """(nomor 62xxx atau '', label). Pilih staf admin dari pengguna yang punya nomor WhatsApp, nomor bawaan di Secrets
-    (wa_spk_default), atau ketik nomor lain. Pilihan terakhir diingat selama sesi."""
-    opsi = {}
-    try:
-        if _rahasia("wa_spk_default"):
-            opsi["Staf admin (bawaan Secrets)"] = normalisasi_nomor(_rahasia("wa_spk_default"))
-    except ValueError:
-        pass
-    for u in muat_penerima_wa():
-        opsi[f"{u['nama'] or u['username']} ({tampil_nomor(u['no_wa'])})"] = u["no_wa"]
-    lain = "Nomor lain..."
-    labels = list(opsi) + [lain]
-    terakhir = st.session_state.get("wa_spk_terakhir")
-    if terakhir == lain and not st.session_state.get("wa_spk_lain"):
-        terakhir = None  # 'Nomor lain' hanya diingat bila nomornya sudah pernah diisi
-    pilih = st.selectbox("Kirim ke (nomor WhatsApp staf admin)", labels, index=labels.index(terakhir) if terakhir in labels else 0,
-                         key=f"wa_pen_{kp}")
-    st.session_state["wa_spk_terakhir"] = pilih
-    if pilih == lain:
-        t = st.text_input("Nomor WhatsApp tujuan (contoh 0812xxxxxxx)", value=st.session_state.get("wa_spk_lain", ""),
-                          key=f"wa_lain_{kp}")
+def pilih_staf_wa(kp):
+    """(nomor 62xxx, nama staf). Pilih NAMA staf penerima; nomornya diambil dari daftar staf (akun pengguna yang punya
+    nomor WhatsApp, atau staf yang ditambahkan admin di sidebar). Pilihan terakhir diingat selama sesi."""
+    staf = muat_staf_wa()
+    if not staf:
+        st.caption("Belum ada staf penerima WhatsApp. Admin dapat menambahkannya di sidebar (Staf penerima WhatsApp), atau staf "
+                   "mengisi nomor WhatsApp di akunnya.")
+        return "", ""
+    nama = [x["nama"] for x in staf]
+    terakhir = st.session_state.get("wa_staf_terakhir")
+    pilih = st.selectbox("Kirim WhatsApp ke staf", nama, index=nama.index(terakhir) if terakhir in nama else 0,
+                         key=f"wa_staf_{kp}")
+    st.session_state["wa_staf_terakhir"] = pilih
+    nomor = staf[nama.index(pilih)]["no_wa"]
+    st.caption(f"Nomor tujuan: {samarkan(nomor)}")
+    return nomor, pilih
+
+
+def bagikan_berkas(sesi, ws, id_d, berkas, peringatan):
+    """Buat file bisa dibuka lewat link (perlu agar WhatsApp / Fonnte bisa mengambilnya). True bila semua berhasil."""
+    ok = True
+    for b_ in berkas:
         try:
-            nomor = normalisasi_nomor(t)
-        except ValueError as e:
-            st.error(str(e))
-            return "", ""
-        if nomor:
-            st.session_state["wa_spk_lain"] = t.strip()
-        return nomor, f"nomor {t.strip()}" if nomor else ""
-    return opsi[pilih], pilih
+            drive_io.bagikan_tautan(sesi, b_["drive_file_id"])
+        except Exception as e:
+            ok = False
+            peringatan.append(f"{b_.get('nama_file')}: {str(e)[:90]}")
+    if ok and id_d:
+        try:
+            set_tautan_publik(ws, id_d, True)
+        except Exception:
+            pass
+    return ok
 
 
-def bagikan_dan_siapkan_wa(sesi, ws, po, bukti, nomor, label, ref_po=""):
-    """Buat tautan unduh file bisa dibuka lewat link (tanpa login Google), lalu susun pesan WhatsApp.
-    po = (id, info, berkas) atau None; bukti = [(id, info, berkas)]. Mengembalikan data untuk tombol WhatsApp."""
+def kirim_dokumen_wa(sesi, ws, po, bukti, nomor, nama_staf, ref_po=""):
+    """Kirim PO dan bukti pembayaran ke staf yang dipilih. Dengan fonnte_token: dikirim otomatis, tiap file sebagai
+    lampiran WhatsApp beserta keterangannya (PO: customer, no. PO, tanggal, qty, harga per satuan, total nilai, jenis
+    aspal; bukti: customer, tanggal bayar, nilai bayar, no. PO). Tanpa token, atau bila ada yang gagal, pesan cadangan
+    (satu teks berisi keterangan dan tautan) disiapkan untuk dikirim manual.
+    po = (id, info, berkas) atau None; bukti = [(id, info, berkas)]."""
+    token = _rahasia("fonnte_token")
     peringatan = []
-
-    def urus(id_d, berkas):
-        ok, urls = True, []
-        for b_ in berkas:
-            if b_.get("drive_url"):
-                urls.append(b_["drive_url"])
+    for id_d, _, berkas in ([po] if po else []) + list(bukti):
+        bagikan_berkas(sesi, ws, id_d, berkas, peringatan)
+    po_info = {**po[1], "links": [b_["drive_url"] for b_ in po[2] if b_.get("drive_url")]} if po else None
+    bukti_info = [{**b[1], "links": [b_["drive_url"] for b_ in b[2] if b_.get("drive_url")]} for b in bukti]
+    pesan = susun_pesan_spk(po_info, bukti_info, pengguna["nama"] or pengguna["username"], ref_po)
+    hasil = {"penerima": nama_staf, "otomatis": bool(token), "url": link_wa(nomor, pesan), "pesan": pesan,
+             "peringatan": peringatan, "terkirim": [], "gagal": []}
+    muat_dokumen.clear()
+    if not token:
+        return hasil
+    antrean = []  # (label, keterangan, berkas, id dokumen)
+    if po:
+        for i, b_ in enumerate(po[2], 1):
+            antrean.append(("PO", keterangan_po(po[1]) if i == 1 else f"*PO* ({i} dari {len(po[2])})", b_, po[0]))
+    no_po = po[1]["no_dokumen"] if po else ref_po
+    for id_b, info_b, berkas_b in bukti:
+        for i, b_ in enumerate(berkas_b, 1):
+            antrean.append((f"Bukti pembayaran {i}/{len(berkas_b)}", keterangan_bukti(info_b, no_po, i, len(berkas_b)), b_, id_b))
+    hasil_id = {}
+    for n, (label, ket, b_, id_d) in enumerate(antrean):
+        if n:
+            time.sleep(2)  # jeda agar urutan pesan di WhatsApp tetap
+        nama_f = b_.get("nama_file") or "dokumen"
+        ok, info = kirim_fonnte(token, nomor, ket, url=drive_io.url_unduh_langsung(b_["drive_file_id"]), nama_file=nama_f)
+        catatan = ""
+        if not ok:  # cadangan: kirim keterangan beserta tautan lihat
+            ok2, info2 = kirim_fonnte(token, nomor, ket + ("\n" + b_["drive_url"] if b_.get("drive_url") else ""))
+            if ok2:
+                ok, catatan = True, f" (lampiran gagal: {str(info)[:60]}; dikirim sebagai tautan)"
+            else:
+                info = f"{str(info)[:60]} / {str(info2)[:60]}"
+        (hasil["terkirim"] if ok else hasil["gagal"]).append(f"{label}: {nama_f}" + (catatan if ok else f" ({info})"))
+        hasil_id.setdefault(id_d, []).append(ok)
+    waktu = sekarang().strftime("%Y-%m-%d %H:%M")
+    for id_d, oks in hasil_id.items():
+        if all(oks):
             try:
-                drive_io.bagikan_tautan(sesi, b_["drive_file_id"])
-            except Exception as e:
-                ok = False
-                peringatan.append(f"{b_.get('nama_file')}: {str(e)[:90]}")
-        if ok and id_d:
-            try:
-                set_tautan_publik(ws, id_d, True)
+                set_wa_terkirim(ws, id_d, f"{nama_staf} · {waktu}")
             except Exception:
                 pass
-        return urls
-
-    po_info = {**po[1], "links": urus(po[0], po[2])} if po else None
-    bukti_info = [{**b[1], "links": urus(b[0], b[2])} for b in bukti]
-    pesan = susun_pesan_spk(po_info, bukti_info, pengguna["nama"] or pengguna["username"], ref_po)
     muat_dokumen.clear()
-    return {"url": link_wa(nomor, pesan), "pesan": pesan, "penerima": label, "peringatan": peringatan}
+    return hasil
 
 
 def _info_po(d):
@@ -1017,22 +1107,29 @@ def data_wa_dari_baris(d, dk):
         bk = lain[(lain["jenis"] == BUKTI) & (lain["no_referensi"].str.lower() == no)] if no not in ("", "-") else lain.iloc[0:0]
         return ((d["id"], _info_po(d), daftar_berkas(d)),
                 [(r_["id"], _info_bukti(r_), daftar_berkas(r_)) for _, r_ in bk.iterrows()], "")
-    po_rows = lain[(lain["jenis"] == "PO") & (lain["no_dokumen"].str.lower() == str(d["no_referensi"]).lower())]
-    po = (po_rows.iloc[0]["id"], _info_po(po_rows.iloc[0]), daftar_berkas(po_rows.iloc[0])) if not po_rows.empty else None
-    return po, [(d["id"], _info_bukti(d), daftar_berkas(d))], d["no_referensi"]
+    return None, [(d["id"], _info_bukti(d), daftar_berkas(d))], d["no_referensi"]  # bukti dikirim sendiri; PO hanya disebut nomornya
 
 
 def blok_wa():
-    """Tombol WhatsApp setelah dokumen tersimpan (atau setelah 'Siapkan pesan'). Browser tidak mengizinkan membuka
-    WhatsApp otomatis tanpa klik, jadi cukup satu ketukan pada tombol ini."""
+    """Hasil pengiriman WhatsApp setelah dokumen disimpan (atau dikirim ulang dari kartu dokumen)."""
     wa = st.session_state.get("wa_spk")
     if not wa:
         return
-    st.success(f"Pesan WhatsApp untuk {wa['penerima']} sudah siap. Ketuk tombol di bawah, lalu tekan kirim di WhatsApp.")
-    st.link_button("📲 Buka WhatsApp dan kirim pesan", wa["url"], type="primary")
-    if len(wa["url"]) > 3500:
-        st.caption("Pesannya panjang (banyak file). Bila WhatsApp tidak menampilkannya lengkap, salin isi pesan dari "
-                   "'Lihat isi pesan' di bawah dan tempel manual.")
+    if wa.get("otomatis"):
+        if wa.get("terkirim") and not wa.get("gagal"):
+            st.success(f"WhatsApp terkirim otomatis ke {wa['penerima']}: " + "; ".join(wa["terkirim"]) + ".")
+        elif wa.get("terkirim"):
+            st.warning(f"Sebagian terkirim ke {wa['penerima']}: " + "; ".join(wa["terkirim"]) + ". Gagal: " + "; ".join(wa["gagal"]))
+        else:
+            st.error("Pengiriman WhatsApp otomatis gagal: " + "; ".join(wa.get("gagal", [])))
+    else:
+        st.info(f"Pengiriman otomatis belum aktif (isi fonnte_token di Secrets), jadi pesan disiapkan untuk dikirim manual ke "
+                f"{wa['penerima']}.")
+    if not wa.get("otomatis") or wa.get("gagal"):
+        st.link_button("📲 Kirim manual lewat WhatsApp", wa["url"], type="primary")
+        if len(wa["url"]) > 3500:
+            st.caption("Pesannya panjang (banyak file). Bila WhatsApp tidak menampilkannya lengkap, salin isi pesan dari "
+                       "'Lihat isi pesan' di bawah dan tempel manual.")
     if wa.get("peringatan"):
         st.warning("Tautan sebagian file belum bisa dibuat terbuka untuk umum, jadi mungkin hanya bisa dibuka akun Google yang "
                    "punya akses: " + "; ".join(wa["peringatan"]))
@@ -2373,22 +2470,23 @@ if tab_dokumen is not None:
                                     st.session_state[f"dok_verb_{tok_b}"] = ver_b + 1
                                     st.rerun()
 
-                        # --- kirim WhatsApp ke staf admin (minta dibuatkan Surat Perintah Kirim)
+                        # --- kirim WhatsApp otomatis ke staf admin (minta dibuatkan Surat Perintah Kirim)
                         kirim_wa, nomor_wa, label_wa = False, "", ""
                         if jenis_f in ("PO", BUKTI):
-                            kirim_wa = st.checkbox("Kirim WhatsApp ke staf admin untuk pembuatan Surat Perintah Kirim", value=True,
-                                                   key=f"dok_wa_{tk}")
+                            kirim_wa = st.checkbox("Kirim WhatsApp otomatis ke staf (file beserta keterangannya) untuk pembuatan Surat Perintah Kirim",
+                                                   value=True, key=f"dok_wa_{tk}")
                             if kirim_wa:
-                                st.caption("Setelah tersimpan muncul tombol WhatsApp berisi data dan tautan unduh file. Tautan dibuat "
-                                           "bisa dibuka siapa saja yang memegang link (tanpa login Google); bisa dicabut kapan saja "
-                                           "dari Daftar dokumen.")
-                                nomor_wa, label_wa = pilih_penerima_wa(tk)
+                                st.caption(("Dikirim otomatis" if _rahasia("fonnte_token") else
+                                            "Pengiriman otomatis belum aktif (isi fonnte_token di Secrets); pesan akan disiapkan untuk dikirim manual")
+                                           + ". Isinya file yang diunggah beserta keterangannya. Agar bisa dikirim, file dibuat bisa dibuka lewat link "
+                                           "(tanpa login Google); bisa dicabut dari Daftar dokumen.")
+                                nomor_wa, label_wa = pilih_staf_wa(tk)
                         siap, lanjut = bool(jenis_f and cust_final and (no_f.strip() or jenis_f == BUKTI)), False
                         if siap and not kuantitas_ok:
                             siap = False
                         if siap and kirim_wa and not nomor_wa:
                             siap = False
-                            st.caption("Pilih nomor WhatsApp tujuan, atau hilangkan centang Kirim WhatsApp.")
+                            st.caption("Pilih staf penerima WhatsApp, atau hilangkan centang Kirim WhatsApp.")
                         if siap and files_b and galat_b:
                             siap = False
                         if siap:
@@ -2467,17 +2565,14 @@ if tab_dokumen is not None:
                                                                      "bank_tujuan": hb["bank"], "no_rekening_tujuan": hb["rek"]},
                                                          tersimpan_b)] if tersimpan_b else [])
                                             ref_wa = ""
-                                        else:  # bukti pembayaran berdiri sendiri; cari PO yang dirujuk di arsip
-                                            po_baris = [r_ for r_ in baris_dok if r_["jenis"] == "PO" and ref_f.strip()
-                                                        and r_["no_dokumen"].lower() == ref_f.strip().lower()
-                                                        and kunci_nama(r_["nama_customer"]) == kc_final]
-                                            po_wa = (po_baris[0]["id"], _info_po(po_baris[0]), daftar_berkas(po_baris[0])) if po_baris else None
+                                        else:  # bukti pembayaran berdiri sendiri: hanya bukti yang dikirim, nomor PO (bila ada) dicantumkan di keterangan
+                                            po_wa = None
                                             bukti_wa = [(id_utama, {"nama_customer": cust_final, "tanggal_dokumen": tgl_f.isoformat(),
                                                                     "nilai": int(nilai_f) if nilai_f else "", "bank_tujuan": bank_f,
                                                                     "no_rekening_tujuan": rek_f}, tersimpan)]
                                             ref_wa = ref_f.strip()
-                                        st.session_state["wa_spk"] = bagikan_dan_siapkan_wa(sesi, ws_dk, po_wa, bukti_wa, nomor_wa,
-                                                                                           label_wa, ref_wa)
+                                        with st.spinner(f"Mengirim WhatsApp ke {label_wa}..."):
+                                            st.session_state["wa_spk"] = kirim_dokumen_wa(sesi, ws_dk, po_wa, bukti_wa, nomor_wa, label_wa, ref_wa)
                                     muat_dokumen.clear()
                                     cache_baca.pop(tok, None)
                                     st.session_state["n_dok"] = n_d + 1
@@ -2537,12 +2632,15 @@ if tab_dokumen is not None:
                     tombol_unduh_dokumen(bd_, "tab")
                     if bd_["tautan_publik"] == "ya":
                         st.caption("Tautan unduh file ini aktif: bisa dibuka siapa saja yang memegang link.")
+                    if bd_["wa_terkirim"]:
+                        st.caption(f"Terkirim lewat WhatsApp: {bd_['wa_terkirim']}")
                     if bisa_edit and bd_["jenis"] in ("PO", BUKTI) and sesi is not None:
-                        with st.expander("Kirim ke WhatsApp (minta Surat Perintah Kirim)"):
-                            nomor_k, label_k = pilih_penerima_wa(f"kartu{bd_['id']}")
-                            if st.button("Siapkan pesan WhatsApp", disabled=not nomor_k, key=f"wa_kartu_{bd_['id']}"):
+                        with st.expander("Kirim ke WhatsApp staf (minta Surat Perintah Kirim)"):
+                            nomor_k, label_k = pilih_staf_wa(f"kartu{bd_['id']}")
+                            if st.button("Kirim WhatsApp sekarang", disabled=not nomor_k, key=f"wa_kartu_{bd_['id']}"):
                                 po_k, bukti_k, ref_k = data_wa_dari_baris(bd_, dk)
-                                st.session_state["wa_spk"] = bagikan_dan_siapkan_wa(sesi, ws_dk, po_k, bukti_k, nomor_k, label_k, ref_k)
+                                with st.spinner(f"Mengirim WhatsApp ke {label_k}..."):
+                                    st.session_state["wa_spk"] = kirim_dokumen_wa(sesi, ws_dk, po_k, bukti_k, nomor_k, label_k, ref_k)
                                 st.rerun()
                     if bd_["tautan_publik"] == "ya" and sesi is not None and bisa_edit and (pengguna["peran"] == "admin" or bd_["diunggah_oleh"] == pengguna["username"]):
                         if st.button("Cabut tautan unduh (tidak bisa dibuka lewat link lagi)", key=f"cabut_{bd_['id']}"):

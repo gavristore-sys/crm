@@ -166,25 +166,37 @@ Pilih satu baris di **Daftar dokumen**, lalu buka bagian di bawahnya.
 - Setiap perubahan mencatat siapa dan kapan (`diubah_oleh`, `diubah_pada`).
 - Kolom baru di Sheet (kuantitas, satuan, cara_bayar, diubah_*, dihapus_*, dst.) ditambahkan otomatis.
 
-## Jenis aspal dan kirim WhatsApp ke staf admin (Surat Perintah Kirim)
+## Jenis aspal dan kirim WhatsApp otomatis ke staf (Surat Perintah Kirim)
 
-- Pada **PO** ada isian **Jenis aspal** (contoh: Aspal curah Pen 60/70). Dibaca otomatis bila tertulis di PO, bisa dipilih dari
-  daftar atau diketik sendiri, dan ikut tampil di daftar dokumen.
-- Untuk **PO** dan **Bukti Pembayaran** ada centang **Kirim WhatsApp ke staf admin untuk pembuatan Surat Perintah Kirim**,
-  **aktif secara bawaan**. Pilih nomor tujuan dari: staf admin yang nomor WhatsApp-nya diisi di akun penggunanya,
-  nomor bawaan di Secrets (`wa_spk_default`), atau **Nomor lain** (diingat selama sesi).
-- Setelah dokumen tersimpan muncul tombol **Buka WhatsApp dan kirim pesan**. Satu ketukan membuka WhatsApp dengan pesan yang
-  sudah terisi: data PO (customer, nomor dan tanggal PO, jenis aspal, kuantitas, cara pembayaran, nilai, keterangan),
-  ringkasan bukti pembayaran (total, tanggal, lunas atau kurang berapa, bank tujuan), dan tautan unduh semua file. Anda
-  tinggal menekan kirim. Browser tidak mengizinkan WhatsApp terbuka otomatis tanpa ketukan, jadi satu ketukan ini tidak bisa dihilangkan.
-- Bukti pembayaran yang diunggah sendiri akan memuat data PO bila nomor PO-nya diisi di **Nomor referensi** dan PO itu
-  sudah ada di arsip.
-- Dokumen yang sudah tersimpan bisa dikirim lagi lewat **Kirim ke WhatsApp** pada kartu dokumen.
+- Pada **PO** ada isian **Jenis aspal** (contoh: Aspal curah Pen 60/70). Dibaca otomatis bila tertulis di PO, bisa dipilih
+  dari daftar atau diketik sendiri.
+- Untuk **PO** dan **Bukti Pembayaran** ada centang **Kirim WhatsApp otomatis ke staf**, **aktif secara bawaan**. Pilih
+  **nama staf**; nomornya diambil dari daftar staf (lihat di bawah). Saat Anda menekan **Simpan ke Google Drive**, WhatsApp
+  terkirim **otomatis** ke nomor staf itu lewat Fonnte, tanpa Anda membuka WhatsApp.
+- Isi chat adalah **file yang diunggah** dengan keterangannya:
+  - **File PO**: nama customer, nomor PO, tanggal PO, qty PO, harga per satuan, total nilai PO, jenis aspal.
+  - **File bukti pembayaran**: nama customer, tanggal bayar, nilai bayar, dan nomor PO atas bukti itu bila ada (dari PO yang
+    diunggah bersamaan, atau dari isian Nomor referensi). Bila bukti terdiri dari beberapa file, file pertama memuat
+    keterangan lengkap (nilai dan tanggal hasil gabungan) dan file berikutnya diberi keterangan singkat.
+  - Urutan kirim: PO dulu, lalu bukti. Bukti berdiri sendiri hanya mengirim bukti itu (PO tidak dikirim ulang).
+- Agar Fonnte bisa mengambil file dari Google Drive, file dibuat **bisa dibuka lewat link (tanpa login Google)**. Tautan itu tidak bisa
+  dicari lewat pencarian, tetapi siapa pun yang memegang linknya bisa membuka file. Cabut kapan saja dengan tombol **Cabut
+  tautan unduh** pada kartu dokumen.
+- Hasil pengiriman tampil di atas halaman Dokumen. Dokumen yang terkirim ditandai "Terkirim lewat WhatsApp: nama staf, tanggal".
+  Bila lampiran gagal terkirim, keterangan dikirim beserta tautan filenya. Bila pengiriman gagal total, atau `fonnte_token`
+  belum diisi, muncul tombol **Kirim manual lewat WhatsApp** (pesan berisi keterangan dan tautan, tinggal ditekan kirim).
+- Dokumen yang sudah tersimpan bisa dikirim lagi lewat **Kirim ke WhatsApp staf** pada kartu dokumen (PO ikut mengirim bukti
+  terkait; bukti hanya mengirim bukti itu).
+- Mengirim banyak file memakan waktu (jeda 2 detik antar pesan agar urutan terjaga): 22 file sekitar satu menit lebih.
 
-**Keamanan tautan unduh:** agar staf admin bisa membuka file tanpa login Google, tautan dibuat berlaku untuk **siapa saja
-yang memegang link** (tidak bisa dicari lewat pencarian). Karena itu, kirim pesan hanya ke nomor yang tepat. Tautan bisa
-dicabut kapan saja dengan tombol **Cabut tautan unduh** pada kartu dokumen (admin atau pengunggah). Bila administrator
-Google Workspace melarang berbagi tautan, aplikasi memberi peringatan dan tautan hanya bisa dibuka akun yang diberi akses.
+**Daftar staf penerima.** Staf yang bisa dipilih berasal dari: (1) akun pengguna admin/staf yang nomor WhatsApp-nya sudah diisi
+di akunnya, dan (2) staf yang ditambahkan admin lewat sidebar kiri **📇 Staf penerima WhatsApp** (nama dan nomor; cocok untuk staf
+yang tidak punya akun). Bila belum ada staf sama sekali, PO tidak bisa disimpan kecuali centang kirim WhatsApp dimatikan.
+
+**Yang perlu diisi di Secrets:** `fonnte_token = "..."` (token perangkat Fonnte yang sama dengan pengingat tugas; di GitHub
+Actions tokennya bernama `FONNTE_TOKEN`, sedangkan di Streamlit Secrets perlu ditambahkan sendiri, di atas baris
+`[gcp_service_account]`). Fonnte adalah gerbang WhatsApp tidak resmi: perangkat WhatsApp harus tersambung, dan pengiriman massal
+berisiko membuat nomor dibatasi.
 
 ## Hak akses pengguna (menu di sidebar kiri)
 

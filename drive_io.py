@@ -27,6 +27,12 @@ def id_folder(teks):
     return m.group(1) if m else t
 
 
+def url_unduh_langsung(file_id):
+    """Alamat yang langsung memberikan isi file (untuk diambil server lain, mis. Fonnte). File harus sudah dibagikan
+    lewat tautan (bagikan_tautan). Untuk dibuka manusia pakai webViewLink."""
+    return f"https://drive.google.com/uc?export=download&id={file_id}"
+
+
 def mime_dari_nama(nama):
     return MIME.get(str(nama).rsplit(".", 1)[-1].lower(), "application/octet-stream")
 

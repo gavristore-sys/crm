@@ -20,7 +20,7 @@ KOLOM = ["id", "jenis", "nama_customer", "no_dokumen", "tanggal_dokumen", "nilai
          "nama_file", "ukuran_kb", "sha256", "folder", "drive_file_id", "drive_url", "diunggah_oleh", "diunggah_pada",
          "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber", "jenis_transaksi", "berkas",
          "kuantitas", "satuan", "cara_bayar", "diubah_oleh", "diubah_pada", "dihapus_oleh", "dihapus_pada",
-         "jenis_aspal", "tautan_publik", "harga_per_kg"]
+         "jenis_aspal", "tautan_publik", "harga_per_kg", "wa_terkirim"]
 _TERLARANG = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 # Batas unggahan
@@ -265,6 +265,12 @@ def set_tautan_publik(ws, id_dokumen, aktif):
     """Catat bahwa file dokumen ini bisa dibuka lewat tautan oleh siapa saja yang memegang link ('ya') atau tidak ('')."""
     pastikan_kolom(ws, KOLOM)
     edit_kolom(ws, [str(id_dokumen)], {"tautan_publik": "ya" if aktif else ""})
+
+
+def set_wa_terkirim(ws, id_dokumen, teks):
+    """Catat ke siapa dan kapan dokumen dikirim lewat WhatsApp (mis. 'Dewi · 2026-10-16 12:30')."""
+    pastikan_kolom(ws, KOLOM)
+    edit_kolom(ws, [str(id_dokumen)], {"wa_terkirim": teks})
 
 
 def hapus_dokumen(ws, id_dokumen, oleh):

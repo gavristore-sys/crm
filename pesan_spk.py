@@ -1,5 +1,5 @@
-"""Menyusun pesan WhatsApp yang meminta staf admin membuat Surat Perintah Kirim, berisi data PO, ringkasan bukti
-pembayaran, dan tautan unduh file. Tanpa Streamlit di sini, agar mudah diuji."""
+"""Menyusun keterangan yang menyertai file PO dan bukti pembayaran saat dikirim lewat WhatsApp ke staf admin
+(untuk pembuatan Surat Perintah Kirim). Tanpa Streamlit di sini, agar mudah diuji."""
 from datetime import date
 
 _BLN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
@@ -39,69 +39,59 @@ def _angka(x):
     return int(x) if str(x).strip().isdigit() else None
 
 
+def _tambah(baris, label, nilai):
+    if nilai and str(nilai).strip() not in ("", "-"):
+        baris.append(f"{label}: {nilai}")
+
+
+def keterangan_po(po):
+    """Keterangan untuk file PO: customer, nomor PO, tanggal PO, qty PO, harga per satuan, total nilai PO, jenis aspal."""
+    baris = ["*PO baru, mohon dibuatkan Surat Perintah Kirim*"]
+    _tambah(baris, "Customer", po.get("nama_customer"))
+    _tambah(baris, "No. PO", po.get("no_dokumen"))
+    _tambah(baris, "Tanggal PO", tgl_indo(po["tanggal_dokumen"]) if po.get("tanggal_dokumen") else "")
+    _tambah(baris, "Qty PO", fmt_kuantitas(po.get("kuantitas"), po.get("satuan", "")))
+    harga = fmt_angka_id(po.get("harga_per_kg"))
+    _tambah(baris, "Harga per satuan", f"Rp{harga} / kg" if harga else "")
+    nilai = _angka(po.get("nilai"))
+    _tambah(baris, "Total nilai PO", rp(nilai) if nilai else "")
+    _tambah(baris, "Jenis aspal", po.get("jenis_aspal"))
+    return "\n".join(baris)
+
+
+def keterangan_bukti(bukti, no_po="", urutan=1, total=1):
+    """Keterangan untuk file bukti pembayaran: customer, tanggal bayar, nilai bayar, dan nomor PO bila ada.
+    Bila bukti terdiri dari beberapa file, file kedua dan seterusnya hanya diberi keterangan singkat."""
+    if urutan > 1:
+        return f"*Bukti pembayaran* ({urutan} dari {total}) · {bukti.get('nama_customer', '')}".rstrip(" ·")
+    baris = ["*Bukti pembayaran*" + (f" ({total} file)" if total > 1 else "")]
+    _tambah(baris, "Customer", bukti.get("nama_customer"))
+    _tambah(baris, "Tanggal bayar", tgl_indo(bukti["tanggal_dokumen"]) if bukti.get("tanggal_dokumen") else "")
+    nilai = _angka(bukti.get("nilai"))
+    _tambah(baris, "Nilai bayar", rp(nilai) if nilai else "")
+    _tambah(baris, "No. PO", no_po)
+    return "\n".join(baris)
+
+
 def _pendek(url):
     """Tautan Drive tanpa parameter tambahan ('?usp=drivesdk') agar pesan lebih pendek; tetap bisa dibuka."""
     return str(url).split("?")[0]
 
 
-def _susun(po, bukti, pengirim, ref_po, level):
-    po = po or {}
-    baris = []
-    if bukti and not po:
-        baris.append("Bukti pembayaran sudah diterima" + (f" untuk PO {ref_po}" if ref_po else "")
-                     + ". Mohon dibuatkan *Surat Perintah Kirim*.")
-    else:
-        baris.append("Mohon dibuatkan *Surat Perintah Kirim* untuk PO berikut:")
-    baris.append("")
-
-    def tambah(label, nilai):
-        if nilai:
-            baris.append(f"*{label}:* {nilai}")
-
-    customer = po.get("nama_customer") or (bukti[0].get("nama_customer") if bukti else "")
-    no_po = po.get("no_dokumen") or ref_po
-    tambah("Customer", customer)
-    tambah("No. PO", f"{no_po} ({tgl_indo(po['tanggal_dokumen'])})" if no_po and po.get("tanggal_dokumen") else no_po)
-    tambah("Jenis aspal", po.get("jenis_aspal"))
-    tambah("Kuantitas", fmt_kuantitas(po.get("kuantitas"), po.get("satuan", "")))
-    harga = fmt_angka_id(po.get("harga_per_kg"))
-    tambah("Harga per kg", f"Rp{harga}" if harga else "")
-    cara = po.get("cara_bayar")
-    tambah("Cara pembayaran", "CBD (Cash Before Delivery)" if cara == "CBD" else cara)
-    nilai_po = _angka(po.get("nilai"))
-    tambah("Total nilai PO", rp(nilai_po) if nilai_po else "")
-    if level == 0:
-        tambah("Keterangan", " ".join(str(po.get("keterangan") or "").split())[:200])
-
-    if bukti:
-        total = sum(_angka(b.get("nilai")) or 0 for b in bukti)
-        tanggal = [b["tanggal_dokumen"] for b in bukti if b.get("tanggal_dokumen")]
-        baris += ["", "*Bukti pembayaran:*"]
-        tambah("Total dibayar", rp(total) if total else "")
-        tambah("Tanggal bayar", tgl_indo(min(tanggal)) if tanggal else "")
-        if nilai_po and total:
-            tambah("Status", "Lunas" + (" (lebih " + rp(total - nilai_po) + ")" if total > nilai_po else "")
-                   if total >= nilai_po else f"Kurang {rp(nilai_po - total)}")
-        if level < 2:
-            tambah("Bank tujuan", " ".join(x for x in (bukti[0].get("bank_tujuan"), bukti[0].get("no_rekening_tujuan")) if x))
-
-    if po.get("links"):
-        baris += ["", "*File PO:*"] + [_pendek(u) for u in po["links"]]
-    tautan_bukti = [_pendek(u) for b in bukti for u in b.get("links", [])]
-    if tautan_bukti:
-        baris += ["", "*File bukti pembayaran:*"] + [f"{i}. {u}" for i, u in enumerate(tautan_bukti, 1)]
-    baris += ["", "Terima kasih." + (f" (dikirim dari aplikasi CRM oleh {pengirim})" if pengirim else "")]
-    return "\n".join(baris)
-
-
-def susun_pesan_spk(po, bukti=(), pengirim="", ref_po="", batas=1800):
-    """po: dict {nama_customer, no_dokumen, tanggal_dokumen, jenis_aspal, kuantitas, satuan, cara_bayar, nilai,
-    keterangan, links} atau None; bukti: daftar dict {nama_customer, tanggal_dokumen, nilai, bank_tujuan,
-    no_rekening_tujuan, links}; ref_po: nomor PO bila hanya bukti yang diketahui. Bila terlalu panjang, bagian
-    keterangan lalu bank tujuan dibuang (tautan file selalu dipertahankan)."""
-    bukti = list(bukti)
-    for level in (0, 1, 2):
-        teks = _susun(po, bukti, pengirim, ref_po, level)
-        if len(teks) <= batas:
-            return teks
-    return teks
+def susun_pesan_spk(po, bukti=(), pengirim="", ref_po=""):
+    """Satu pesan teks berisi semua keterangan beserta tautan file. Dipakai sebagai cadangan (tombol WhatsApp manual)
+    bila pengiriman otomatis tidak aktif atau gagal. po: dict atau None; bukti: daftar dict dengan 'links'."""
+    bagian = []
+    if po:
+        teks = keterangan_po(po)
+        if po.get("links"):
+            teks += "\nFile PO: " + " ".join(_pendek(u) for u in po["links"])
+        bagian.append(teks)
+    no_po = (po or {}).get("no_dokumen") or ref_po
+    for b in bukti:
+        links = [_pendek(u) for u in b.get("links", [])]
+        teks = keterangan_bukti(b, no_po, 1, max(len(links), 1))
+        bagian.append(teks + ("\n" + "\n".join(f"{i}. {u}" for i, u in enumerate(links, 1)) if links else ""))
+    if pengirim:
+        bagian.append(f"(dikirim dari aplikasi CRM oleh {pengirim})")
+    return "\n\n".join(bagian)
