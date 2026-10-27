@@ -2114,17 +2114,17 @@ if tab_sj is not None:
                 if not pos:
                     st.info("Belum ada dokumen PO di menu Dokumen.")
                 else:
-                    rp = pd.DataFrame(ringkas_po(pos, sj_list))
+                    ringkas_p = pd.DataFrame(ringkas_po(pos, sj_list))
                     k1_, k2_ = st.columns([2, 3])
                     cari_po = k1_.text_input("Cari customer atau nomor PO", key="sj_cari_po")
                     st_po = k2_.multiselect("Status", ["Belum kirim", "Berjalan", "Selesai", "Lebih kirim", "Qty PO belum terbaca"],
                                             default=["Belum kirim", "Berjalan", "Lebih kirim", "Qty PO belum terbaca"], key="sj_st_po")
                     if cari_po:
                         t_ = cari_po.lower()
-                        rp = rp[rp["customer"].str.lower().str.contains(t_, regex=False) | rp["no_po"].str.lower().str.contains(t_, regex=False)]
-                    rp = rp[rp["status"].isin(st_po)].reset_index(drop=True)
+                        ringkas_p = ringkas_p[ringkas_p["customer"].str.lower().str.contains(t_, regex=False) | ringkas_p["no_po"].str.lower().str.contains(t_, regex=False)]
+                    ringkas_p = ringkas_p[ringkas_p["status"].isin(st_po)].reset_index(drop=True)
                     sel = st.dataframe(
-                        rp[["no_po", "customer", "tanggal", "kg_po", "kg_terkirim", "sisa_kg", "persen", "rit", "nilai_terkirim", "status"]],
+                        ringkas_p[["no_po", "customer", "tanggal", "kg_po", "kg_terkirim", "sisa_kg", "persen", "rit", "nilai_terkirim", "status"]],
                         hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="sj_tbl_po",
                         column_config={"no_po": "No. PO", "customer": "Customer", "tanggal": "Tgl PO",
                                        "kg_po": st.column_config.NumberColumn("Qty PO (kg)", format="%d"),
@@ -2134,7 +2134,7 @@ if tab_sj is not None:
                                        "rit": "Rit", "status": "Status",
                                        "nilai_terkirim": st.column_config.NumberColumn("Nilai terkirim", format="Rp %d")})
                     if sel.selection.rows:
-                        pr = rp.iloc[sel.selection.rows[0]]
+                        pr = ringkas_p.iloc[sel.selection.rows[0]]
                         st.markdown(f"**Surat jalan untuk PO {pr['no_po'] or pr['id']} · {pr['customer']}**")
                         d_po = sj_df[sj_df["id_po_dok"] == pr["id"]]
                         if d_po.empty:
