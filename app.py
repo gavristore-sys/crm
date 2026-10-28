@@ -222,7 +222,8 @@ def sambung_sj():
 def muat_sj():
     ws = sambung_sj()
     d = pd.DataFrame(baca_sj(ws)) if ws is not None else pd.DataFrame()
-    return d.reindex(columns=KOLOM_SJ).fillna("").astype(str)
+    d = d.reindex(columns=KOLOM_SJ).fillna("").astype(str)
+    return d[d["no_do"].str.strip() != ""]  # baris kosong sisa penghapusan manual di Sheet diabaikan
 
 
 @st.cache_resource
@@ -2147,6 +2148,12 @@ if tab_sj is not None:
 
             n_batal = sum(1 for s in sj_list if sj_batal(s))
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
+            if st.button("🔄 Muat ulang data dari Sheet", key="sj_muat_ulang",
+                         help="Data Sheet disimpan sementara selama 5 menit. Klik ini setelah mengubah Sheet langsung."):
+                muat_sj.clear()
+                muat_pen.clear()
+                muat_dokumen.clear()
+                st.rerun()
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Surat jalan", len(sj_list) - n_batal)
             m2.metric("Belum dicocokkan", n_belum)
