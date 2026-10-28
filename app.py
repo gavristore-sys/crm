@@ -37,11 +37,15 @@ from pesan_spk import fmt_angka_id, fmt_kuantitas, keterangan_bukti, keterangan_
 from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak, simpan_hak, ws_hak
 from hakakses import baca as baca_hak
 import drive_io
-from dbf import baca_dbf
+from dbf import baca_dbf, info_dbf
+from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, bangun_siklus, ganti_isi, hitung_tahap
+from penagihan import jenis_berkas, siapkan as siapkan_pen, ws_tabel
+from penagihan import baca as baca_pen
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
 from suratjalan import kg_hitung, ringkas_po, saran_massal, selisih_persen, terkirim_per_po, angka as angka_sj
 from suratjalan import baca as baca_sj
+from suratjalan import tautan_nomor_po
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
 
@@ -219,6 +223,20 @@ def muat_sj():
     ws = sambung_sj()
     d = pd.DataFrame(baca_sj(ws)) if ws is not None else pd.DataFrame()
     return d.reindex(columns=KOLOM_SJ).fillna("").astype(str)
+
+
+@st.cache_resource
+def sambung_pen(jenis):
+    """Tab salinan tabel internal (Permohonan, Kwitansi, Pembayaran, TandaTerima), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else ws_tabel(sh, jenis)
+
+
+@st.cache_data(ttl=300)
+def muat_pen(jenis):
+    ws = sambung_pen(jenis)
+    d = pd.DataFrame(baca_pen(ws)) if ws is not None else pd.DataFrame()
+    return d.reindex(columns=TABEL_PEN[jenis]["kolom"]).fillna("").astype(str)
 
 
 @st.cache_resource
@@ -2119,6 +2137,9 @@ if tab_sj is not None:
             pos = daftar_po(dok_po.to_dict("records"))
             peta_po = {p["id"]: p for p in pos}
             terk = terkirim_per_po(sj_list)
+            mhn_l = muat_pen("Permohonan").to_dict("records")
+            cocok_ref, po_hilang, bentrok_ref = tautan_nomor_po(sj_list, mhn_l, pos)
+            peta_mk_sj = df.assign(kunci=df["nama_customer"].map(kunci_nama)).drop_duplicates("kunci").set_index("kunci")["marketing"]
 
             def label_po(p):
                 sisa = "" if p["kg"] is None else f" · sisa {fmt_angka_id(p['kg'] - terk.get(p['id'], 0.0))} kg"
@@ -2131,19 +2152,35 @@ if tab_sj is not None:
             m2.metric("Belum dicocokkan", n_belum)
             m3.metric("PO tercatat", len(pos))
             m4.metric("Batal", n_batal)
-            tampil = st.radio("Tampilan", ["Cocokkan", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
+            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
                               horizontal=True, label_visibility="collapsed", key="sj_tampil")
 
             if tampil == "Cocokkan":
+                if po_hilang:
+                    with st.expander(f"⚠ {len(po_hilang)} nomor PO di permohonan kwitansi belum ada di menu Dokumen"):
+                        st.caption("Unggah PO ini di menu Dokumen (jenis PO) agar surat jalannya bisa ditautkan otomatis.")
+                        st.dataframe(pd.DataFrame([{"Nomor PO": r_, "Customer": c_, "Surat jalan": len(n_), "No. SJ": ", ".join(n_)}
+                                                   for r_, c_, n_ in po_hilang]), hide_index=True, width="stretch")
+                if bentrok_ref:
+                    with st.expander(f"⚠ {len(bentrok_ref)} tautan manual berbeda dengan nomor PO di permohonan"):
+                        st.dataframe(pd.DataFrame([{"No. SJ": n_, "PO tertaut": label_po(peta_po[a_]) if a_ in peta_po else a_,
+                                                    "PO menurut permohonan": label_po(peta_po[b_])} for n_, a_, b_ in bentrok_ref]),
+                                     hide_index=True, width="stretch")
                 belum = [s for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s)]
                 if not belum:
                     st.success("Semua surat jalan sudah dicocokkan dengan PO." if sj_list else "Belum ada surat jalan. Buka tampilan Impor.")
                 elif not pos:
                     st.warning("Belum ada dokumen PO di menu Dokumen, jadi belum ada yang bisa dicocokkan.")
                 else:
-                    saran = saran_massal(belum, pos, terk)
-                    st.caption("Kolom PO sudah terisi untuk saran yang yakin (customer sama dan harga sama, atau PO satu-satunya). "
-                               "Periksa, ganti bila perlu, isi baris yang kosong, lalu simpan sekaligus.")
+                    terk_a = dict(terk)
+                    for s_ in belum:
+                        if s_["no_do"] in cocok_ref:
+                            terk_a[cocok_ref[s_["no_do"]]] = terk_a.get(cocok_ref[s_["no_do"]], 0.0) + kg_hitung(s_)
+                    saran = saran_massal([s_ for s_ in belum if s_["no_do"] not in cocok_ref], pos, terk_a)
+                    if cocok_ref:
+                        st.success(f"{len(cocok_ref)} surat jalan sudah pasti cocok lewat nomor PO di permohonan kwitansi.")
+                    st.caption("Kolom PO sudah terisi untuk yang pasti (nomor PO sama) dan saran yang yakin (customer dan harga sama, "
+                               "atau PO satu-satunya). Periksa, ganti bila perlu, isi baris yang kosong, lalu simpan sekaligus.")
                     cust = st.multiselect("Customer", sorted({s["n_cus"] for s in belum}), key="sj_f_cust")
                     peta_label = {label_po(p): p["id"] for p in pos}
                     baris = []
@@ -2151,10 +2188,13 @@ if tab_sj is not None:
                         if cust and s["n_cus"] not in cust:
                             continue
                         sr = saran.get(s["no_do"])
-                        baris.append({"PO": label_po(peta_po[sr[0]]) if sr and sr[1] else None, "No. SJ": s["no_do"],
+                        pasti = cocok_ref.get(s["no_do"])
+                        baris.append({"PO": label_po(peta_po[pasti]) if pasti else (label_po(peta_po[sr[0]]) if sr and sr[1] else None),
+                                      "No. SJ": s["no_do"],
                                       "Tgl kirim": s["tgl_do"], "Customer": s["n_cus"], "Jobsite": s["njobsite"],
                                       "Kg": kg_hitung(s), "Harga": angka_sj(s["harga_po"]),
-                                      "Saran": ("Yakin" if sr and sr[1] else f"Periksa ({sr[2]} PO)") if sr else "Tidak ada PO customer ini"})
+                                      "Saran": "Pasti (nomor PO)" if pasti else (("Yakin" if sr and sr[1] else f"Periksa ({sr[2]} PO)")
+                                                                              if sr else "Tidak ada PO customer ini")})
                     tabel = pd.DataFrame(baris)
                     if tabel.empty:
                         st.info("Tidak ada surat jalan untuk filter ini.")
@@ -2180,6 +2220,54 @@ if tab_sj is not None:
                                     st.rerun()
                         else:
                             st.info("Akun Anda hanya boleh melihat. Tautan disimpan oleh pengguna dengan hak edit.")
+
+            elif tampil == "Siklus penagihan":
+                kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+                if not (mhn_l or kwt_l):
+                    st.info("Data permohonan kwitansi, kwitansi, pembayaran, dan tanda terima belum diimpor. Buka tampilan Impor "
+                            "dan unggah DBT002_mhn, DBT003, DBT004, dan DBT005.")
+                sik = bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini())
+                if not sik:
+                    st.info("Belum ada surat jalan. Buka tampilan Impor.")
+                else:
+                    hit = hitung_tahap(sik)
+                    for c_, t_ in zip(st.columns(len(TAHAP_SIKLUS)), TAHAP_SIKLUS):
+                        c_.metric(f"Tunggu {t_.lower()}", hit[t_])
+                    st.caption(f"Selesai (kwitansi lunas dan tanda terima ada): {hit['Selesai']} · tanpa kwitansi: {hit['Tanpa kwitansi']}")
+                    for r_ in sik:
+                        r_["mkt"] = peta_mk_sj.get(kunci_nama(r_["n_cus"]), "") or r_["n_mkt"]
+                    g1, g2, g3 = st.columns([3, 3, 2])
+                    tahap_p = g1.multiselect("Sedang menunggu", TAHAP_SIKLUS, default=TAHAP_SIKLUS, key="sk_tahap")
+                    mk_opsi = sorted({r_["mkt"] for r_ in sik if r_["mkt"]})
+                    mk_p = g2.multiselect("Marketing", mk_opsi, key="sk_mk")
+                    batas = g3.number_input("Tertahan lebih dari (hari)", 0, 90, 3, key="sk_batas")
+                    cari_sk = st.text_input("Cari nomor SJ, customer, jobsite, nomor kwitansi", key="sk_cari")
+                    cek = lambda b_: "✅" if b_ else "⏳"
+                    baris = []
+                    for r_ in sik:
+                        if r_["menunggu"] not in tahap_p or (mk_p and r_["mkt"] not in mk_p):
+                            continue
+                        if cari_sk and cari_sk.lower() not in " ".join([r_["no_do"], r_["n_cus"], r_["njobsite"], r_["no_kwt"]]).lower():
+                            continue
+                        po_ = peta_po.get(r_["id_po_dok"])
+                        baris.append({"⚠": "⚠" if (r_["hari"] or 0) > batas else "", "No. SJ": r_["no_do"], "Customer": r_["n_cus"],
+                                      "Jobsite": r_["njobsite"], "Tgl kirim": r_["tgl_do"], "Kg": r_["kg"],
+                                      "PO": (po_["no_po"] or f"#{po_['id']}") if po_ else "",
+                                      "Bongkar": cek(r_["bongkar"]), "Permohonan": cek(r_["permohonan"]), "Kwitansi": cek(r_["kwitansi"]),
+                                      "Tanda terima": cek(r_["tanda_terima"]), "Bayar": r_["bayar"],
+                                      "Menunggu": r_["menunggu"], "Hari": r_["hari"], "No. kwitansi": r_["no_kwt"],
+                                      "Nilai kwitansi": r_["nilai_kwt"], "Terbayar": r_["terbayar"], "Marketing": r_["mkt"]})
+                    tsk = pd.DataFrame(baris)
+                    if tsk.empty:
+                        st.info("Tidak ada surat jalan untuk filter ini.")
+                    else:
+                        tsk = tsk.sort_values("Hari", ascending=False, na_position="last")
+                        st.caption(f"{len(tsk)} surat jalan · ⚠ = tertahan lebih dari {batas} hari di tahap yang sedang ditunggu")
+                        st.dataframe(tsk, hide_index=True, width="stretch",
+                                     column_config={"Kg": st.column_config.NumberColumn(format="%d"),
+                                                    "Nilai kwitansi": st.column_config.NumberColumn(format="Rp %d"),
+                                                    "Terbayar": st.column_config.NumberColumn(format="Rp %d")})
+                        st.download_button("Unduh CSV", tsk.to_csv(index=False).encode("utf-8-sig"), "siklus_penagihan.csv", "text/csv")
 
             elif tampil == "Per PO":
                 if not pos:
@@ -2310,37 +2398,65 @@ if tab_sj is not None:
 
             else:  # Impor
                 if not bisa_input:
-                    st.info("Akun Anda tidak punya hak input, jadi tidak bisa mengimpor surat jalan.")
+                    st.info("Akun Anda tidak punya hak input, jadi tidak bisa mengimpor data.")
                 else:
-                    st.caption("Unggah berkas DBT002.DBF dari sistem internal. Nomor surat jalan yang sudah ada diperbarui, "
-                               "yang baru ditambahkan. Tautan ke PO tidak berubah. Data yang ditandai terhapus di DBF dilewati.")
-                    f_dbf = st.file_uploader("Berkas DBT002.DBF", type=["dbf"], key="sj_dbf")
-                    if f_dbf is not None:
+                    st.caption("Unggah berkas DBF dari sistem internal, boleh sekaligus: DBT002 (surat jalan), DBT002_mhn (permohonan kwitansi), "
+                               "DBT003 (kwitansi), DBT004 (pembayaran), DBT005 (tanda terima). Jenis berkas dikenali dari isinya. "
+                               "Surat jalan: nomor yang sudah ada diperbarui, yang baru ditambahkan, tautan PO tidak berubah. "
+                               "Keempat tabel lain: isinya digantikan dengan data terbaru. Data yang ditandai terhapus di DBF dilewati.")
+                    tahun_i = int(st.number_input("Impor data mulai tahun", 2000, 2100, TAHUN_AWAL, key="sj_tahun"))
+                    f_list = st.file_uploader("Berkas DBF", type=["dbf"], accept_multiple_files=True, key="sj_dbf")
+                    paket = {}
+                    for f_dbf in f_list or []:
                         try:
-                            baris_dbf, info_d = baca_dbf(f_dbf.getvalue(), kolom=SUMBER_SJ)
-                            if "NO_DO" not in [c["nama"].upper() for c in info_d["kolom"]]:
-                                raise ValueError("Kolom NO_DO tidak ada. Pastikan ini berkas DBT002.DBF (tabel surat jalan).")
-                            recs_d = dari_dbf(baris_dbf)
+                            raw_d = f_dbf.getvalue()
+                            info_d = info_dbf(raw_d)
+                            jenis_d = jenis_berkas([c["nama"] for c in info_d["kolom"]])
+                            if jenis_d is None:
+                                raise ValueError("jenis berkas tidak dikenali (bukan DBT002, DBT002_mhn, DBT003, DBT004, atau DBT005)")
+                            if jenis_d == "SuratJalan":
+                                b_d, _ = baca_dbf(raw_d, kolom=SUMBER_SJ)
+                                semua_d = dari_dbf(b_d)
+                                recs_d = [r_ for r_ in semua_d if r_["tgl_do"][:4].isdigit() and int(r_["tgl_do"][:4]) >= tahun_i]
+                                lewat_d = len(b_d) - len(recs_d)
+                            else:
+                                b_d, _ = baca_dbf(raw_d, kolom=TABEL_PEN[jenis_d]["kolom"])
+                                recs_d, lewat_d = siapkan_pen(jenis_d, b_d, tahun_i)
                         except Exception as e:
-                            st.error(f"Berkas tidak bisa dibaca: {e}")
-                            recs_d = []
-                        if recs_d:
+                            st.error(f"{f_dbf.name}: tidak bisa dibaca ({e})")
+                            continue
+                        paket[jenis_d] = recs_d
+                        nama_d = "Surat jalan (DBT002)" if jenis_d == "SuratJalan" else TABEL_PEN[jenis_d]["nama"]
+                        if jenis_d == "SuratJalan":
                             b_, u_, s_ = bandingkan(sj_df.to_dict("records"), recs_d)
-                            st.write(f"Record di berkas: {info_d['jumlah_record']} · dipakai: {len(recs_d)} · "
-                                     f"**baru {b_}**, **berubah {u_}**, tidak berubah {s_}")
-                            st.dataframe(pd.DataFrame(recs_d)[["no_do", "tgl_do", "n_cus", "njobsite", "qbersih_m", "qbersih_b", "harga_po"]].tail(10),
-                                         hide_index=True, width="stretch")
-                            if st.button("Impor sekarang", type="primary", disabled=(b_ + u_ == 0)):
-                                try:
-                                    hasil = impor_sj(ws_sj, recs_d)
-                                except Exception as e:
-                                    st.error(f"Gagal mengimpor: {e}")
+                            st.write(f"**{nama_d}** ({f_dbf.name}): record {info_d['jumlah_record']}, dipakai {len(recs_d)}, "
+                                     f"dilewati {lewat_d} · baru {b_}, berubah {u_}, tidak berubah {s_}")
+                        else:
+                            st.write(f"**{nama_d}** ({f_dbf.name}): record {info_d['jumlah_record']}, dipakai {len(recs_d)}, "
+                                     f"dilewati {lewat_d} (sebelum {tahun_i} atau tanpa tanggal) · isi tab '{jenis_d}' akan diganti")
+                    if paket and st.button(f"Impor {len(paket)} berkas", type="primary"):
+                        hasil_i, galat_i = [], []
+                        for jenis_d, recs_d in paket.items():
+                            if not recs_d:
+                                galat_i.append(f"{jenis_d}: tidak ada data sejak {tahun_i}, dilewati")
+                                continue
+                            try:
+                                if jenis_d == "SuratJalan":
+                                    h_ = impor_sj(ws_sj, recs_d)
+                                    hasil_i.append(f"surat jalan {h_[0]} baru, {h_[1]} diperbarui")
                                 else:
-                                    muat_sj.clear()
-                                    st.session_state["pesan"] = f"Impor selesai: {hasil[0]} baru, {hasil[1]} diperbarui."
-                                    st.rerun()
-                        elif f_dbf is not None:
-                            st.warning("Tidak ada surat jalan yang bisa dibaca dari berkas ini.")
+                                    n_ = ganti_isi(sambung_pen(jenis_d), jenis_d, recs_d)
+                                    hasil_i.append(f"{jenis_d} {n_} baris")
+                            except Exception as e:
+                                galat_i.append(f"{jenis_d}: gagal ({e})")
+                        muat_sj.clear()
+                        muat_pen.clear()
+                        for g_ in galat_i:
+                            st.error(g_)
+                        if hasil_i:
+                            st.session_state["pesan"] = "Impor selesai: " + "; ".join(hasil_i) + "."
+                            if not galat_i:
+                                st.rerun()
 
 if tab_pipeline is not None:
     with tab_pipeline:

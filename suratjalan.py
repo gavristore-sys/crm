@@ -198,6 +198,50 @@ def _kata_aspal(teks):
     return {w for w in re.findall(r"[A-Z0-9]+", str(teks).upper()) if w not in ("ASPAL", "CURAH", "DRUM")}
 
 
+def _no(x):
+    return re.sub(r"[^A-Z0-9]", "", str(x).upper())
+
+
+def tautan_nomor_po(sj_list, mhn, pos):
+    """Tautan surat jalan -> PO yang pasti, dari nomor PO di permohonan kwitansi (ref_no, dikaitkan lewat no_spb = no_do)
+    yang sama persis dengan nomor dokumen PO di menu Dokumen (huruf besar/kecil, spasi, dan tanda baca diabaikan;
+    bila nomor sama dipakai beberapa customer, customer juga harus cocok).
+    Mengembalikan (cocok, belum_ada, bentrok):
+      cocok     {no_do: id PO} untuk surat jalan yang belum ditautkan,
+      belum_ada [(ref_no, customer, [no_do, ...])] nomor PO di permohonan yang belum diunggah ke menu Dokumen,
+      bentrok   [(no_do, id PO tertaut, id PO menurut nomor permohonan)] tautan manual yang beda dengan permohonan."""
+    ref = {}
+    for m in mhn:
+        r = str(m.get("ref_no", "")).strip()
+        if r and str(m.get("no_spb", "")).strip():
+            ref.setdefault(str(m["no_spb"]).strip(), r)
+    indeks = {}
+    for p in pos:
+        indeks.setdefault(_no(p["no_po"]), []).append(p)
+    cocok, hilang, bentrok = {}, {}, []
+    for s in sj_list:
+        if batal(s):
+            continue
+        no = str(s.get("no_do", "")).strip()
+        r = ref.get(no)
+        if not r:
+            continue
+        kand = indeks.get(_no(r), [])
+        if len(kand) > 1:
+            kunci = kunci_nama(s.get("n_cus", ""))
+            kand = [p for p in kand if _sama_customer(kunci, p["kunci"])]
+        if len(kand) != 1:
+            if not kand:
+                hilang.setdefault(r, [str(s.get("n_cus", "")), []])[1].append(no)
+            continue
+        tertaut = str(s.get("id_po_dok", "")).strip()
+        if not tertaut:
+            cocok[no] = kand[0]["id"]
+        elif tertaut != kand[0]["id"]:
+            bentrok.append((no, tertaut, kand[0]["id"]))
+    return cocok, [(r, v[0], v[1]) for r, v in hilang.items()], bentrok
+
+
 def terkirim_per_po(sj_list):
     """{id_po_dok: kg} dari surat jalan yang sudah ditautkan dan tidak batal."""
     t = {}
