@@ -270,3 +270,90 @@ def cocokkan_bukti(bukti, byr, peta_kcus, hari_sebelum=3, hari_sesudah=7):
             g["kwitansi"].add(x["no_kwt"])
     tanpa = [{**g, "kwitansi": ", ".join(sorted(k for k in g["kwitansi"] if k))} for g in sisa.values()]
     return hasil, sorted(tanpa, key=lambda g: g["tgl_rk"], reverse=True)
+
+
+# ---------- piutang dan uang muka ----------
+
+BUCKET = ["Belum ada tanda terima", "0-30 hari", "31-60 hari", "61-90 hari", ">90 hari"]
+
+
+def _bucket(umur):
+    if umur is None:
+        return BUCKET[0]
+    return BUCKET[1] if umur <= 30 else BUCKET[2] if umur <= 60 else BUCKET[3] if umur <= 90 else BUCKET[4]
+
+
+def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, hari_ini, toleransi_rp=1000.0):
+    """Piutang dan uang muka dari kwitansi.
+    Piutang = kwitansi 'P' (normal dan realisasi uang muka) yang tidak batal: sisa = nil_kwt - total_byr tidak batal.
+    Umur dihitung dari tanggal tanda terima (diterima customer); belum ada tanda terima = bucket tersendiri.
+    Jatuh tempo = tanggal tanda terima + jt_tempo customer (jt_kcus: {k_cus: hari}); tanpa jt_tempo tidak dihitung.
+    Uang muka = kwitansi 'U': yang sudah direalisasi = jumlah nil_kwt kwitansi realisasinya (no_kwt <> nokwt_um).
+    Mengembalikan (piutang, uang_muka): list of dict."""
+    bayar = {}
+    for b in byr:
+        if not _s(b.get("btl_byr")):
+            n = _s(b.get("no_kwt"))
+            bayar[n] = bayar.get(n, 0.0) + angka(b.get("total_byr"))
+    tgl_tt = {}
+    for t in ttk:
+        d = _tgl(t.get("tgl_ttk"))
+        n = _s(t.get("no_kwt"))
+        if d and (n not in tgl_tt or d > tgl_tt[n]):
+            tgl_tt[n] = d
+    aktif = [k for k in kwt if not _s(k.get("id_batal"))]
+    realisasi = {}
+    piutang = []
+    for k in aktif:
+        no, um = _s(k.get("no_kwt")), _s(k.get("nokwt_um"))
+        if _s(k.get("type_kwt")).upper() == "U":
+            continue
+        kc = _s(k.get("k_cus"))
+        nilai, terbayar = angka(k.get("nil_kwt")), bayar.get(no, 0.0)
+        jenis = "Normal" if no == um else "Realisasi uang muka"
+        if no != um:
+            realisasi.setdefault(um, []).append(nilai)
+        t_ttk = tgl_tt.get(no)
+        umur = max((hari_ini - t_ttk).days, 0) if t_ttk else None
+        jt = jt_kcus.get(kc)
+        tempo = t_ttk + timedelta(days=int(jt)) if (t_ttk and jt is not None) else None
+        sisa = nilai - terbayar
+        piutang.append({"no_kwt": no, "jenis": jenis, "k_cus": kc, "customer": nama_kcus.get(kc) or kc,
+                        "tgl_kwt": _s(k.get("tgl_kwt")), "tgl_ttk": t_ttk.isoformat() if t_ttk else "",
+                        "nilai": nilai, "terbayar": terbayar, "sisa": sisa, "lunas": sisa <= toleransi_rp,
+                        "umur": umur, "bucket": _bucket(umur), "jatuh_tempo": tempo.isoformat() if tempo else "",
+                        "lewat": max((hari_ini - tempo).days, 0) if tempo else None})
+    uang_muka = []
+    for k in aktif:
+        if _s(k.get("type_kwt")).upper() != "U":
+            continue
+        no, kc = _s(k.get("no_kwt")), _s(k.get("k_cus"))
+        nilai = angka(k.get("nil_kwt"))
+        real = realisasi.get(no, [])
+        sudah = sum(real)
+        d = _tgl(k.get("tgl_kwt"))
+        sisa = nilai - sudah
+        uang_muka.append({"no_kwt": no, "k_cus": kc, "customer": nama_kcus.get(kc) or kc, "tgl_kwt": _s(k.get("tgl_kwt")),
+                          "nilai": nilai, "direalisasi": sudah, "sisa": sisa, "jumlah_realisasi": len(real),
+                          "status": "Belum ada realisasi" if not real else ("Sebagian" if sisa > toleransi_rp else "Penuh"),
+                          "umur": max((hari_ini - d).days, 0) if d else None})
+    return piutang, uang_muka
+
+
+def ringkas_umur_piutang(piutang):
+    """Satu baris per customer: sisa piutang per bucket umur, total, jumlah kwitansi, dan sisa yang lewat jatuh tempo.
+    Hanya kwitansi yang belum lunas."""
+    per = {}
+    for p in piutang:
+        if p["lunas"]:
+            continue
+        g = per.setdefault(p["customer"], {"customer": p["customer"], "kwitansi": 0, "total": 0.0, "lewat_tempo": 0.0,
+                                           "terlama": None, **{b: 0.0 for b in BUCKET}})
+        g["kwitansi"] += 1
+        g["total"] += p["sisa"]
+        g[p["bucket"]] += p["sisa"]
+        if p["lewat"]:
+            g["lewat_tempo"] += p["sisa"]
+        if p["umur"] is not None and (g["terlama"] is None or p["umur"] > g["terlama"]):
+            g["terlama"] = p["umur"]
+    return sorted(per.values(), key=lambda g: g["total"], reverse=True)

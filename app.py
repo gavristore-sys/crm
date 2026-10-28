@@ -41,6 +41,7 @@ from dbf import baca_dbf, info_dbf
 from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, bangun_siklus, ganti_isi, hitung_tahap
 from penagihan import jenis_berkas, siapkan as siapkan_pen, ws_tabel
 from penagihan import BEDA as BUKTI_BEDA, COCOK as BUKTI_COCOK, cocokkan_bukti, tagihan_per_po
+from penagihan import BUCKET as BUCKET_UMUR, bangun_piutang, ringkas_umur_piutang
 from penagihan import baca as baca_pen
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
@@ -2131,8 +2132,8 @@ if tab_sj is not None:
         else:
             sj_df = muat_sj()
             dok_po = muat_dokumen()
+            kunci_boleh = set(df["nama_customer"].map(kunci_nama))
             if pengguna["peran"] != "admin":  # non-admin hanya melihat customer yang boleh ia lihat
-                kunci_boleh = set(df["nama_customer"].map(kunci_nama))
                 sj_df = sj_df[sj_df["n_cus"].map(kunci_nama).isin(kunci_boleh)]
                 dok_po = dok_po[dok_po["kunci"].isin(kunci_boleh)]
             sj_list = sj_df.to_dict("records")
@@ -2160,7 +2161,7 @@ if tab_sj is not None:
             m2.metric("Belum dicocokkan", n_belum)
             m3.metric("PO tercatat", len(pos))
             m4.metric("Batal", n_batal)
-            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Cek bukti bayar", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
+            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Piutang", "Cek bukti bayar", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
                               horizontal=True, label_visibility="collapsed", key="sj_tampil")
 
             if tampil == "Cocokkan":
@@ -2276,6 +2277,74 @@ if tab_sj is not None:
                                                     "Nilai kwitansi": st.column_config.NumberColumn(format="Rp %d"),
                                                     "Terbayar": st.column_config.NumberColumn(format="Rp %d")})
                         st.download_button("Unduh CSV", tsk.to_csv(index=False).encode("utf-8-sig"), "siklus_penagihan.csv", "text/csv")
+
+            elif tampil == "Piutang":
+                kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+                if not kwt_l:
+                    st.info("Data kwitansi belum diimpor. Buka tampilan Impor dan unggah DBT003, DBT004, dan DBT005.")
+                else:
+                    nama_kcus = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_list if r_["k_cus"]},
+                                 **dict(zip(df["id"].astype(str), df["nama_customer"]))}
+                    jt_num = pd.to_numeric(df["jt_tempo"], errors="coerce")
+                    jt_kcus = {str(i_): int(j_) for i_, j_ in zip(df["id"], jt_num) if pd.notna(j_) and j_ > 0}
+                    piu, um_l = bangun_piutang(kwt_l, byr_l, ttk_l, nama_kcus, jt_kcus, hari_ini())
+                    if pengguna["peran"] != "admin":
+                        piu = [p_ for p_ in piu if kunci_nama(p_["customer"]) in kunci_boleh]
+                        um_l = [u_ for u_ in um_l if kunci_nama(u_["customer"]) in kunci_boleh]
+                    q1, q2, q3 = st.columns([3, 3, 2])
+                    cari_pi = q1.text_input("Cari customer atau nomor kwitansi", key="pi_cari")
+                    mk_pi = q2.multiselect("Marketing", sorted({m_ for m_ in peta_mk_sj.values if m_}), key="pi_mk")
+                    tampil_lunas = q3.checkbox("Termasuk yang lunas", key="pi_lunas")
+                    def lolos(nama_, no_=""):
+                        if cari_pi and cari_pi.lower() not in f"{nama_} {no_}".lower():
+                            return False
+                        return not mk_pi or peta_mk_sj.get(kunci_nama(nama_), "") in mk_pi
+                    piu = [p_ for p_ in piu if lolos(p_["customer"], p_["no_kwt"])]
+                    um_l = [u_ for u_ in um_l if lolos(u_["customer"], u_["no_kwt"])]
+                    bel = [p_ for p_ in piu if not p_["lunas"]]
+                    um_belum = [u_ for u_ in um_l if u_["status"] != "Penuh"]
+                    m1_, m2_, m3_, m4_ = st.columns(4)
+                    m1_.metric("Total piutang", rp(sum(p_["sisa"] for p_ in bel)))
+                    m2_.metric("Kwitansi belum lunas", len(bel))
+                    m3_.metric("Lewat jatuh tempo", rp(sum(p_["sisa"] for p_ in bel if p_["lewat"])))
+                    m4_.metric("Uang muka belum direalisasi", rp(sum(u_["sisa"] for u_ in um_belum if u_["sisa"] > 0)))
+                    st.caption(f"Hanya kwitansi tahun {TAHUN_AWAL} ke atas yang diimpor, jadi piutang kwitansi tahun sebelumnya belum ikut. "
+                               "Umur dihitung dari tanggal tanda terima. Jatuh tempo = tanggal tanda terima + jt_tempo customer di data pelanggan "
+                               "(customer tanpa jt_tempo tidak dihitung lewat tempo).")
+                    ringkas_u = ringkas_umur_piutang(piu if not tampil_lunas else bel)
+                    if not ringkas_u:
+                        st.success("Tidak ada piutang yang belum lunas untuk filter ini.")
+                    else:
+                        tu = pd.DataFrame(ringkas_u)
+                        selp = st.dataframe(
+                            tu[["customer", "kwitansi", *BUCKET_UMUR, "total", "terlama", "lewat_tempo"]], hide_index=True, width="stretch",
+                            on_select="rerun", selection_mode="single-row", key="pi_tbl",
+                            column_config={"customer": "Customer", "kwitansi": "Kwitansi", "total": st.column_config.NumberColumn("Total sisa", format="Rp %d"),
+                                           "terlama": "Terlama (hari)", "lewat_tempo": st.column_config.NumberColumn("Lewat tempo", format="Rp %d"),
+                                           **{b_: st.column_config.NumberColumn(b_, format="Rp %d") for b_ in BUCKET_UMUR}})
+                        detail = [p_ for p_ in (piu if tampil_lunas else bel)
+                                  if not selp.selection.rows or p_["customer"] == tu.iloc[selp.selection.rows[0]]["customer"]]
+                        st.markdown("**Rincian kwitansi**" + (f" · {tu.iloc[selp.selection.rows[0]]['customer']}" if selp.selection.rows else " (semua; klik satu baris customer untuk menyaring)"))
+                        td = pd.DataFrame([{"No. kwitansi": p_["no_kwt"], "Jenis": p_["jenis"], "Customer": p_["customer"], "Tgl kwitansi": p_["tgl_kwt"],
+                                            "Tgl tanda terima": p_["tgl_ttk"], "Umur (hari)": p_["umur"], "Jatuh tempo": p_["jatuh_tempo"],
+                                            "Lewat (hari)": p_["lewat"], "Nilai": p_["nilai"], "Terbayar": p_["terbayar"], "Sisa": p_["sisa"]}
+                                           for p_ in sorted(detail, key=lambda x: (x["umur"] is None, -(x["umur"] or 0)))])
+                        st.dataframe(td, hide_index=True, width="stretch",
+                                     column_config={c_: st.column_config.NumberColumn(format="Rp %d") for c_ in ("Nilai", "Terbayar", "Sisa")})
+                        st.download_button("Unduh CSV rincian", td.to_csv(index=False).encode("utf-8-sig"), "piutang.csv", "text/csv")
+                    with st.expander(f"Uang muka (kwitansi pembayaran dimuka) · {len(um_belum)} belum direalisasi penuh"):
+                        st.caption("Sisa = nilai kwitansi uang muka dikurangi nilai kwitansi realisasinya. Pembayaran uang muka tercatat pada kwitansi "
+                                   "realisasi (bukan pada kwitansi uang muka), jadi status bayar uang muka dilihat di rincian piutang di atas.")
+                        st_um = st.multiselect("Status", ["Belum ada realisasi", "Sebagian", "Penuh"], default=["Belum ada realisasi", "Sebagian"], key="um_status")
+                        tum = pd.DataFrame([{"No. kwitansi": u_["no_kwt"], "Customer": u_["customer"], "Tgl": u_["tgl_kwt"], "Umur (hari)": u_["umur"],
+                                             "Nilai": u_["nilai"], "Direalisasi": u_["direalisasi"], "Sisa": u_["sisa"],
+                                             "Jumlah realisasi": u_["jumlah_realisasi"], "Status": u_["status"]}
+                                            for u_ in sorted(um_l, key=lambda x: -(x["umur"] or 0)) if u_["status"] in st_um])
+                        if tum.empty:
+                            st.info("Tidak ada uang muka untuk status ini.")
+                        else:
+                            st.dataframe(tum, hide_index=True, width="stretch",
+                                         column_config={c_: st.column_config.NumberColumn(format="Rp %d") for c_ in ("Nilai", "Direalisasi", "Sisa")})
 
             elif tampil == "Cek bukti bayar":
                 byr_l = muat_pen("Pembayaran").to_dict("records")
