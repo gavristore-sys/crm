@@ -6,7 +6,8 @@ import gspread
 from sheets_io import edit_kolom, pastikan_kolom
 
 KOLOM = ["id", "tanggal", "id_pelanggan", "nama_customer", "jenis", "nama_pic", "jabatan_pic", "lokasi",
-         "ringkasan", "hasil", "dicatat_oleh", "dibuat", "diubah_oleh", "diubah_pada"]
+         "ringkasan", "hasil", "dicatat_oleh", "dibuat", "diubah_oleh", "diubah_pada", "lampiran"]
+MAKS_LAMPIRAN = 5   # file bukti pendukung per interaksi
 JENIS = ["Telepon", "WhatsApp", "Email", "Kunjungan", "Rapat", "Lainnya"]
 
 
@@ -25,6 +26,23 @@ def info_kontak(nama_pic, jabatan_pic, lokasi):
     if tempat:
         bagian.append(f"Lokasi: {tempat}")
     return " · ".join(bagian)
+
+
+def daftar_lampiran(rec):
+    """Berkas bukti milik satu interaksi: [{nama_file, ukuran_kb, sha256, drive_file_id, drive_url}]."""
+    import json
+    try:
+        j = json.loads(str(rec.get("lampiran") or ""))
+    except ValueError:
+        return []
+    return [x for x in j if isinstance(x, dict)] if isinstance(j, list) else []
+
+
+def gabung_lampiran(rec, baru):
+    """JSON lampiran lama + berkas baru, siap disimpan di kolom 'lampiran'."""
+    import json
+    semua = daftar_lampiran(rec) + list(baru)
+    return json.dumps(semua, ensure_ascii=False) if semua else ""
 
 
 def ws_interaksi(sh):
@@ -60,7 +78,7 @@ def tambah_interaksi(ws, rec):
 
 def ubah_interaksi(ws, id_interaksi, isi, oleh):
     """Ubah tanggal / jenis / PIC / jabatan / lokasi / ringkasan / hasil. Siapa dan kapan mengubah dicatat."""
-    boleh = {"tanggal", "jenis", "nama_pic", "jabatan_pic", "lokasi", "ringkasan", "hasil"}
+    boleh = {"tanggal", "jenis", "nama_pic", "jabatan_pic", "lokasi", "ringkasan", "hasil", "lampiran"}
     if set(isi) - boleh:
         raise ValueError("Kolom tidak boleh diubah: " + ", ".join(sorted(set(isi) - boleh)))
     if "ringkasan" in isi and not str(isi["ringkasan"]).strip():

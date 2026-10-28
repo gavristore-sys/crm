@@ -13,7 +13,7 @@ from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti
 from wa import kirim_fonnte, normalisasi_nomor, samarkan
 from stafwa import baca as baca_staf, nonaktifkan_staf, tambah_staf, ws_staf
 from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, info_kontak, jabatan_terakhir, kanonik, opsi_unik
-from interaksi import tambah_interaksi, ubah_interaksi, ws_interaksi
+from interaksi import MAKS_LAMPIRAN, daftar_lampiran, gabung_lampiran, tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
 from tugas import KOLOM as KOLOM_TUGAS, hari_ini, sekarang, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
 from tugas import baca as baca_tugas
@@ -774,6 +774,41 @@ def simpan_ke_drive(sesi, files, jenis, tanggal_iso, no_dok, customer):
     return tersimpan, folder
 
 
+def galat_lampiran(files, sudah=0):
+    """Pesan kesalahan untuk file bukti interaksi (kosong = semua sah): PDF/JPG/PNG, maks. 3 MB dan 5 halaman per file."""
+    galat = []
+    if sudah + len(files) > MAKS_LAMPIRAN:
+        galat.append(f"Maksimal {MAKS_LAMPIRAN} lampiran per interaksi" + (f" (sudah ada {sudah})." if sudah else "."))
+    for nama_b, isi_b in files:
+        try:
+            periksa_berkas(nama_b, isi_b)
+        except ValueError as e:
+            galat.append(f"{nama_b}: {e}")
+    shas_ = [sha256_hex(isi) for _, isi in files]
+    if len(set(shas_)) < len(shas_):
+        galat.append("Ada file yang sama terunggah dua kali. Hapus salah satunya.")
+    return galat
+
+
+def unggah_lampiran(files, tanggal_iso, jenis, customer, sudah=0):
+    """Unggah bukti interaksi ke <folder utama>/Interaksi/<customer>. Bila ada yang gagal, yang sudah terunggah dibuang."""
+    sesi = sesi_drive()
+    folder_utama = drive_io.id_folder(_rahasia("drive_folder_id"))
+    tersimpan = []
+    try:
+        for i, (nama_b, isi_b) in enumerate(files, 1):
+            nm_i = nama_file_dokumen("Interaksi", tanggal_iso, jenis, customer, nama_b.rsplit(".", 1)[-1],
+                                     sudah + i, sudah + len(files))
+            hd = drive_io.simpan_dokumen(sesi, folder_utama, jalur_folder("Interaksi", customer), nm_i,
+                                         drive_io.mime_dari_nama(nm_i), isi_b, cache_folder_drive())
+            tersimpan.append({"nama_file": nm_i, "ukuran_kb": max(1, len(isi_b) // 1024), "sha256": sha256_hex(isi_b),
+                              "drive_file_id": hd["id"], "drive_url": hd["url"]})
+    except Exception:
+        batalkan_unggahan(sesi, tersimpan)
+        raise
+    return tersimpan
+
+
 def catat_dokumen(ws, dasar, tersimpan, folder):
     rec = {**dasar, "nama_file": tersimpan[0]["nama_file"], "ukuran_kb": sum(b_["ukuran_kb"] for b_ in tersimpan),
            "sha256": tersimpan[0]["sha256"], "folder": folder, "drive_file_id": tersimpan[0]["drive_file_id"],
@@ -1484,6 +1519,9 @@ if tab1 is not None:
                             st.caption(info)
                         st.write(it["ringkasan"] + (f"  \n*Hasil:* {it['hasil']}" if it["hasil"] else "")
                                  + (f"  \n*(diubah oleh {it['diubah_oleh']}, {it['diubah_pada'][:10]})*" if it["diubah_oleh"] else ""))
+                        if daftar_lampiran(it):
+                            st.caption("📎 Lampiran bukti")
+                            tombol_unduh_dokumen({"id": it["id"], "berkas": it["lampiran"]}, "inter")
 
             ws_i = sambung_interaksi()
             if bisa_input and ws_i is not None:
@@ -1510,15 +1548,29 @@ if tab1 is not None:
                         lokasi_i = st.text_input("Lokasi interaksi")
                         ringkasan = st.text_area("Ringkasan")
                         hasil = st.text_input("Hasil / tindak lanjut (opsional)")
+                        lamp_i = st.file_uploader(f"Lampiran bukti (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN} file", type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"lamp_i_{n_i}")
                         if st.form_submit_button("Simpan interaksi"):
                             try:
-                                tambah_interaksi(ws_i, {
-                                    "tanggal": tgl_i.isoformat(), "id_pelanggan": site,
-                                    "nama_customer": r["nama_customer"], "jenis": jenis,
-                                    "ringkasan": ringkasan.strip(), "hasil": hasil.strip(),
-                                    "nama_pic": kanonik(pic_n, opsi_pic), "jabatan_pic": kanonik(pic_j, opsi_jab),
-                                    "lokasi": " ".join(lokasi_i.split()),
-                                    "dicatat_oleh": pengguna["username"]})
+                                files_l = [(b.name, b.getvalue()) for b in (lamp_i or [])]
+                                galat_l = galat_lampiran(files_l)
+                                if galat_l:
+                                    raise ValueError(" ".join(galat_l))
+                                if not ringkasan.strip():
+                                    raise ValueError("Ringkasan wajib diisi.")
+                                tersimpan_l = unggah_lampiran(files_l, tgl_i.isoformat(), jenis, r["nama_customer"]) if files_l else []
+                                try:
+                                    tambah_interaksi(ws_i, {
+                                        "tanggal": tgl_i.isoformat(), "id_pelanggan": site,
+                                        "nama_customer": r["nama_customer"], "jenis": jenis,
+                                        "ringkasan": ringkasan.strip(), "hasil": hasil.strip(),
+                                        "nama_pic": kanonik(pic_n, opsi_pic), "jabatan_pic": kanonik(pic_j, opsi_jab),
+                                        "lokasi": " ".join(lokasi_i.split()),
+                                        "lampiran": gabung_lampiran({}, tersimpan_l),
+                                        "dicatat_oleh": pengguna["username"]})
+                                except Exception:
+                                    if tersimpan_l:
+                                        batalkan_unggahan(sesi_drive(), tersimpan_l)
+                                    raise
                             except ValueError as e:
                                 st.error(str(e))
                             except Exception as e:
@@ -1568,19 +1620,38 @@ if tab1 is not None:
                                                    index=opsi_jab.index(jab_k) if jab_k in opsi_jab else None,
                                                    placeholder="Ketik atau pilih", key=f"pic_j_e_{id_pilih}")
                             lokasi_e = w3.text_input("Lokasi interaksi", value=it_e["lokasi"])
+                            ada_l = daftar_lampiran(it_e)
+                            if ada_l:
+                                st.caption("Lampiran saat ini: " + ", ".join(x.get("nama_file", "file") for x in ada_l))
+                            lamp_e = st.file_uploader("Tambah lampiran bukti (opsional)", type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True,
+                                                      key=f"lamp_e_{id_pilih}_{st.session_state.get('n_lamp_e', 0)}")
                             if st.form_submit_button("Simpan perubahan"):
                                 try:
-                                    ubah_interaksi(ws_i, id_pilih, {"tanggal": tgl_e.isoformat(), "jenis": jenis_e,
-                                                                    "ringkasan": ringkasan_e.strip(),
-                                                                    "hasil": hasil_e.strip(), "nama_pic": kanonik(pic_n_e, opsi_pic),
-                                                                    "jabatan_pic": kanonik(pic_j_e, opsi_jab), "lokasi": lokasi_e.strip()},
-                                              pengguna["username"])
+                                    files_l = [(b.name, b.getvalue()) for b in (lamp_e or [])]
+                                    galat_l = galat_lampiran(files_l, sudah=len(ada_l))
+                                    if galat_l:
+                                        raise ValueError(" ".join(galat_l))
+                                    tersimpan_l = unggah_lampiran(files_l, tgl_e.isoformat(), jenis_e, r["nama_customer"],
+                                                                  sudah=len(ada_l)) if files_l else []
+                                    isi_e = {"tanggal": tgl_e.isoformat(), "jenis": jenis_e,
+                                             "ringkasan": ringkasan_e.strip(),
+                                             "hasil": hasil_e.strip(), "nama_pic": kanonik(pic_n_e, opsi_pic),
+                                             "jabatan_pic": kanonik(pic_j_e, opsi_jab), "lokasi": lokasi_e.strip()}
+                                    if tersimpan_l:
+                                        isi_e["lampiran"] = gabung_lampiran(it_e, tersimpan_l)
+                                    try:
+                                        ubah_interaksi(ws_i, id_pilih, isi_e, pengguna["username"])
+                                    except Exception:
+                                        if tersimpan_l:
+                                            batalkan_unggahan(sesi_drive(), tersimpan_l)
+                                        raise
                                 except ValueError as e:
                                     st.error(str(e))
                                 except Exception as e:
                                     st.error(f"Gagal menyimpan: {e}")
                                 else:
                                     pesan = "Interaksi diperbarui."
+                                    st.session_state["n_lamp_e"] = st.session_state.get("n_lamp_e", 0) + 1
                                     try:  # 'terakhir dihubungi' ikut maju bila tanggal baru lebih baru dari yang tercatat
                                         ids_semua = serumpun_df["id"].tolist()
                                         terbaru = max([x for x in serumpun_df["terakhir_dihubungi"] if x] + [""])
@@ -2409,14 +2480,28 @@ if tab_cepat is not None:
                     lokasi_c = st.text_input("Lokasi")
                     ringkasan_c = st.text_area("Ringkasan", height=100)
                     hasil_c = st.text_input("Hasil / tindak lanjut (opsional)")
+                    lamp_c = st.file_uploader(f"Lampiran bukti (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN} file", type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"lamp_c_{n_c}")
                     if st.form_submit_button("Simpan interaksi", type="primary"):
                         try:
-                            tambah_interaksi(ws_ic, {
-                                "tanggal": tgl_c.isoformat(), "id_pelanggan": site_c, "nama_customer": nama_c,
-                                "jenis": jenis_c, "nama_pic": kanonik(pic_c, opsi_pic_c),
-                                "jabatan_pic": kanonik(jab_c, opsi_jab_c), "lokasi": " ".join(lokasi_c.split()),
-                                "ringkasan": ringkasan_c.strip(), "hasil": hasil_c.strip(),
-                                "dicatat_oleh": pengguna["username"]})
+                            files_l = [(b.name, b.getvalue()) for b in (lamp_c or [])]
+                            galat_l = galat_lampiran(files_l)
+                            if galat_l:
+                                raise ValueError(" ".join(galat_l))
+                            if not ringkasan_c.strip():
+                                raise ValueError("Ringkasan wajib diisi.")
+                            tersimpan_l = unggah_lampiran(files_l, tgl_c.isoformat(), jenis_c, nama_c) if files_l else []
+                            try:
+                                tambah_interaksi(ws_ic, {
+                                    "tanggal": tgl_c.isoformat(), "id_pelanggan": site_c, "nama_customer": nama_c,
+                                    "jenis": jenis_c, "nama_pic": kanonik(pic_c, opsi_pic_c),
+                                    "jabatan_pic": kanonik(jab_c, opsi_jab_c), "lokasi": " ".join(lokasi_c.split()),
+                                    "ringkasan": ringkasan_c.strip(), "hasil": hasil_c.strip(),
+                                    "lampiran": gabung_lampiran({}, tersimpan_l),
+                                    "dicatat_oleh": pengguna["username"]})
+                            except Exception:
+                                if tersimpan_l:
+                                    batalkan_unggahan(sesi_drive(), tersimpan_l)
+                                raise
                         except ValueError as e:
                             st.error(str(e))
                         except Exception as e:
