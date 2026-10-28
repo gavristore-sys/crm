@@ -2,10 +2,11 @@
 -> tanda terima (DBT005) dan pembayaran (DBT004). Keempat tabel selain surat jalan disimpan di tab Sheet masing-masing
 sebagai salinan (tiap impor menggantikan isinya), hanya kolom yang dijelaskan pemilik sistem dan hanya data sejak
 tahun yang dipilih. Tanpa Streamlit di sini, agar mudah diuji."""
-from datetime import date
+from datetime import date, timedelta
 
 import gspread
-from suratjalan import _teks, angka, batal, kg_hitung, real
+from crm_data import kunci_nama
+from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
 
 TAHUN_AWAL = 2026   # data yang dianalisis: tahun ini dan sesudahnya
 
@@ -117,7 +118,7 @@ def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0):
         no = _s(s.get("no_do"))
         r = {"no_do": no, "n_cus": _s(s.get("n_cus")), "njobsite": _s(s.get("njobsite")), "tgl_do": _s(s.get("tgl_do")),
              "kg": kg_hitung(s), "id_po_dok": _s(s.get("id_po_dok")), "no_kwt": "", "nilai_kwt": 0.0, "terbayar": 0.0,
-             "n_mkt": "", "bongkar": False, "permohonan": False, "kwitansi": False, "tanda_terima": False,
+             "n_mkt": "", "kg_tagih": 0.0, "kwt_rinci": [], "bongkar": False, "permohonan": False, "kwitansi": False, "tanda_terima": False,
              "bayar": "Belum", "menunggu": "", "hari": None, "tgl_ref": ""}
         if _s(s.get("tdk_kwt")).upper() == "Y":
             r["menunggu"] = TANPA_KWT
@@ -138,6 +139,9 @@ def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0):
         r["tanda_terima"] = bool(kp) and all(_s(k["no_kwt"]) in tt for k in kp)
         r["no_kwt"] = ", ".join(_s(k["no_kwt"]) for k in kp)
         r["nilai_kwt"] = sum(angka(k.get("nil_kwt")) for k in kp)
+        ada_kp = {_s(k["no_kwt"]) for k in kp}
+        r["kg_tagih"] = sum(angka(m.get("qty_keu")) for m in ms if not ada_kp or _s(m.get("no_kwt")) in ada_kp)
+        r["kwt_rinci"] = [(_s(k["no_kwt"]), angka(k.get("nil_kwt")), bayar.get(_s(k["no_kwt"]), 0.0)) for k in kp]
         r["terbayar"] = sum(bayar.get(_s(k["no_kwt"]), 0.0) for k in kp)
         lunas = r["nilai_kwt"] > 0 and r["terbayar"] >= r["nilai_kwt"] - toleransi_rp
         r["bayar"] = "Lunas" if lunas else ("Sebagian" if r["terbayar"] > 0 else "Belum")
@@ -170,3 +174,99 @@ def hitung_tahap(siklus):
     for r in siklus:
         c[r["menunggu"]] = c.get(r["menunggu"], 0) + 1
     return c
+
+
+def tagihan_per_po(siklus):
+    """{id PO: {kg_tagih, nilai_kwt, terbayar, sisa_tagih}} dari surat jalan yang sudah ditautkan ke PO.
+    Satu kwitansi yang memuat beberapa surat jalan hanya dihitung sekali."""
+    hasil, dilihat = {}, {}
+    for r in siklus:
+        i = r["id_po_dok"]
+        if not i:
+            continue
+        h = hasil.setdefault(i, {"kg_tagih": 0.0, "nilai_kwt": 0.0, "terbayar": 0.0, "sisa_tagih": 0.0})
+        h["kg_tagih"] += r["kg_tagih"]
+        sudah = dilihat.setdefault(i, set())
+        for no, nilai, bayar in r["kwt_rinci"]:
+            if no not in sudah:
+                sudah.add(no)
+                h["nilai_kwt"] += nilai
+                h["terbayar"] += bayar
+    for h in hasil.values():
+        h["sisa_tagih"] = h["nilai_kwt"] - h["terbayar"]
+    return hasil
+
+
+# ---------- bukti pembayaran (menu Dokumen) vs pembukuan pembayaran (DBT004) ----------
+
+COCOK, BEDA, BELUM = "Sudah dibukukan", "Nilai berbeda", "Belum dibukukan"
+
+
+def _peta_nama(peta_kcus):
+    """k_cus -> nama (kunci); bila kode customer tidak ada, dicoba lewat 4 digit pertama (kode induk) asalkan hanya satu nama."""
+    per4 = {}
+    for k, n in peta_kcus.items():
+        per4.setdefault(str(k)[:4], set()).add(n)
+    def cari(k):
+        k = _s(k)
+        if k in peta_kcus:
+            return peta_kcus[k]
+        n = per4.get(k[:4], set())
+        return next(iter(n)) if len(n) == 1 else ""
+    return cari
+
+
+def cocokkan_bukti(bukti, byr, peta_kcus, hari_sebelum=3, hari_sesudah=7):
+    """Cocokkan Bukti Pembayaran (menu Dokumen) dengan pembayaran di DBT004.
+    peta_kcus: {k_cus: kunci_nama customer}. Pembayaran dianggap milik customer yang sama bila nama customer cocok;
+    tanggal pembayaran (tgl_rk) harus dalam rentang [tanggal bukti - hari_sebelum, tanggal bukti + hari_sesudah].
+    Cocok bila total_byr (satu tanggal, atau seluruh rentang) sama dengan nilai bukti, atau nilai + biaya admin,
+    dengan toleransi Rp1.000. Mengembalikan (hasil per bukti, pembayaran tanpa bukti)."""
+    nama_dari = _peta_nama(peta_kcus)
+    rows = []
+    for i, b in enumerate(byr):
+        d = _tgl(b.get("tgl_rk"))
+        if _s(b.get("btl_byr")) or not d:
+            continue
+        rows.append({"i": i, "kunci": nama_dari(b.get("k_cus")), "tgl": d, "total": angka(b.get("total_byr")),
+                     "no_kwt": _s(b.get("no_kwt"))})
+    terpakai, hasil = set(), []
+    for bk in bukti:
+        kunci = kunci_nama(bk.get("nama_customer", ""))
+        t0 = _tgl(bk.get("tanggal_dokumen"))
+        nilai = angka(bk.get("nilai"))
+        admin = angka(bk.get("biaya_admin"))
+        r = {"id": _s(bk.get("id")), "customer": _s(bk.get("nama_customer")), "tanggal": _s(bk.get("tanggal_dokumen")),
+             "nilai": nilai, "no_referensi": _s(bk.get("no_referensi")), "status": BELUM, "tgl_rk": "", "total_byr": 0.0,
+             "selisih": None, "kwitansi": ""}
+        if not t0 or not kunci:
+            hasil.append(r)
+            continue
+        cand = [x for x in rows if _sama_customer(kunci, x["kunci"])
+                and t0 - timedelta(days=hari_sebelum) <= x["tgl"] <= t0 + timedelta(days=hari_sesudah)]
+        if cand:
+            per_tgl = {}
+            for x in cand:
+                per_tgl.setdefault(x["tgl"], []).append(x)
+            # urut: tanggal terdekat dengan tanggal bukti dulu, lalu seluruh rentang
+            opsi = [(sum(y["total"] for y in v), v) for _, v in sorted(per_tgl.items(), key=lambda kv: abs((kv[0] - t0).days))]
+            opsi.append((sum(x["total"] for x in cand), cand))
+            target = [t for t in (nilai, nilai + admin) if t > 0]
+            tol = max(1000.0, nilai * 0.0005)
+            cocok = next(((tot, v) for tot, v in opsi if any(abs(tot - t) <= tol for t in target)), None)
+            tot, v = cocok or min(opsi, key=lambda o: abs(o[0] - nilai))
+            ref_nilai = min(target, key=lambda t: abs(tot - t)) if target else nilai
+            r.update(status=COCOK if cocok else BEDA, total_byr=tot, selisih=tot - ref_nilai,
+                     tgl_rk=", ".join(sorted({x["tgl"].isoformat() for x in v})),
+                     kwitansi=", ".join(sorted({x["no_kwt"] for x in v if x["no_kwt"]})))
+            if cocok:
+                terpakai.update(x["i"] for x in v)
+        hasil.append(r)
+    sisa = {}
+    for x in rows:
+        if x["i"] not in terpakai:
+            g = sisa.setdefault((x["kunci"], x["tgl"]), {"customer": x["kunci"], "tgl_rk": x["tgl"].isoformat(), "total_byr": 0.0, "kwitansi": set()})
+            g["total_byr"] += x["total"]
+            g["kwitansi"].add(x["no_kwt"])
+    tanpa = [{**g, "kwitansi": ", ".join(sorted(k for k in g["kwitansi"] if k))} for g in sisa.values()]
+    return hasil, sorted(tanpa, key=lambda g: g["tgl_rk"], reverse=True)

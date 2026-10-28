@@ -40,6 +40,7 @@ import drive_io
 from dbf import baca_dbf, info_dbf
 from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, bangun_siklus, ganti_isi, hitung_tahap
 from penagihan import jenis_berkas, siapkan as siapkan_pen, ws_tabel
+from penagihan import BEDA as BUKTI_BEDA, COCOK as BUKTI_COCOK, cocokkan_bukti, tagihan_per_po
 from penagihan import baca as baca_pen
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
@@ -2159,7 +2160,7 @@ if tab_sj is not None:
             m2.metric("Belum dicocokkan", n_belum)
             m3.metric("PO tercatat", len(pos))
             m4.metric("Batal", n_batal)
-            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
+            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Cek bukti bayar", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
                               horizontal=True, label_visibility="collapsed", key="sj_tampil")
 
             if tampil == "Cocokkan":
@@ -2276,11 +2277,58 @@ if tab_sj is not None:
                                                     "Terbayar": st.column_config.NumberColumn(format="Rp %d")})
                         st.download_button("Unduh CSV", tsk.to_csv(index=False).encode("utf-8-sig"), "siklus_penagihan.csv", "text/csv")
 
+            elif tampil == "Cek bukti bayar":
+                byr_l = muat_pen("Pembayaran").to_dict("records")
+                bukti_l = [b_ for b_ in dok_po[dok_po["jenis"] == BUKTI].to_dict("records")
+                           if b_["tanggal_dokumen"][:4].isdigit() and int(b_["tanggal_dokumen"][:4]) >= TAHUN_AWAL]
+                if not byr_l:
+                    st.info("Data pembayaran belum diimpor. Buka tampilan Impor dan unggah DBT004.")
+                elif not bukti_l:
+                    st.info(f"Belum ada Bukti Pembayaran sejak {TAHUN_AWAL} di menu Dokumen.")
+                else:
+                    peta_kcus = {**{str(r_["k_cus"]): kunci_nama(r_["n_cus"]) for r_ in sj_list if r_["k_cus"]},
+                                 **dict(zip(df["id"].astype(str), df["nama_customer"].map(kunci_nama)))}
+                    st.caption("Bukti pembayaran yang diunggah di menu Dokumen dicocokkan dengan pembayaran di sistem internal (DBT004): "
+                               "customer sama, tanggal uang masuk (tgl_rk) dalam rentang di bawah, dan total pembayaran sama dengan nilai bukti "
+                               "(atau nilai + biaya admin, toleransi Rp1.000).")
+                    h1, h2, h3 = st.columns([2, 2, 4])
+                    sblm = h1.number_input("Hari sebelum tanggal bukti", 0, 30, 3, key="bk_sblm")
+                    ssdh = h2.number_input("Hari sesudah tanggal bukti", 0, 60, 7, key="bk_ssdh")
+                    st_bk = h3.multiselect("Status", [BUKTI_COCOK, BUKTI_BEDA, "Belum dibukukan"], default=[BUKTI_BEDA, "Belum dibukukan"], key="bk_status")
+                    hasil_bk, tanpa_bk = cocokkan_bukti(bukti_l, byr_l, peta_kcus, int(sblm), int(ssdh))
+                    cnt = {k_: sum(1 for r_ in hasil_bk if r_["status"] == k_) for k_ in (BUKTI_COCOK, BUKTI_BEDA, "Belum dibukukan")}
+                    for c_, k_ in zip(st.columns(3), cnt):
+                        c_.metric(k_, cnt[k_])
+                    ikon = {BUKTI_COCOK: "✅", BUKTI_BEDA: "⚠", "Belum dibukukan": "⏳"}
+                    tb = pd.DataFrame([{"Status": f"{ikon[r_['status']]} {r_['status']}", "Tgl bukti": r_["tanggal"], "Customer": r_["customer"],
+                                        "Nilai bukti": r_["nilai"], "No. referensi": r_["no_referensi"], "Tgl uang masuk": r_["tgl_rk"],
+                                        "Total dibukukan": r_["total_byr"], "Selisih": r_["selisih"], "Kwitansi": r_["kwitansi"]}
+                                       for r_ in sorted(hasil_bk, key=lambda x: x["tanggal"], reverse=True) if r_["status"] in st_bk])
+                    if tb.empty:
+                        st.info("Tidak ada bukti untuk status ini.")
+                    else:
+                        st.dataframe(tb, hide_index=True, width="stretch",
+                                     column_config={"Nilai bukti": st.column_config.NumberColumn(format="Rp %d"),
+                                                    "Total dibukukan": st.column_config.NumberColumn(format="Rp %d"),
+                                                    "Selisih": st.column_config.NumberColumn(format="Rp %d")})
+                    if tanpa_bk:
+                        with st.expander(f"Pembayaran masuk di sistem internal tanpa bukti yang cocok ({len(tanpa_bk)})"):
+                            st.caption("Total pembayaran per customer per tanggal uang masuk yang belum cocok dengan bukti mana pun di menu Dokumen.")
+                            st.dataframe(pd.DataFrame([{"Customer": g_["customer"], "Tgl uang masuk": g_["tgl_rk"],
+                                                        "Total": g_["total_byr"], "Kwitansi": g_["kwitansi"]} for g_ in tanpa_bk]),
+                                         hide_index=True, width="stretch",
+                                         column_config={"Total": st.column_config.NumberColumn(format="Rp %d")})
+
             elif tampil == "Per PO":
                 if not pos:
                     st.info("Belum ada dokumen PO di menu Dokumen.")
                 else:
                     ringkas_p = pd.DataFrame(ringkas_po(pos, sj_list))
+                    kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+                    tag = tagihan_per_po(bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini()))
+                    for kol_ in ("kg_tagih", "nilai_kwt", "terbayar", "sisa_tagih"):
+                        ringkas_p[kol_] = ringkas_p["id"].map(lambda i_, k_=kol_: tag.get(i_, {}).get(k_, 0.0))
+                    ringkas_p["belum_tagih"] = ringkas_p["kg_terkirim"] - ringkas_p["kg_tagih"]
                     k1_, k2_ = st.columns([2, 3])
                     cari_po = k1_.text_input("Cari customer atau nomor PO", key="sj_cari_po")
                     st_po = k2_.multiselect("Status", ["Belum kirim", "Berjalan", "Selesai", "Lebih kirim", "Qty PO belum terbaca"],
@@ -2290,7 +2338,8 @@ if tab_sj is not None:
                         ringkas_p = ringkas_p[ringkas_p["customer"].str.lower().str.contains(t_, regex=False) | ringkas_p["no_po"].str.lower().str.contains(t_, regex=False)]
                     ringkas_p = ringkas_p[ringkas_p["status"].isin(st_po)].reset_index(drop=True)
                     sel = st.dataframe(
-                        ringkas_p[["no_po", "customer", "tanggal", "kg_po", "kg_terkirim", "sisa_kg", "persen", "rit", "nilai_terkirim", "status"]],
+                        ringkas_p[["no_po", "customer", "tanggal", "kg_po", "kg_terkirim", "sisa_kg", "persen", "rit", "kg_tagih", "belum_tagih",
+                                   "nilai_kwt", "terbayar", "sisa_tagih", "status"]],
                         hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="sj_tbl_po",
                         column_config={"no_po": "No. PO", "customer": "Customer", "tanggal": "Tgl PO",
                                        "kg_po": st.column_config.NumberColumn("Qty PO (kg)", format="%d"),
@@ -2298,7 +2347,13 @@ if tab_sj is not None:
                                        "sisa_kg": st.column_config.NumberColumn("Sisa (kg)", format="%d"),
                                        "persen": st.column_config.ProgressColumn("Progres", format="%.0f%%", min_value=0, max_value=100),
                                        "rit": "Rit", "status": "Status",
-                                       "nilai_terkirim": st.column_config.NumberColumn("Nilai terkirim", format="Rp %d")})
+                                       "kg_tagih": st.column_config.NumberColumn("Ditagih (kg)", format="%d"),
+                                       "belum_tagih": st.column_config.NumberColumn("Belum ditagih (kg)", format="%d"),
+                                       "nilai_kwt": st.column_config.NumberColumn("Nilai kwitansi", format="Rp %d"),
+                                       "terbayar": st.column_config.NumberColumn("Terbayar", format="Rp %d"),
+                                       "sisa_tagih": st.column_config.NumberColumn("Sisa tagihan", format="Rp %d")})
+                    st.caption("Ditagih, kwitansi, dan terbayar dihitung dari surat jalan yang sudah ditautkan ke PO ini, "
+                               "lewat permohonan kwitansi, kwitansi, dan pembayaran yang diimpor.")
                     if sel.selection.rows:
                         pr = ringkas_p.iloc[sel.selection.rows[0]]
                         st.markdown(f"**Surat jalan untuk PO {pr['no_po'] or pr['id']} · {pr['customer']}**")
