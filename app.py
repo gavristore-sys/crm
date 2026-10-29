@@ -2589,36 +2589,44 @@ if tab_sj is not None:
                                "DBT003 (kwitansi), DBT004 (pembayaran), DBT005 (tanda terima). Jenis berkas dikenali dari isinya. "
                                "Surat jalan: nomor yang sudah ada diperbarui, yang baru ditambahkan, tautan PO tidak berubah. "
                                "Keempat tabel lain: baris dengan nomor yang sama diperbarui, yang baru ditambahkan, data bulan lain tidak dihapus (pembayaran: semua pembayaran sebuah kwitansi diganti oleh yang ada di berkas). Data yang ditandai terhapus di DBF dilewati.")
-                    tahun_i = int(st.number_input("Impor data mulai tahun", 2000, 2100, TAHUN_AWAL, key="sj_tahun"))
-                    f_list = st.file_uploader("Berkas DBF", type=["dbf"], accept_multiple_files=True, key="sj_dbf")
-                    paket = {}
-                    for f_dbf in f_list or []:
-                        try:
-                            raw_d = f_dbf.getvalue()
-                            info_d = info_dbf(raw_d)
-                            jenis_d = jenis_berkas([c["nama"] for c in info_d["kolom"]])
-                            if jenis_d is None:
-                                raise ValueError("jenis berkas tidak dikenali (bukan DBT002, DBT002_mhn, DBT003, DBT004, atau DBT005)")
+                    with st.form("sj_form_impor", clear_on_submit=False):
+                        tahun_i = int(st.number_input("Impor data mulai tahun", 2000, 2100, TAHUN_AWAL, key="sj_tahun"))
+                        f_list = st.file_uploader("Berkas DBF", type=["dbf"], accept_multiple_files=True, key="sj_dbf")
+                        baca_klik = st.form_submit_button("Baca berkas")
+                    if baca_klik:
+                        paket, ringkas_i = {}, []
+                        for f_dbf in f_list or []:
+                            try:
+                                raw_d = f_dbf.getvalue()
+                                info_d = info_dbf(raw_d)
+                                jenis_d = jenis_berkas([c["nama"] for c in info_d["kolom"]])
+                                if jenis_d is None:
+                                    raise ValueError("jenis berkas tidak dikenali (bukan DBT002, DBT002_mhn, DBT003, DBT004, atau DBT005)")
+                                if jenis_d == "SuratJalan":
+                                    b_d, _ = baca_dbf(raw_d, kolom=SUMBER_SJ)
+                                    semua_d = dari_dbf(b_d)
+                                    recs_d = [r_ for r_ in semua_d if r_["tgl_do"][:4].isdigit() and int(r_["tgl_do"][:4]) >= tahun_i]
+                                    lewat_d = len(b_d) - len(recs_d)
+                                else:
+                                    b_d, _ = baca_dbf(raw_d, kolom=TABEL_PEN[jenis_d]["kolom"])
+                                    recs_d, lewat_d = siapkan_pen(jenis_d, b_d, tahun_i)
+                            except Exception as e:
+                                st.error(f"{f_dbf.name}: tidak bisa dibaca ({e})")
+                                continue
+                            paket[jenis_d] = recs_d
+                            nama_d = "Surat jalan (DBT002)" if jenis_d == "SuratJalan" else TABEL_PEN[jenis_d]["nama"]
                             if jenis_d == "SuratJalan":
-                                b_d, _ = baca_dbf(raw_d, kolom=SUMBER_SJ)
-                                semua_d = dari_dbf(b_d)
-                                recs_d = [r_ for r_ in semua_d if r_["tgl_do"][:4].isdigit() and int(r_["tgl_do"][:4]) >= tahun_i]
-                                lewat_d = len(b_d) - len(recs_d)
+                                b_, u_, s_ = bandingkan(sj_df.to_dict("records"), recs_d)
+                                ringkas_i.append(f"**{nama_d}** ({f_dbf.name}): record {info_d['jumlah_record']}, dipakai {len(recs_d)}, "
+                                         f"dilewati {lewat_d} · baru {b_}, berubah {u_}, tidak berubah {s_}")
                             else:
-                                b_d, _ = baca_dbf(raw_d, kolom=TABEL_PEN[jenis_d]["kolom"])
-                                recs_d, lewat_d = siapkan_pen(jenis_d, b_d, tahun_i)
-                        except Exception as e:
-                            st.error(f"{f_dbf.name}: tidak bisa dibaca ({e})")
-                            continue
-                        paket[jenis_d] = recs_d
-                        nama_d = "Surat jalan (DBT002)" if jenis_d == "SuratJalan" else TABEL_PEN[jenis_d]["nama"]
-                        if jenis_d == "SuratJalan":
-                            b_, u_, s_ = bandingkan(sj_df.to_dict("records"), recs_d)
-                            st.write(f"**{nama_d}** ({f_dbf.name}): record {info_d['jumlah_record']}, dipakai {len(recs_d)}, "
-                                     f"dilewati {lewat_d} · baru {b_}, berubah {u_}, tidak berubah {s_}")
-                        else:
-                            st.write(f"**{nama_d}** ({f_dbf.name}): record {info_d['jumlah_record']}, dipakai {len(recs_d)}, "
-                                     f"dilewati {lewat_d} (sebelum {tahun_i} atau tanpa tanggal) · ditambahkan atau diperbarui per nomor, data lain di tab '{jenis_d}' tidak dihapus")
+                                ringkas_i.append(f"**{nama_d}** ({f_dbf.name}): record {info_d['jumlah_record']}, dipakai {len(recs_d)}, "
+                                         f"dilewati {lewat_d} (sebelum {tahun_i} atau tanpa tanggal) · ditambahkan atau diperbarui per nomor, data lain di tab '{jenis_d}' tidak dihapus")
+                        st.session_state["sj_paket"] = {"paket": paket, "ringkas": ringkas_i, "tahun": tahun_i}
+                    simpan = st.session_state.get("sj_paket") or {}
+                    paket, tahun_i = simpan.get("paket", {}), simpan.get("tahun", tahun_i)
+                    for t_ in simpan.get("ringkas", []):
+                        st.write(t_)
                     if paket and st.button(f"Impor {len(paket)} berkas", type="primary"):
                         hasil_i, galat_i = [], []
                         for jenis_d, recs_d in paket.items():
@@ -2634,6 +2642,7 @@ if tab_sj is not None:
                                     hasil_i.append(f"{jenis_d}: {b_n} baru, {u_n} diperbarui, {s_n} tidak berubah (total {t_n} baris)")
                             except Exception as e:
                                 galat_i.append(f"{jenis_d}: gagal ({e})")
+                        st.session_state.pop("sj_paket", None)
                         muat_sj.clear()
                         muat_pen.clear()
                         for g_ in galat_i:
