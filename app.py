@@ -73,7 +73,11 @@ def _dataframe_rp(data=None, *args, **kw):
         if kolom:
             baru_cfg = {**cfg, **{k: {**cfg[k], "type_config": {**cfg[k]["type_config"], "format": None}} for k in kolom}}
             fmt = lambda v: rp(v) if pd.api.types.is_number(v) and pd.notna(v) else ""
-            gaya = data.style.format({k: fmt for k in kolom})
+            def umum(v):
+                if v is None or (isinstance(v, float) and pd.isna(v)):
+                    return ""
+                return f"{v:.0f}" if isinstance(v, float) and float(v).is_integer() else str(v)
+            gaya = data.style.format({c: (fmt if c in kolom else umum) for c in data.columns})
             return _dataframe_asli(gaya, *args, **{**kw, "column_config": baru_cfg})
     except Exception:
         pass
@@ -2689,7 +2693,7 @@ if tab_sj is not None:
                                         if "SuratJalan" in paket_dd:
                                             b_, u_, s_ = bandingkan(sj_df.to_dict("records"), paket_dd["SuratJalan"])
                                             ringkas_dd.append(f"Surat jalan dibandingkan dengan Sheet: baru {b_}, berubah {u_}, tidak berubah {s_}")
-                                        st.session_state["sj_paket"] = {"paket": paket_dd, "ringkas": ringkas_dd, "tahun": tahun_dr, "ganti": True}
+                                        st.session_state["sj_paket"] = {"paket": paket_dd, "ringkas": ringkas_dd, "tahun": tahun_dr, "ganti": False}
                                         stt.update(label=f"Selesai: {len(hasil_dd)} berkas dari {len(per_folder)} folder", state="complete")
                             except drive_io.DriveError as e:
                                 st.error(str(e))
