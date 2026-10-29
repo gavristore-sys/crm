@@ -61,6 +61,28 @@ def rp(x):
     return "Rp " + f"{int(x):,}".replace(",", ".")
 
 
+_dataframe_asli = st.dataframe
+
+
+def _dataframe_rp(data=None, *args, **kw):
+    """st.dataframe dengan kolom berformat 'Rp %d' ditampilkan memakai pemisah titik (Rp 1.234.567), nilainya tetap angka (bisa diurutkan)."""
+    try:
+        cfg = dict(kw.get("column_config") or {})
+        kolom = [k for k, v in cfg.items() if isinstance(v, dict) and (v.get("type_config") or {}).get("format") == "Rp %d"
+                 and isinstance(data, pd.DataFrame) and k in data.columns]
+        if kolom:
+            baru_cfg = {**cfg, **{k: {**cfg[k], "type_config": {**cfg[k]["type_config"], "format": None}} for k in kolom}}
+            fmt = lambda v: rp(v) if pd.api.types.is_number(v) and pd.notna(v) else ""
+            gaya = data.style.format({k: fmt for k in kolom})
+            return _dataframe_asli(gaya, *args, **{**kw, "column_config": baru_cfg})
+    except Exception:
+        pass
+    return _dataframe_asli(data, *args, **kw)
+
+
+st.dataframe = _dataframe_rp
+
+
 def rapikan(df):
     df = df.copy()
     if "marketing" not in df.columns:  # sheet lama tanpa kolom marketing
@@ -2665,7 +2687,7 @@ if tab_sj is not None:
                                         if "SuratJalan" in paket_dd:
                                             b_, u_, s_ = bandingkan(sj_df.to_dict("records"), paket_dd["SuratJalan"])
                                             ringkas_dd.append(f"Surat jalan dibandingkan dengan Sheet: baru {b_}, berubah {u_}, tidak berubah {s_}")
-                                        st.session_state["sj_paket"] = {"paket": paket_dd, "ringkas": ringkas_dd, "tahun": tahun_dr}
+                                        st.session_state["sj_paket"] = {"paket": paket_dd, "ringkas": ringkas_dd, "tahun": tahun_dr, "ganti": True}
                                         stt.update(label=f"Selesai: {len(hasil_dd)} berkas dari {len(per_folder)} folder", state="complete")
                             except drive_io.DriveError as e:
                                 st.error(str(e))
@@ -2703,9 +2725,14 @@ if tab_sj is not None:
                             else:
                                 ringkas_i.append(f"**{nama_d}** ({f_dbf.name}): record {info_d['jumlah_record']}, dipakai {len(recs_d)}, "
                                          f"dilewati {lewat_d} (sebelum {tahun_i} atau tanpa tanggal) · ditambahkan atau diperbarui per nomor, data lain di tab '{jenis_d}' tidak dihapus")
-                        st.session_state["sj_paket"] = {"paket": paket, "ringkas": ringkas_i, "tahun": tahun_i}
+                        st.session_state["sj_paket"] = {"paket": paket, "ringkas": ringkas_i, "tahun": tahun_i, "ganti": False}
                     simpan = st.session_state.get("sj_paket") or {}
                     paket, tahun_i = simpan.get("paket", {}), simpan.get("tahun", tahun_i)
+                    ganti_dr = bool(simpan.get("ganti"))
+                    if paket and ganti_dr:
+                        st.info("Hasil dari Drive memuat seluruh data sejak tahun yang dipilih, jadi isi tab Permohonan, Kwitansi, Pembayaran, dan "
+                                "TandaTerima akan **diganti seluruhnya** (baris yang sudah dihapus di sistem internal ikut hilang). "
+                                "Surat jalan tetap ditambah dan diperbarui per nomor supaya tautan PO tidak hilang.")
                     for t_ in simpan.get("ringkas", []):
                         st.write(t_)
                     if paket and st.button(f"Impor {len(paket)} berkas", type="primary"):
@@ -2719,8 +2746,12 @@ if tab_sj is not None:
                                     h_ = impor_sj(ws_sj, recs_d)
                                     hasil_i.append(f"surat jalan {h_[0]} baru, {h_[1]} diperbarui")
                                 else:
-                                    b_n, u_n, s_n, t_n = gabung_isi(sambung_pen(jenis_d), jenis_d, recs_d)
-                                    hasil_i.append(f"{jenis_d}: {b_n} baru, {u_n} diperbarui, {s_n} tidak berubah (total {t_n} baris)")
+                                    if ganti_dr:
+                                        n_g = ganti_isi(sambung_pen(jenis_d), jenis_d, recs_d)
+                                        hasil_i.append(f"{jenis_d}: diganti seluruhnya, {n_g} baris")
+                                    else:
+                                        b_n, u_n, s_n, t_n = gabung_isi(sambung_pen(jenis_d), jenis_d, recs_d)
+                                        hasil_i.append(f"{jenis_d}: {b_n} baru, {u_n} diperbarui, {s_n} tidak berubah (total {t_n} baris)")
                             except Exception as e:
                                 galat_i.append(f"{jenis_d}: gagal ({e})")
                         st.session_state.pop("sj_paket", None)

@@ -32,34 +32,57 @@ def baca_berkas(raw, tahun):
     return jenis, recs, info["jumlah_record"], lewat
 
 
+def _tgl_rec(jenis, r):
+    return str(r.get("tgl_do" if jenis == "SuratJalan" else TABEL[jenis]["tgl"], ""))[:10]
+
+
+def _kunci_rec(jenis, r):
+    if jenis == "SuratJalan":
+        return (r["no_do"],)
+    return tuple(str(r.get(k, "")).strip() for k in TABEL[jenis]["kunci"])
+
+
 def gabung_folder(hasil_baca):
     """hasil_baca: [(jalur_folder, nama_berkas, jenis, recs)] terurut dari folder terlama ke terbaru.
-    Baris yang kuncinya sama: yang dari folder lebih baru dipakai. Pembayaran (banyak baris per kwitansi):
-    semua baris dari semua folder digabung, baris yang persis sama hanya dihitung sekali.
+    - Baris dengan kunci sama: yang dari folder lebih baru dipakai.
+    - Baris di folder lama yang TIDAK ada di folder yang lebih baru dibuang bila folder yang lebih baru itu sudah memuat
+      tanggal sebanyak itu (tanggal paling awal di folder baru <= tanggal baris): berarti baris tersebut sudah dihapus di sistem.
+      Folder baru yang hanya berisi data bulannya tidak menghapus baris bulan-bulan sebelumnya.
+    - Pembayaran: dua baris yang persis sama bisa sah (mis. cicilan Rp50.000.000 berulang), jadi tidak dibuang. Bila folder
+      berbeda memuat baris yang sama (salinan), dipakai jumlah terbanyak dari satu folder, bukan dijumlahkan.
     Mengembalikan {jenis: recs}."""
-    paket, hitung = {}, {}
+    per_jenis = {}
     for jalur, nama, jenis, recs in hasil_baca:
-        d = paket.setdefault(jenis, {})
-        if jenis == "SuratJalan":
-            for r in recs:
-                d[r["no_do"]] = r
-        elif TABEL[jenis].get("kelompok"):
-            # Pembayaran: dua baris yang persis sama bisa sah (mis. cicilan Rp50.000.000 berulang), jadi jangan dibuang.
-            # Bila folder yang berbeda memuat baris yang sama (salinan), pakai jumlah terbanyak dari satu folder, bukan dijumlahkan.
-            sekarang = {}
-            for r in recs:
-                k = tuple(sorted(r.items()))
-                sekarang.setdefault(k, []).append(r)
-            h = hitung.setdefault(jenis, {})
-            for k, baris in sekarang.items():
-                if len(baris) > len(h.get(k, [])):
-                    h[k] = baris
+        daftar = per_jenis.setdefault(jenis, [])
+        if daftar and daftar[-1][0] == jalur:
+            daftar[-1][1].extend(recs)
         else:
+            daftar.append((jalur, list(recs)))
+    paket = {}
+    for jenis, folder in per_jenis.items():
+        kelompok = jenis != "SuratJalan" and TABEL[jenis].get("kelompok")
+        awal = [min((_tgl_rec(jenis, r) for r in recs if _tgl_rec(jenis, r)), default="9999") for _, recs in folder]
+        kunci_f = [{_kunci_rec(jenis, r) for r in recs} for _, recs in folder]
+        d, hitung = {}, {}
+        for n, (jalur, recs) in enumerate(folder):
+            baru = []
             for r in recs:
-                d[tuple(str(r.get(k, "")).strip() for k in TABEL[jenis]["kunci"])] = r
-    for jenis, h in hitung.items():
-        paket[jenis] = {i: r for i, r in enumerate(x for baris in h.values() for x in baris)}
-    return {j: list(d.values()) for j, d in paket.items()}
+                tgl = _tgl_rec(jenis, r)
+                dihapus = any(_kunci_rec(jenis, r) not in kunci_f[m] and awal[m] <= tgl for m in range(n + 1, len(folder)) if tgl)
+                if not dihapus:
+                    baru.append(r)
+            if kelompok:
+                sekarang = {}
+                for r in baru:
+                    sekarang.setdefault(tuple(sorted(r.items())), []).append(r)
+                for k, baris in sekarang.items():
+                    if len(baris) > len(hitung.get(k, [])):
+                        hitung[k] = baris
+            else:
+                for r in baru:
+                    d[_kunci_rec(jenis, r)] = r
+        paket[jenis] = [x for baris in hitung.values() for x in baris] if kelompok else list(d.values())
+    return paket
 
 
 EKSTENSI_ARSIP = (".7z", ".zip")
