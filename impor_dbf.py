@@ -37,20 +37,28 @@ def gabung_folder(hasil_baca):
     Baris yang kuncinya sama: yang dari folder lebih baru dipakai. Pembayaran (banyak baris per kwitansi):
     semua baris dari semua folder digabung, baris yang persis sama hanya dihitung sekali.
     Mengembalikan {jenis: recs}."""
-    paket = {}
+    paket, hitung = {}, {}
     for jalur, nama, jenis, recs in hasil_baca:
+        d = paket.setdefault(jenis, {})
         if jenis == "SuratJalan":
-            d = paket.setdefault(jenis, {})
             for r in recs:
                 d[r["no_do"]] = r
         elif TABEL[jenis].get("kelompok"):
-            d = paket.setdefault(jenis, {})
+            # Pembayaran: dua baris yang persis sama bisa sah (mis. cicilan Rp50.000.000 berulang), jadi jangan dibuang.
+            # Bila folder yang berbeda memuat baris yang sama (salinan), pakai jumlah terbanyak dari satu folder, bukan dijumlahkan.
+            sekarang = {}
             for r in recs:
-                d[tuple(sorted(r.items()))] = r
+                k = tuple(sorted(r.items()))
+                sekarang.setdefault(k, []).append(r)
+            h = hitung.setdefault(jenis, {})
+            for k, baris in sekarang.items():
+                if len(baris) > len(h.get(k, [])):
+                    h[k] = baris
         else:
-            d = paket.setdefault(jenis, {})
             for r in recs:
                 d[tuple(str(r.get(k, "")).strip() for k in TABEL[jenis]["kunci"])] = r
+    for jenis, h in hitung.items():
+        paket[jenis] = {i: r for i, r in enumerate(x for baris in h.values() for x in baris)}
     return {j: list(d.values()) for j, d in paket.items()}
 
 
