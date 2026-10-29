@@ -220,3 +220,18 @@ def cari_berkas(sesi, folder_id, cocok, jalur="", kedalaman=3):
         elif cocok(f["name"]):
             hasil.append((jalur or "(folder data)", f))
     return sorted(hasil, key=lambda x: (x[0].lower(), x[1]["name"].lower()))
+
+
+def unduh_ke_berkas(sesi, file_id, tujuan, potong=8 * 1024 * 1024):
+    """Unduh file besar langsung ke disk (tidak ditampung di memori). Mengembalikan jumlah byte."""
+    r = _periksa(_kirim(sesi, "GET", f"{API}/files/{file_id}", params={"alt": "media", "supportsAllDrives": "true"},
+                        stream=True), "Mengambil file")
+    total = 0
+    try:
+        with open(tujuan, "wb") as f:
+            for bagian in r.iter_content(potong):
+                f.write(bagian)
+                total += len(bagian)
+    finally:
+        r.close()
+    return total

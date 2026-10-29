@@ -1,6 +1,10 @@
 """Membaca berkas DBF sistem internal dari beberapa folder bulan sekaligus lalu menggabungkannya menjadi satu paket impor.
 Tanpa Streamlit dan tanpa Drive di sini, agar mudah diuji."""
+import os
 import re
+import shutil
+import subprocess
+import zipfile
 
 from dbf import baca_dbf, info_dbf
 from penagihan import TABEL, jenis_berkas, siapkan
@@ -48,3 +52,69 @@ def gabung_folder(hasil_baca):
             for r in recs:
                 d[tuple(str(r.get(k, "")).strip() for k in TABEL[jenis]["kunci"])] = r
     return {j: list(d.values()) for j, d in paket.items()}
+
+
+EKSTENSI_ARSIP = (".7z", ".zip")
+
+
+def nama_arsip(nama):
+    return str(nama).strip().lower().endswith(EKSTENSI_ARSIP)
+
+
+def _aman(jalur):
+    j = str(jalur).replace("\\", "/")
+    return not (j.startswith("/") or ".." in j.split("/"))
+
+
+def _biner_7z():
+    for n in ("7z", "7zz", "7za", "7zr"):
+        p = shutil.which(n)
+        if p:
+            return p
+    return None
+
+
+def _daftar_7z(biner, arsip):
+    out = subprocess.run([biner, "l", "-slt", "-ba", arsip], capture_output=True, text=True, timeout=600)
+    if out.returncode not in (0, 1):
+        raise ValueError(f"arsip 7z tidak bisa dibuka ({(out.stderr or out.stdout).strip()[:200]})")
+    nama = [b[7:] for b in out.stdout.splitlines() if b.startswith("Path = ")]
+    return nama
+
+
+def keluarkan_dbt(arsip, tujuan):
+    """Ekstrak hanya berkas dbt002/dbt002_mhn/dbt003/dbt004/dbt005 (.dbf) dari arsip .zip atau .7z (folder di dalamnya dipertahankan)
+    ke `tujuan`. Mengembalikan [(jalur_folder_di_arsip, path_berkas_di_disk)]."""
+    os.makedirs(tujuan, exist_ok=True)
+    dipilih = []
+    if arsip.lower().endswith(".zip"):
+        with zipfile.ZipFile(arsip) as z:
+            for info in z.infolist():
+                if not info.is_dir() and _aman(info.filename) and nama_dbt(info.filename.rsplit("/", 1)[-1]):
+                    z.extract(info, tujuan)
+                    dipilih.append(info.filename)
+    else:
+        biner = _biner_7z()
+        if biner:
+            semua = _daftar_7z(biner, arsip)
+            dipilih = [n for n in semua if _aman(n) and nama_dbt(n.replace("\\", "/").rsplit("/", 1)[-1])]
+            if dipilih:
+                out = subprocess.run([biner, "x", arsip, f"-o{tujuan}", "-y", *dipilih], capture_output=True, text=True, timeout=3000)
+                if out.returncode not in (0, 1):
+                    raise ValueError(f"gagal mengekstrak arsip 7z ({(out.stderr or out.stdout).strip()[:200]})")
+        else:
+            try:
+                import py7zr
+            except ImportError as e:
+                raise ValueError("pembaca 7z belum terpasang (tambahkan p7zip-full di packages.txt dan py7zr di requirements.txt)") from e
+            with py7zr.SevenZipFile(arsip, mode="r") as z:
+                dipilih = [n for n in z.getnames() if _aman(n) and nama_dbt(n.replace("\\", "/").rsplit("/", 1)[-1])]
+                if dipilih:
+                    z.extract(path=tujuan, targets=dipilih)
+    hasil = []
+    for n in dipilih:
+        n = n.replace("\\", "/")
+        p = os.path.join(tujuan, *n.split("/"))
+        if os.path.isfile(p):
+            hasil.append(("/".join(n.split("/")[:-1]) or "(arsip)", p))
+    return sorted(hasil, key=lambda x: (x[0].lower(), os.path.basename(x[1]).lower()))

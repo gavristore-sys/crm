@@ -1,4 +1,5 @@
 import hmac
+import os
 import time
 import json
 import shutil
@@ -38,7 +39,8 @@ from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak,
 from hakakses import baca as baca_hak
 import drive_io
 from dbf import baca_dbf, info_dbf
-from impor_dbf import baca_berkas, gabung_folder, nama_dbt
+import tempfile
+from impor_dbf import baca_berkas, gabung_folder, keluarkan_dbt, nama_arsip, nama_dbt
 from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, TAHUN_PIUTANG, bangun_siklus, gabung_isi, ganti_isi, hitung_tahap
 from penagihan import jenis_berkas, siapkan as siapkan_pen, ws_tabel
 from penagihan import BEDA as BUKTI_BEDA, COCOK as BUKTI_COCOK, cocokkan_bukti, tagihan_per_po
@@ -2611,22 +2613,50 @@ if tab_sj is not None:
                                     sesi_dd = sesi_drive_data()
                                     induk_dd = drive_io.id_folder(_rahasia("drive_folder_data"))
                                     nama_induk = drive_io.cek_folder(sesi_dd, induk_dd)
-                                    berkas_dd = drive_io.cari_berkas(sesi_dd, induk_dd, nama_dbt)
+                                    berkas_dd = drive_io.cari_berkas(sesi_dd, induk_dd, lambda n_: nama_dbt(n_) or nama_arsip(n_))
                                     if not berkas_dd:
                                         stt.update(label="Tidak ada berkas DBT yang ditemukan", state="error")
-                                        st.warning(f"Folder '{nama_induk}' tidak berisi dbt002, dbt002_mhn, dbt003, dbt004, atau dbt005 (di folder itu "
+                                        st.warning(f"Folder '{nama_induk}' tidak berisi arsip .7z/.zip, dbt002, dbt002_mhn, dbt003, dbt004, atau dbt005 (di folder itu "
                                                    "maupun subfoldernya).")
                                     else:
                                         hasil_dd, ringkas_dd, per_folder = [], [], {}
-                                        for n_, (jalur_, f_) in enumerate(berkas_dd, 1):
-                                            st.write(f"({n_}/{len(berkas_dd)}) {jalur_}/{f_['name']}")
+                                        def proses_dd(jalur_, nama_f, raw_f, label_):
                                             try:
-                                                jn_, rc_, jml_, lw_ = baca_berkas(drive_io.unduh_file(sesi_dd, f_["id"]), tahun_dr)
+                                                jn_, rc_, jml_, lw_ = baca_berkas(raw_f, tahun_dr)
                                             except Exception as e:
-                                                ringkas_dd.append(f":red[{jalur_}/{f_['name']}: dilewati ({e})]")
-                                                continue
-                                            hasil_dd.append((jalur_, f_["name"], jn_, rc_))
-                                            per_folder.setdefault(jalur_, []).append(f"{f_['name']} = {jn_} {len(rc_)}/{jml_}")
+                                                ringkas_dd.append(f":red[{label_}: dilewati ({e})]")
+                                                return
+                                            hasil_dd.append((jalur_, nama_f, jn_, rc_))
+                                            per_folder.setdefault(jalur_, []).append(f"{nama_f} = {jn_} {len(rc_)}/{jml_}")
+                                        for n_, (jalur_, f_) in enumerate(berkas_dd, 1):
+                                            if nama_arsip(f_["name"]):
+                                                ukuran_mb = int(f_.get("size") or 0) / 1048576
+                                                st.write(f"({n_}/{len(berkas_dd)}) {f_['name']}: mengunduh arsip ({ukuran_mb:,.0f} MB), lalu mengekstrak berkas DBT saja. Tahap ini bisa beberapa menit.")
+                                                with tempfile.TemporaryDirectory() as tmp_:
+                                                    lokal_ = os.path.join(tmp_, "arsip" + os.path.splitext(f_["name"])[1].lower())
+                                                    try:
+                                                        drive_io.unduh_ke_berkas(sesi_dd, f_["id"], lokal_)
+                                                        isi_ = keluarkan_dbt(lokal_, os.path.join(tmp_, "isi"))
+                                                    except Exception as e:
+                                                        ringkas_dd.append(f":red[{f_['name']}: gagal ({e})]")
+                                                        continue
+                                                    os.remove(lokal_)
+                                                    if not isi_:
+                                                        ringkas_dd.append(f":red[{f_['name']}: tidak ada dbt002, dbt002_mhn, dbt003, dbt004, atau dbt005 di dalamnya]")
+                                                    for jalur_a, path_a in isi_:
+                                                        st.write(f"{f_['name']}/{jalur_a}/{os.path.basename(path_a)}")
+                                                        with open(path_a, "rb") as fh_:
+                                                            proses_dd(f"{f_['name']}/{jalur_a}", os.path.basename(path_a), fh_.read(),
+                                                                      f"{f_['name']}/{jalur_a}/{os.path.basename(path_a)}")
+                                            else:
+                                                st.write(f"({n_}/{len(berkas_dd)}) {jalur_}/{f_['name']}")
+                                                try:
+                                                    raw_f = drive_io.unduh_file(sesi_dd, f_["id"])
+                                                except Exception as e:
+                                                    ringkas_dd.append(f":red[{jalur_}/{f_['name']}: gagal diunduh ({e})]")
+                                                    continue
+                                                proses_dd(jalur_, f_["name"], raw_f, f"{jalur_}/{f_['name']}")
+                                        hasil_dd.sort(key=lambda x_: (x_[0].lower(), x_[1].lower()))
                                         for jalur_, daftar_ in per_folder.items():
                                             ringkas_dd.insert(0, f"**{jalur_}**: " + " · ".join(daftar_))
                                         paket_dd = gabung_folder(hasil_dd)

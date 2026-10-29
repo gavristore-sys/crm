@@ -9,3 +9,4 @@ Pillow
 pypdf
 pypdfium2
 pytesseract
+py7zr
