@@ -2353,6 +2353,8 @@ if tab_sj is not None:
                                f"- total bayar {rp(stb)} = saldo akhir {rp(sw + sdb - stb)}. Saldo awal = sisa kwitansi sebelum {awal_b.strftime('%d-%m-%Y')}; "
                                "kwitansi dibuka = kwitansi bertanggal dalam bulan ini sampai tanggal di atas; pembayaran dihitung dari tanggal bayar. "
                                "Jatuh tempo = tanggal tanda terima + jt_tempo customer di data pelanggan (tanpa jt_tempo tidak dihitung lewat tempo).")
+                    st.caption("Kelebihan bayar pada sebuah kwitansi (saldo awal negatif) dikurangkan dari kwitansi customer yang sama bernomor berurutan, "
+                               "mis. KKJC2512036/I kelebihan bayar Rp39.710.961 menutup sisa KKJC2512037/I. Kelebihan yang tidak punya pasangan tidak ditampilkan.")
                     st.caption(f"Piutang hanya menghitung kwitansi bertanggal {TAHUN_PIUTANG} dan sesudahnya; data lebih lama tetap tersimpan di Sheet untuk analisa.")
                     bk_cols = ([BELUM_TTK_UMUR] if dasar_pi == "Tanggal tanda terima" else []) + BUCKET_UMUR
                     nm_ang = ["Saldo awal", "Kwitansi dibuka", "Pembayaran", "Adm biaya", "Total bayar", "Saldo akhir"]
@@ -2731,7 +2733,7 @@ if tab_sj is not None:
                     ganti_dr = bool(simpan.get("ganti"))
                     if paket and ganti_dr:
                         st.info("Hasil dari Drive memuat seluruh data sejak tahun yang dipilih, jadi isi tab Permohonan, Kwitansi, Pembayaran, dan "
-                                "TandaTerima akan **diganti seluruhnya** (baris yang sudah dihapus di sistem internal ikut hilang). "
+                                "TandaTerima akan **diganti seluruhnya** (disusun ulang dari semua folder di Drive). "
                                 "Surat jalan tetap ditambah dan diperbarui per nomor supaya tautan PO tidak hilang.")
                     for t_ in simpan.get("ringkas", []):
                         st.write(t_)

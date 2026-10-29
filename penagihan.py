@@ -4,6 +4,8 @@ sebagai salinan (tiap impor menambah atau memperbarui barisnya per nomor, tidak 
 tahun yang dipilih. Tanpa Streamlit di sini, agar mudah diuji."""
 from datetime import date, timedelta
 
+import re
+
 import gspread
 from crm_data import kunci_nama
 from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
@@ -358,6 +360,28 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
         if d and d <= sd and (n not in tgl_tt or d > tgl_tt[n]):
             tgl_tt[n] = d
     aktif = [k for k in kwt if not _s(k.get("id_batal"))]
+    # Kelebihan bayar (saldo awal negatif) pada sebuah kwitansi dikompensasikan ke kwitansi customer yang sama bernomor berurutan
+    # (mis. dibayar Rp200 juta untuk dua kwitansi yang nilainya Rp160 juta: lebihnya mengurangi kwitansi di sebelahnya).
+    mentah = {}
+    for k in aktif:
+        d_k = _tgl(k.get("tgl_kwt"))
+        if _s(k.get("type_kwt")).upper() == "U" or not d_k or d_k >= awal_bulan:
+            continue
+        n_k = _s(k.get("no_kwt"))
+        m_k = re.search(r"(\d{6,})", n_k)
+        if m_k:
+            mentah[n_k] = (_s(k.get("k_cus")), angka(k.get("nil_kwt")) - sum(x[3] for x in bayar.get(n_k, []) if x[0] < awal_bulan), int(m_k.group(1)))
+    komp = {}
+    for n_neg, (kc_n, a_n, b_n) in sorted(mentah.items()):
+        lebih = -a_n
+        if lebih <= 0.5:
+            continue
+        for n_pos, (kc_p, a_p, b_p) in sorted(mentah.items()):
+            sisa_p = a_p - komp.get(n_pos, 0.0)
+            if lebih > 0.5 and kc_p == kc_n and abs(b_p - b_n) == 1 and sisa_p > 0.5:
+                ambil = min(lebih, sisa_p)
+                komp[n_pos] = komp.get(n_pos, 0.0) + ambil
+                lebih -= ambil
     realisasi = {}
     piutang = []
     for k in aktif:
@@ -375,7 +399,7 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
         sebelum = [x for x in pay if x[0] < awal_bulan]
         periode = [x for x in pay if x[0] >= awal_bulan] if d_kwt < awal_bulan else pay
         if d_kwt < awal_bulan:
-            awal, dibuka = nilai - sum(x[3] for x in sebelum), 0.0
+            awal, dibuka = nilai - sum(x[3] for x in sebelum) - komp.get(no, 0.0), 0.0
         else:
             awal, dibuka = 0.0, nilai
         if awal <= 0.5 and dibuka <= 0.5:   # kwitansi yang sudah lunas sebelum bulan ini (atau saldonya minus) tidak ditampilkan

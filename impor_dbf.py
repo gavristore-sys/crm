@@ -45,9 +45,6 @@ def _kunci_rec(jenis, r):
 def gabung_folder(hasil_baca):
     """hasil_baca: [(jalur_folder, nama_berkas, jenis, recs)] terurut dari folder terlama ke terbaru.
     - Baris dengan kunci sama: yang dari folder lebih baru dipakai.
-    - Baris di folder lama yang TIDAK ada di folder yang lebih baru dibuang bila folder yang lebih baru itu sudah memuat
-      tanggal sebanyak itu (tanggal paling awal di folder baru <= tanggal baris): berarti baris tersebut sudah dihapus di sistem.
-      Folder baru yang hanya berisi data bulannya tidak menghapus baris bulan-bulan sebelumnya.
     - Pembayaran: dua baris yang persis sama bisa sah (mis. cicilan Rp50.000.000 berulang), jadi tidak dibuang. Bila folder
       berbeda memuat baris yang sama (salinan), dipakai jumlah terbanyak dari satu folder, bukan dijumlahkan.
     Mengembalikan {jenis: recs}."""
@@ -61,16 +58,11 @@ def gabung_folder(hasil_baca):
     paket = {}
     for jenis, folder in per_jenis.items():
         kelompok = jenis != "SuratJalan" and TABEL[jenis].get("kelompok")
-        awal = [min((_tgl_rec(jenis, r) for r in recs if _tgl_rec(jenis, r)), default="9999") for _, recs in folder]
-        kunci_f = [{_kunci_rec(jenis, r) for r in recs} for _, recs in folder]
         d, hitung = {}, {}
         for n, (jalur, recs) in enumerate(folder):
             baru = []
             for r in recs:
-                tgl = _tgl_rec(jenis, r)
-                dihapus = any(_kunci_rec(jenis, r) not in kunci_f[m] and awal[m] <= tgl for m in range(n + 1, len(folder)) if tgl)
-                if not dihapus:
-                    baru.append(r)
+                baru.append(r)
             if kelompok:
                 sekarang = {}
                 for r in baru:
