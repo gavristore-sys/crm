@@ -1,6 +1,6 @@
 """Siklus penagihan dari tabel internal: surat jalan (DBT002) -> permohonan kwitansi (DBT002_mhn) -> kwitansi (DBT003)
 -> tanda terima (DBT005) dan pembayaran (DBT004). Keempat tabel selain surat jalan disimpan di tab Sheet masing-masing
-sebagai salinan (tiap impor menggantikan isinya), hanya kolom yang dijelaskan pemilik sistem dan hanya data sejak
+sebagai salinan (tiap impor menambah atau memperbarui barisnya per nomor, tidak menghapus data bulan lain), hanya kolom yang dijelaskan pemilik sistem dan hanya data sejak
 tahun yang dipilih. Tanpa Streamlit di sini, agar mudah diuji."""
 from datetime import date, timedelta
 
@@ -8,18 +8,19 @@ import gspread
 from crm_data import kunci_nama
 from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
 
-TAHUN_AWAL = 2026   # data yang dianalisis: tahun ini dan sesudahnya
+TAHUN_AWAL = 2019   # data yang diimpor ke Sheet: tahun ini dan sesudahnya
+TAHUN_PIUTANG = 2025   # piutang hanya menghitung kwitansi bertanggal tahun ini dan sesudahnya
 
 # nama tab -> kolom DBF yang disimpan (huruf kecil), ciri kolom untuk mengenali berkas, kolom tanggal untuk penyaring tahun
 TABEL = {
     "Permohonan": {"kolom": ["nourut", "tgl_mohon", "no_spb", "ref_no", "qty_keu", "n_mkt", "no_kwt"],
-                   "ciri": {"NOURUT", "NO_SPB", "REF_NO"}, "tgl": "tgl_mohon", "nama": "Permohonan kwitansi (DBT002_mhn)"},
+                   "kunci": ["no_spb", "nourut"], "ciri": {"NOURUT", "NO_SPB", "REF_NO"}, "tgl": "tgl_mohon", "nama": "Permohonan kwitansi (DBT002_mhn)"},
     "Kwitansi": {"kolom": ["no_kwt", "tgl_kwt", "k_cus", "nil_kwt", "id_batal", "type_kwt", "nokwt_um"],
-                 "ciri": {"NOKWT_UM", "TYPE_KWT", "NIL_KWT"}, "tgl": "tgl_kwt", "nama": "Kwitansi (DBT003)"},
+                 "kunci": ["no_kwt"], "ciri": {"NOKWT_UM", "TYPE_KWT", "NIL_KWT"}, "tgl": "tgl_kwt", "nama": "Kwitansi (DBT003)"},
     "Pembayaran": {"kolom": ["no_kwt", "k_cus", "tgl_rk", "tgl_bayar", "nil_bayar", "adm_bank", "total_byr", "btl_byr"],
-                   "ciri": {"TOTAL_BYR", "ADM_BANK"}, "tgl": "tgl_rk", "nama": "Pembayaran (DBT004)"},
+                   "kunci": ["no_kwt"], "kelompok": True, "ciri": {"TOTAL_BYR", "ADM_BANK"}, "tgl": "tgl_rk", "nama": "Pembayaran (DBT004)"},
     "TandaTerima": {"kolom": ["no_ttk", "tgl_ttk", "no_kwt"],
-                    "ciri": {"NO_TTK", "TGL_TTK"}, "tgl": "tgl_ttk", "nama": "Tanda terima kwitansi (DBT005)"},
+                    "kunci": ["no_ttk", "no_kwt"], "ciri": {"NO_TTK", "TGL_TTK"}, "tgl": "tgl_ttk", "nama": "Tanda terima kwitansi (DBT005)"},
 }
 CIRI_SJ = {"NO_DO", "NO_MOBIL"}
 
@@ -71,6 +72,47 @@ def ganti_isi(ws, jenis, recs):
     ws.resize(rows=max(len(nilai) + 20, 100), cols=len(kolom))
     ws.update(range_name="A1", values=nilai, value_input_option="RAW")
     return len(recs)
+
+
+def gabung_isi(ws, jenis, recs):
+    """Gabungkan `recs` ke isi tab tanpa menghapus baris lain: baris dengan kunci sama diperbarui, yang baru ditambahkan.
+    Pembayaran (satu kwitansi bisa banyak baris): semua baris lama sebuah no_kwt diganti oleh baris no_kwt itu di berkas baru.
+    Mengembalikan (baru, diperbarui, sama, total_baris_tab)."""
+    t = TABEL[jenis]
+    kolom, kunci = t["kolom"], t["kunci"]
+    lama = [{k: _teks(r.get(k, "")) for k in kolom} for r in baca(ws)]
+    kunci_r = lambda r: tuple(r[k].strip() for k in kunci)
+    if t.get("kelompok"):
+        baru_k = {kunci_r(r) for r in recs}
+        sisa = [r for r in lama if kunci_r(r) not in baru_k]
+        ada = {}
+        for r in lama:
+            ada.setdefault(kunci_r(r), []).append(r)
+        sama = sum(len(ada.get(k, [])) for k in baru_k if sorted(map(str, ada.get(k, []))) == sorted(
+            str(r) for r in recs if kunci_r(r) == k))
+        n_baru = sum(1 for k in baru_k if k not in ada)
+        n_ubah = len(baru_k) - n_baru - sum(1 for k in baru_k if k in ada and sorted(map(str, ada[k])) == sorted(
+            str(r) for r in recs if kunci_r(r) == k))
+        hasil = sisa + [{k: r.get(k, "") for k in kolom} for r in recs]
+    else:
+        indeks = {kunci_r(r): i for i, r in enumerate(lama)}
+        n_baru = n_ubah = sama = 0
+        for r in recs:
+            r = {k: r.get(k, "") for k in kolom}
+            i = indeks.get(kunci_r(r))
+            if i is None:
+                indeks[kunci_r(r)] = len(lama)
+                lama.append(r)
+                n_baru += 1
+            elif lama[i] == r:
+                sama += 1
+            else:
+                lama[i] = r
+                n_ubah += 1
+        hasil = lama
+    if n_baru or n_ubah:
+        ganti_isi(ws, jenis, hasil)
+    return n_baru, n_ubah, sama, len(hasil)
 
 
 # ---------- siklus penagihan ----------
@@ -289,7 +331,7 @@ def _bucket(umur):
     return BUCKET[-1]
 
 
-def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0):
+def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, tahun_awal=TAHUN_PIUTANG):
     """Posisi piutang sampai tanggal `sd` (date), meniru laporan 'Analisa Posisi Piutang' sistem internal.
     Hanya kwitansi 'P' (normal dan realisasi uang muka) yang tidak batal dan bertanggal <= sd.
       Saldo awal     : kwitansi bertanggal sebelum bulan `sd`, nilainya dikurangi pembayaran (tgl_rk) sebelum bulan `sd`.
@@ -327,6 +369,8 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0):
         nilai = angka(k.get("nil_kwt"))
         if no != um:
             realisasi.setdefault(um, []).append(nilai)
+        if d_kwt.year < tahun_awal:   # data lama tetap di Sheet, tetapi tidak ikut piutang
+            continue
         pay = bayar.get(no, [])
         sebelum = [x for x in pay if x[0] < awal_bulan]
         periode = [x for x in pay if x[0] >= awal_bulan] if d_kwt < awal_bulan else pay
@@ -362,7 +406,7 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0):
         if _s(k.get("type_kwt")).upper() != "U":
             continue
         d = _tgl(k.get("tgl_kwt"))
-        if not d or d > sd:
+        if not d or d > sd or d.year < tahun_awal:
             continue
         no, kc = _s(k.get("no_kwt")), _s(k.get("k_cus"))
         nilai = angka(k.get("nil_kwt"))

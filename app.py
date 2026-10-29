@@ -38,7 +38,7 @@ from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak,
 from hakakses import baca as baca_hak
 import drive_io
 from dbf import baca_dbf, info_dbf
-from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, bangun_siklus, ganti_isi, hitung_tahap
+from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, TAHUN_PIUTANG, bangun_siklus, gabung_isi, ganti_isi, hitung_tahap
 from penagihan import jenis_berkas, siapkan as siapkan_pen, ws_tabel
 from penagihan import BEDA as BUKTI_BEDA, COCOK as BUKTI_COCOK, cocokkan_bukti, tagihan_per_po
 from penagihan import BUCKET as BUCKET_UMUR, BELUM_TTK as BELUM_TTK_UMUR, bangun_piutang, ringkas_umur_piutang
@@ -2320,10 +2320,7 @@ if tab_sj is not None:
                                f"- total bayar {rp(stb)} = saldo akhir {rp(sw + sdb - stb)}. Saldo awal = sisa kwitansi sebelum {awal_b.strftime('%d-%m-%Y')}; "
                                "kwitansi dibuka = kwitansi bertanggal dalam bulan ini sampai tanggal di atas; pembayaran dihitung dari tanggal bayar. "
                                "Jatuh tempo = tanggal tanda terima + jt_tempo customer di data pelanggan (tanpa jt_tempo tidak dihitung lewat tempo).")
-                    tgl_tua = min((k_["tgl_kwt"] for k_ in kwt_l if k_["tgl_kwt"]), default="")
-                    if tgl_tua:
-                        st.caption(f"Kwitansi tertua yang sudah diimpor: {tgl_tua}. Piutang kwitansi sebelum itu belum ikut; untuk mencocokkan dengan "
-                                   "laporan sistem internal, impor DBT003, DBT004, dan DBT005 dengan tahun mulai yang lebih awal.")
+                    st.caption(f"Piutang hanya menghitung kwitansi bertanggal {TAHUN_PIUTANG} dan sesudahnya; data lebih lama tetap tersimpan di Sheet untuk analisa.")
                     bk_cols = ([BELUM_TTK_UMUR] if dasar_pi == "Tanggal tanda terima" else []) + BUCKET_UMUR
                     nm_ang = ["Saldo awal", "Kwitansi dibuka", "Pembayaran", "Adm biaya", "Total bayar", "Saldo akhir"]
                     tampil_pi = piu if tampil_lunas else bel
@@ -2591,7 +2588,7 @@ if tab_sj is not None:
                     st.caption("Unggah berkas DBF dari sistem internal, boleh sekaligus: DBT002 (surat jalan), DBT002_mhn (permohonan kwitansi), "
                                "DBT003 (kwitansi), DBT004 (pembayaran), DBT005 (tanda terima). Jenis berkas dikenali dari isinya. "
                                "Surat jalan: nomor yang sudah ada diperbarui, yang baru ditambahkan, tautan PO tidak berubah. "
-                               "Keempat tabel lain: isinya digantikan dengan data terbaru. Data yang ditandai terhapus di DBF dilewati.")
+                               "Keempat tabel lain: baris dengan nomor yang sama diperbarui, yang baru ditambahkan, data bulan lain tidak dihapus (pembayaran: semua pembayaran sebuah kwitansi diganti oleh yang ada di berkas). Data yang ditandai terhapus di DBF dilewati.")
                     tahun_i = int(st.number_input("Impor data mulai tahun", 2000, 2100, TAHUN_AWAL, key="sj_tahun"))
                     f_list = st.file_uploader("Berkas DBF", type=["dbf"], accept_multiple_files=True, key="sj_dbf")
                     paket = {}
@@ -2621,7 +2618,7 @@ if tab_sj is not None:
                                      f"dilewati {lewat_d} · baru {b_}, berubah {u_}, tidak berubah {s_}")
                         else:
                             st.write(f"**{nama_d}** ({f_dbf.name}): record {info_d['jumlah_record']}, dipakai {len(recs_d)}, "
-                                     f"dilewati {lewat_d} (sebelum {tahun_i} atau tanpa tanggal) · isi tab '{jenis_d}' akan diganti")
+                                     f"dilewati {lewat_d} (sebelum {tahun_i} atau tanpa tanggal) · ditambahkan atau diperbarui per nomor, data lain di tab '{jenis_d}' tidak dihapus")
                     if paket and st.button(f"Impor {len(paket)} berkas", type="primary"):
                         hasil_i, galat_i = [], []
                         for jenis_d, recs_d in paket.items():
@@ -2633,8 +2630,8 @@ if tab_sj is not None:
                                     h_ = impor_sj(ws_sj, recs_d)
                                     hasil_i.append(f"surat jalan {h_[0]} baru, {h_[1]} diperbarui")
                                 else:
-                                    n_ = ganti_isi(sambung_pen(jenis_d), jenis_d, recs_d)
-                                    hasil_i.append(f"{jenis_d} {n_} baris")
+                                    b_n, u_n, s_n, t_n = gabung_isi(sambung_pen(jenis_d), jenis_d, recs_d)
+                                    hasil_i.append(f"{jenis_d}: {b_n} baru, {u_n} diperbarui, {s_n} tidak berubah (total {t_n} baris)")
                             except Exception as e:
                                 galat_i.append(f"{jenis_d}: gagal ({e})")
                         muat_sj.clear()
