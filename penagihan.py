@@ -16,11 +16,11 @@ TAHUN_PIUTANG = 2025   # piutang hanya menghitung kwitansi bertanggal tahun ini 
 # nama tab -> kolom DBF yang disimpan (huruf kecil), ciri kolom untuk mengenali berkas, kolom tanggal untuk penyaring tahun
 TABEL = {
     "Permohonan": {"kolom": ["nourut", "tgl_mohon", "no_spb", "ref_no", "qty_keu", "n_mkt", "no_kwt"],
-                   "kunci": ["no_spb", "nourut"], "ciri": {"NOURUT", "NO_SPB", "REF_NO"}, "tgl": "tgl_mohon", "nama": "Permohonan kwitansi (DBT002_mhn)"},
+                   "kunci": ["no_spb", "nourut"], "angka": ["qty_keu"], "ciri": {"NOURUT", "NO_SPB", "REF_NO"}, "tgl": "tgl_mohon", "nama": "Permohonan kwitansi (DBT002_mhn)"},
     "Kwitansi": {"kolom": ["no_kwt", "tgl_kwt", "k_cus", "nil_kwt", "id_batal", "type_kwt", "nokwt_um"],
-                 "kunci": ["no_kwt"], "ciri": {"NOKWT_UM", "TYPE_KWT", "NIL_KWT"}, "tgl": "tgl_kwt", "nama": "Kwitansi (DBT003)"},
+                 "kunci": ["no_kwt"], "angka": ["nil_kwt"], "ciri": {"NOKWT_UM", "TYPE_KWT", "NIL_KWT"}, "tgl": "tgl_kwt", "nama": "Kwitansi (DBT003)"},
     "Pembayaran": {"kolom": ["no_kwt", "k_cus", "tgl_rk", "tgl_bayar", "nil_bayar", "adm_bank", "total_byr", "btl_byr"],
-                   "kunci": ["no_kwt"], "kelompok": True, "ciri": {"TOTAL_BYR", "ADM_BANK"}, "tgl": "tgl_rk", "nama": "Pembayaran (DBT004)"},
+                   "kunci": ["no_kwt"], "kelompok": True, "angka": ["nil_bayar", "adm_bank", "total_byr"], "ciri": {"TOTAL_BYR", "ADM_BANK"}, "tgl": "tgl_rk", "nama": "Pembayaran (DBT004)"},
     "TandaTerima": {"kolom": ["no_ttk", "tgl_ttk", "no_kwt"],
                     "kunci": ["no_ttk", "no_kwt"], "ciri": {"NO_TTK", "TGL_TTK"}, "tgl": "tgl_ttk", "nama": "Tanda terima kwitansi (DBT005)"},
 }
@@ -63,13 +63,24 @@ def ws_tabel(sh, jenis):
 
 
 def baca(ws):
-    return ws.get_all_records(numericise_ignore=["all"])
+    return ws.get_all_records(numericise_ignore=["all"], value_render_option="UNFORMATTED_VALUE")
+
+
+def _sel(jenis, kolom, v):
+    """Kolom nominal/jumlah ditulis sebagai angka sungguhan; kolom lain (nomor, tanggal) tetap teks."""
+    if kolom in TABEL[jenis].get("angka", []) and str(v).strip() != "":
+        try:
+            f = float(str(v).strip())
+            return int(f) if f == int(f) else f
+        except ValueError:
+            return v
+    return v
 
 
 def ganti_isi(ws, jenis, recs):
     """Gantikan seluruh isi tab dengan `recs` (salinan dari sistem internal, tidak ada kolom milik CRM di sini)."""
     kolom = TABEL[jenis]["kolom"]
-    nilai = [kolom] + [[r.get(k, "") for k in kolom] for r in recs]
+    nilai = [kolom] + [[_sel(jenis, k, r.get(k, "")) for k in kolom] for r in recs]
     ws.clear()
     ws.resize(rows=max(len(nilai) + 20, 100), cols=len(kolom))
     ws.update(range_name="A1", values=nilai, value_input_option="RAW")
@@ -82,7 +93,10 @@ def gabung_isi(ws, jenis, recs):
     Mengembalikan (baru, diperbarui, sama, total_baris_tab)."""
     t = TABEL[jenis]
     kolom, kunci = t["kolom"], t["kunci"]
-    lama = [{k: _teks(r.get(k, "")) for k in kolom} for r in baca(ws)]
+    mentah = baca(ws)
+    # kolom angka yang masih tersimpan sebagai teks (impor lama) ditulis ulang sebagai angka walau datanya tidak berubah
+    perlu_angka = any(isinstance(r.get(k), str) and r.get(k).strip() != "" for r in mentah for k in t.get("angka", []))
+    lama = [{k: _teks(r.get(k, "")) for k in kolom} for r in mentah]
     kunci_r = lambda r: tuple(r[k].strip() for k in kunci)
     if t.get("kelompok"):
         baru_k = {kunci_r(r) for r in recs}
@@ -112,7 +126,7 @@ def gabung_isi(ws, jenis, recs):
                 lama[i] = r
                 n_ubah += 1
         hasil = lama
-    if n_baru or n_ubah:
+    if n_baru or n_ubah or perlu_angka:
         ganti_isi(ws, jenis, hasil)
     return n_baru, n_ubah, sama, len(hasil)
 

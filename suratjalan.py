@@ -36,7 +36,20 @@ def ws_suratjalan(sh):
 
 
 def baca(ws):
-    return ws.get_all_records(numericise_ignore=["all"])
+    # UNFORMATTED_VALUE: angka dibaca apa adanya (tidak terpengaruh pemisah desimal/ribuan bahasa Sheet); teks tetap teks.
+    return ws.get_all_records(numericise_ignore=["all"], value_render_option="UNFORMATTED_VALUE")
+
+
+def nilai_sel(kolom, v):
+    """Nilai yang ditulis ke Sheet: kolom nominal/jumlah (ANGKA) ditulis sebagai angka sungguhan, kolom lain tetap teks
+    (nomor dengan nol di depan seperti k_cus dan k_sales harus tetap teks)."""
+    if kolom in ANGKA and str(v).strip() != "":
+        try:
+            f = float(str(v).strip())
+            return int(f) if f == int(f) else f
+        except ValueError:
+            return v
+    return v
 
 
 def angka(x, bawaan=0.0):
@@ -76,20 +89,22 @@ def impor(ws, recs):
     tidak disentuh), baris yang sama dibiarkan. Mengembalikan (baru, diperbarui, sama)."""
     header = ws.row_values(1)
     ada = {}
-    for i, r in enumerate(ws.get_all_records(numericise_ignore=["all"]), start=2):
+    for i, r in enumerate(baca(ws), start=2):
         ada[str(r.get("no_do", "")).strip()] = (i, r)
     ubah, tambah, sama = [], [], 0
     for rec in recs:
         lama = ada.get(rec["no_do"])
         if lama is None:
-            tambah.append([rec.get(k, "") for k in header])
+            tambah.append([nilai_sel(k, rec.get(k, "")) for k in header])
             continue
         baris, r = lama
-        beda = {k: v for k, v in rec.items() if k in header and _teks(r.get(k, "")) != v}
+        # kolom angka yang masih tersimpan sebagai teks (impor lama) ikut ditulis ulang sebagai angka
+        beda = {k: v for k, v in rec.items() if k in header and (_teks(r.get(k, "")) != v or (
+            k in ANGKA and isinstance(r.get(k), str) and r.get(k).strip() != ""))}
         if not beda:
             sama += 1
             continue
-        ubah += [{"range": f"{_huruf(header.index(k) + 1)}{baris}", "values": [[v]]} for k, v in beda.items()]
+        ubah += [{"range": f"{_huruf(header.index(k) + 1)}{baris}", "values": [[nilai_sel(k, v)]]} for k, v in beda.items()]
     if ubah:
         ws.batch_update(ubah, value_input_option="RAW")
     if tambah:
