@@ -38,6 +38,7 @@ from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak,
 from hakakses import baca as baca_hak
 import drive_io
 from dbf import baca_dbf, info_dbf
+from impor_dbf import baca_berkas, gabung_folder, nama_dbt
 from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, TAHUN_PIUTANG, bangun_siklus, gabung_isi, ganti_isi, hitung_tahap
 from penagihan import jenis_berkas, siapkan as siapkan_pen, ws_tabel
 from penagihan import BEDA as BUKTI_BEDA, COCOK as BUKTI_COCOK, cocokkan_bukti, tagihan_per_po
@@ -240,6 +241,14 @@ def muat_pen(jenis):
     ws = sambung_pen(jenis)
     d = pd.DataFrame(baca_pen(ws)) if ws is not None else pd.DataFrame()
     return d.reindex(columns=TABEL_PEN[jenis]["kolom"]).fillna("").astype(str)
+
+
+@st.cache_resource
+def sesi_drive_data():
+    """Sesi Drive untuk membaca folder data DBF (drive_folder_data). Gagal (tidak di-cache) bila belum diisi."""
+    if not _rahasia("drive_folder_data"):
+        raise drive_io.DriveError("drive_folder_data belum diisi di Secrets.")
+    return drive_io.buat_sesi(st.secrets)
 
 
 @st.cache_resource
@@ -2589,6 +2598,48 @@ if tab_sj is not None:
                                "DBT003 (kwitansi), DBT004 (pembayaran), DBT005 (tanda terima). Jenis berkas dikenali dari isinya. "
                                "Surat jalan: nomor yang sudah ada diperbarui, yang baru ditambahkan, tautan PO tidak berubah. "
                                "Keempat tabel lain: baris dengan nomor yang sama diperbarui, yang baru ditambahkan, data bulan lain tidak dihapus (pembayaran: semua pembayaran sebuah kwitansi diganti oleh yang ada di berkas). Data yang ditandai terhapus di DBF dilewati.")
+                    st.markdown("**Baca otomatis dari Google Drive**")
+                    if not _rahasia("drive_folder_data"):
+                        st.caption("Belum diatur. Letakkan folder tiap bulan (berisi dbt002, dbt002_mhn, dbt003, dbt004, dbt005) di satu folder "
+                                   "'data' di Google Drive, lalu isi `drive_folder_data` di Secrets dengan ID atau alamat folder itu "
+                                   "(akun yang dipakai aplikasi harus bisa membukanya).")
+                    else:
+                        tahun_dr = int(st.number_input("Ambil data mulai tahun", 2000, 2100, TAHUN_AWAL, key="sj_tahun_drive"))
+                        if st.button("Baca semua folder bulan dari Drive", key="sj_baca_drive"):
+                            try:
+                                with st.status("Membaca folder data di Google Drive...", expanded=True) as stt:
+                                    sesi_dd = sesi_drive_data()
+                                    induk_dd = drive_io.id_folder(_rahasia("drive_folder_data"))
+                                    nama_induk = drive_io.cek_folder(sesi_dd, induk_dd)
+                                    berkas_dd = drive_io.cari_berkas(sesi_dd, induk_dd, nama_dbt)
+                                    if not berkas_dd:
+                                        stt.update(label="Tidak ada berkas DBT yang ditemukan", state="error")
+                                        st.warning(f"Folder '{nama_induk}' tidak berisi dbt002, dbt002_mhn, dbt003, dbt004, atau dbt005 (di folder itu "
+                                                   "maupun subfoldernya).")
+                                    else:
+                                        hasil_dd, ringkas_dd, per_folder = [], [], {}
+                                        for n_, (jalur_, f_) in enumerate(berkas_dd, 1):
+                                            st.write(f"({n_}/{len(berkas_dd)}) {jalur_}/{f_['name']}")
+                                            try:
+                                                jn_, rc_, jml_, lw_ = baca_berkas(drive_io.unduh_file(sesi_dd, f_["id"]), tahun_dr)
+                                            except Exception as e:
+                                                ringkas_dd.append(f":red[{jalur_}/{f_['name']}: dilewati ({e})]")
+                                                continue
+                                            hasil_dd.append((jalur_, f_["name"], jn_, rc_))
+                                            per_folder.setdefault(jalur_, []).append(f"{f_['name']} = {jn_} {len(rc_)}/{jml_}")
+                                        for jalur_, daftar_ in per_folder.items():
+                                            ringkas_dd.insert(0, f"**{jalur_}**: " + " · ".join(daftar_))
+                                        paket_dd = gabung_folder(hasil_dd)
+                                        ringkas_dd.append("**Setelah digabung dari semua folder:** " + ", ".join(
+                                            f"{j_} {len(r_)} baris" for j_, r_ in paket_dd.items()))
+                                        if "SuratJalan" in paket_dd:
+                                            b_, u_, s_ = bandingkan(sj_df.to_dict("records"), paket_dd["SuratJalan"])
+                                            ringkas_dd.append(f"Surat jalan dibandingkan dengan Sheet: baru {b_}, berubah {u_}, tidak berubah {s_}")
+                                        st.session_state["sj_paket"] = {"paket": paket_dd, "ringkas": ringkas_dd, "tahun": tahun_dr}
+                                        stt.update(label=f"Selesai: {len(hasil_dd)} berkas dari {len(per_folder)} folder", state="complete")
+                            except drive_io.DriveError as e:
+                                st.error(str(e))
+                    st.markdown("**Atau unggah manual**")
                     with st.form("sj_form_impor", clear_on_submit=False):
                         tahun_i = int(st.number_input("Impor data mulai tahun", 2000, 2100, TAHUN_AWAL, key="sj_tahun"))
                         f_list = st.file_uploader("Berkas DBF", type=["dbf"], accept_multiple_files=True, key="sj_dbf")

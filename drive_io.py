@@ -191,3 +191,32 @@ def unduh_file(sesi, file_id):
     r = _periksa(_kirim(sesi, "GET", f"{API}/files/{file_id}",
                         params={"alt": "media", "supportsAllDrives": "true"}), "Mengambil file")
     return r.content
+
+
+def daftar_anak(sesi, folder_id):
+    """Semua isi (file dan subfolder, tidak termasuk tempat sampah) satu folder: [{id, name, mimeType, modifiedTime, size}]."""
+    hasil, token = [], None
+    while True:
+        params = {"q": f"'{folder_id}' in parents and trashed = false",
+                  "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,size)", "pageSize": 200,
+                  "supportsAllDrives": "true", "includeItemsFromAllDrives": "true", "corpora": "allDrives"}
+        if token:
+            params["pageToken"] = token
+        j = _periksa(_kirim(sesi, "GET", f"{API}/files", params=params), "Membaca isi folder").json()
+        hasil += j.get("files", [])
+        token = j.get("nextPageToken")
+        if not token:
+            return hasil
+
+
+def cari_berkas(sesi, folder_id, cocok, jalur="", kedalaman=3):
+    """Telusuri folder beserta subfolder (maksimal `kedalaman` tingkat). Mengembalikan [(jalur_folder, file)] untuk file
+    yang namanya lolos fungsi `cocok(nama)`, terurut menurut jalur folder lalu nama."""
+    hasil = []
+    for f in daftar_anak(sesi, folder_id):
+        if f["mimeType"] == FOLDER:
+            if kedalaman > 1:
+                hasil += cari_berkas(sesi, f["id"], cocok, f"{jalur}/{f['name']}" if jalur else f["name"], kedalaman - 1)
+        elif cocok(f["name"]):
+            hasil.append((jalur or "(folder data)", f))
+    return sorted(hasil, key=lambda x: (x[0].lower(), x[1]["name"].lower()))
