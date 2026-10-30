@@ -2390,16 +2390,17 @@ if tab_sj is not None:
                         if not ringkas_u:
                             st.success("Tidak ada piutang yang belum lunas untuk filter ini.")
                         else:
-                            tu = pd.DataFrame(ringkas_u)
+                            tu = pd.DataFrame(sorted(ringkas_u, key=lambda g_: g_["customer"].upper()))   # urut nama seperti laporan sistem (huruf besar, spasi sebelum titik)
                             tu["limit"] = tu["customer"].map(lambda n_: limit_k.get(kunci_nama(n_), 0.0))
                             tot_baris = {"customer": "GRAND TOTAL", **{k_: tu[k_].sum() for k_ in ["limit", "awal", "dibuka", "pembayaran", "adm", "total_bayar", "total", "lewat_tempo", "kwitansi", *bk_cols]},
                                          "terlama": None}
                             kol_u = ["customer", "limit", "awal", "dibuka", "pembayaran", "adm", "total_bayar", "total", *bk_cols, "kwitansi", "terlama", "lewat_tempo"]
                             tampil_u = pd.concat([tu[kol_u], pd.DataFrame([tot_baris])[kol_u]], ignore_index=True)
+                            tampil_u.insert(0, "no", [str(i_ + 1) for i_ in range(len(tu))] + [""])
                             rp_cfg = lambda judul: st.column_config.NumberColumn(judul, format="Rp %d")
                             selp = st.dataframe(
                                 tampil_u, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="pi_tbl",
-                                column_config={"customer": "Customer", "limit": rp_cfg("Limit kredit"), "awal": rp_cfg("Saldo awal"),
+                                column_config={"no": st.column_config.TextColumn("No", width="small"), "customer": "Customer", "limit": rp_cfg("Limit kredit"), "awal": rp_cfg("Saldo awal"),
                                                "dibuka": rp_cfg("Kwitansi dibuka"), "pembayaran": rp_cfg("Pembayaran"), "adm": rp_cfg("Adm biaya"),
                                                "total_bayar": rp_cfg("Total bayar"), "total": rp_cfg("Saldo akhir"),
                                                "kwitansi": "Kwitansi belum lunas", "terlama": "Terlama (hari sejak tanda terima)",
@@ -2417,9 +2418,9 @@ if tab_sj is not None:
                         baris_d, grup = [], {}
                         for p_ in sorted(detail, key=lambda x: (x["customer"], x["tgl_kwt"], x["no_kwt"])):
                             grup.setdefault(p_["customer"], []).append(p_)
-                        for nama_g, ps_ in grup.items():
-                            for p_ in ps_:
-                                baris_d.append({"Customer": p_["customer"], "No. kwitansi": p_["no_kwt"], "Jenis": p_["jenis"], "Tgl kwitansi": p_["tgl_kwt"],
+                        for no_g, (nama_g, ps_) in enumerate(grup.items(), 1):
+                            for i_p, p_ in enumerate(ps_):
+                                baris_d.append({"No": str(no_g) if i_p == 0 else "", "Customer": p_["customer"], "No. kwitansi": p_["no_kwt"], "Jenis": p_["jenis"], "Tgl kwitansi": p_["tgl_kwt"],
                                                 "Tgl tanda terima": p_["tgl_ttk"], "Nilai": p_["nilai"], "Terbayar": p_["terbayar"],
                                                 "Saldo awal": p_["awal"], "Kwitansi dibuka": p_["dibuka"], "Tgl bayar": p_["tgl_bayar"],
                                                 "Pembayaran": p_["pembayaran"], "Adm biaya": p_["adm"], "Total bayar": p_["total_bayar"],
@@ -2428,7 +2429,7 @@ if tab_sj is not None:
                                                 **{b_: (p_["sisa"] if p_[kunci_b] == b_ else 0.0) for b_ in bk_cols},
                                                 "Umur bayar": p_["umur_bayar"], "Umur piutang": p_["umur_kwt"]})
                             if mode_pi == "Detail":
-                                sub_ = {"Customer": nama_g, "No. kwitansi": "Sub total"}
+                                sub_ = {"No": "", "Customer": nama_g, "No. kwitansi": "Sub total"}
                                 for k_, lab_ in (("nilai", "Nilai"), ("terbayar", "Terbayar"), ("awal", "Saldo awal"), ("dibuka", "Kwitansi dibuka"),
                                                  ("pembayaran", "Pembayaran"), ("adm", "Adm biaya"), ("total_bayar", "Total bayar"), ("sisa", "Saldo akhir")):
                                     sub_[lab_] = sum(x_[k_] for x_ in ps_)
@@ -2437,7 +2438,7 @@ if tab_sj is not None:
                                 baris_d.append(sub_)
                         td = pd.DataFrame(baris_d)
                         if mode_pi == "Detail":
-                            tot_d = {"Customer": "GRAND TOTAL", "No. kwitansi": ""}
+                            tot_d = {"No": "", "Customer": "GRAND TOTAL", "No. kwitansi": ""}
                             for lab_ in ["Nilai", "Terbayar", *nm_ang, *bk_cols]:
                                 tot_d[lab_] = sum(x_[lab_] for x_ in baris_d if x_.get("No. kwitansi") != "Sub total")
                             td = pd.concat([td, pd.DataFrame([tot_d])], ignore_index=True)
