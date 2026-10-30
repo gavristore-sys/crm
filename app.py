@@ -2231,11 +2231,9 @@ if tab_sj is not None:
 
             n_batal = sum(1 for s in sj_list if sj_batal(s))
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
-            if st.button("🔄 Muat ulang data dari Sheet", key="sj_muat_ulang",
-                         help="Data Sheet disimpan sementara selama 5 menit. Klik ini setelah mengubah Sheet langsung."):
-                muat_sj.clear()
-                muat_pen.clear()
-                muat_dokumen.clear()
+            if st.button("🔄 Muat ulang semua data", key="sj_muat_ulang",
+                         help="Memuat ulang semua data menu Surat Jalan (Sheet, data impor DBF, dan file rencana di Drive). Data disimpan sementara 5 menit; klik ini setelah ada perubahan."):
+                st.cache_data.clear()
                 st.rerun()
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Surat jalan", len(sj_list) - n_batal)
@@ -2498,16 +2496,12 @@ if tab_sj is not None:
                         st.error(str(e))
                         berkas_r = []
                     if berkas_r:
-                        r1, r2, r3 = st.columns([3, 3, 2])
+                        r1, r2 = st.columns([3, 3])
                         ini = (hari_ini().year, hari_ini().month)
                         idx_r = next((i_ for i_, f_ in enumerate(berkas_r) if tuple(f_["bulan"]) == ini), 0)
                         f_pilih = berkas_r[r1.selectbox("Bulan rencana", range(len(berkas_r)), index=idx_r, key="rv_file",
                                                          format_func=lambda i_: berkas_r[i_]["name"])]
                         jenis_rv = r2.radio("Yang dibandingkan", ["Volume (kg)", "Cash in (Rp)"], horizontal=True, key="rv_jenis")
-                        if r3.button("Muat ulang dari Drive", key="rv_muat"):
-                            muat_file_rencana.clear()
-                            muat_rencana.clear()
-                            st.rerun()
                         thn_r, bln_r = f_pilih["bulan"]
                         try:
                             rc_ = muat_rencana(f_pilih["id"], thn_r, bln_r)
