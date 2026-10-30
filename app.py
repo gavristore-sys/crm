@@ -3019,8 +3019,15 @@ if tab_surat is not None:
             produk_s = st.data_editor(pd.DataFrame({"Jenis produk": ["Aspal Curah Pen 60/70"], "Harga per ton (Rp)": [0]}), num_rows="dynamic",
                                       hide_index=True, width="stretch", key="sk_produk",
                                       column_config={"Harga per ton (Rp)": st.column_config.NumberColumn(min_value=0, step=1000, format="%d")})
-            ket_s = st.text_area("Ketentuan (satu baris satu poin; awali dengan > untuk baris tebal tanpa tanda strip)", surat_pdf.KETENTUAN_BAWAAN,
-                                 height=190, key="sk_ket")
+            h1, h2, h3 = st.columns([2, 1, 2])
+            syarat_s = h1.radio("Syarat pembayaran", ["Cash before delivery", "Kredit"], horizontal=True, key="sk_syarat")
+            tempo_s = h2.number_input("Tempo (hari)", min_value=1, max_value=365, value=30, step=1, key="sk_tempo",
+                                      disabled=syarat_s != "Kredit")
+            amp_s = h3.text_input("Lokasi AMP tujuan", "", key="sk_amp", placeholder="mis. Sleman")
+            st.caption("Teks Ketentuan di bawah mengikuti pilihan ini. Mengubah syarat, tempo, atau lokasi AMP akan menyusun ulang teksnya.")
+            ket_bawaan_s = surat_pdf.ketentuan_bawaan(syarat_s, tempo_s if syarat_s == "Kredit" else 0, amp_s)
+            ket_s = st.text_area("Ketentuan (satu baris satu poin; awali dengan > untuk baris tebal tanpa tanda strip)", ket_bawaan_s,
+                                 height=190, key=f"sk_ket_{syarat_s}_{tempo_s if syarat_s == 'Kredit' else 0}_{amp_s.strip()}")
             penutup_s = st.text_area("Kalimat penutup", surat_pdf.PENUTUP_BAWAAN, height=70, key="sk_penutup")
             g1, g2, g3, g4 = st.columns(4)
             ttd_n = g1.text_input("Penandatangan", "Junior S", key="sk_ttd")

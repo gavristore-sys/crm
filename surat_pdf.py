@@ -26,6 +26,45 @@ KETENTUAN_BAWAAN = (
     "Pengiriman barang : Setelah konfirmasi order, PO.\n"
     "Harga tidak mengikat, sewaktu-waktu dapat berubah."
 )
+_SATUAN = ["", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan", "sepuluh", "sebelas"]
+
+
+def terbilang(n):
+    """Angka bulat -> kata bahasa Indonesia ('45' -> 'empat puluh lima')."""
+    n = int(n)
+    if n < 0:
+        return "minus " + terbilang(-n)
+    if n < 12:
+        return _SATUAN[n] if n else "nol"
+    if n < 20:
+        return _SATUAN[n - 10] + " belas"
+    if n < 100:
+        return (_SATUAN[n // 10] + " puluh " + _SATUAN[n % 10]).strip()
+    if n < 200:
+        return ("seratus " + terbilang(n % 100)).strip() if n % 100 else "seratus"
+    if n < 1000:
+        return (_SATUAN[n // 100] + " ratus " + (terbilang(n % 100) if n % 100 else "")).strip()
+    return str(n)
+
+
+def ketentuan_bawaan(syarat="Cash before delivery", hari=0, amp=""):
+    """Teks Ketentuan sesuai syarat pembayaran: 'Cash before delivery' atau 'Kredit' (hari = tempo)."""
+    lokasi = f"AMP {amp.strip()}" if str(amp).strip() else "AMP ..."
+    if syarat == "Kredit":
+        hari = int(hari or 0)
+        bayar = (f"Syarat pembayaran Kredit {hari} ({terbilang(hari).capitalize()}) Hari, jaminan Cek untuk di kliring ke :"
+                 if hari > 0 else "Syarat pembayaran Kredit ... (...) Hari, jaminan Cek untuk di kliring ke :")
+    else:
+        bayar = "Syarat pembayaran Cash Before Delivery (deposit) di transfer ke :"
+    return (f"Harga yang tercantum sudah termasuk biaya angkutan sampai ke {lokasi}\n"
+            "Harga yang tercantum sudah termasuk PPN 11%\n"
+            f"{bayar}\n"
+            "> PT JAYA TRADE INDONESIA A/C : 1030003015779 Bank Mandiri\n"
+            "> Cab. Gedung Jaya Jakarta\n"
+            "Pengiriman barang : Setelah konfirmasi order, PO.\n"
+            "Harga tidak mengikat, sewaktu-waktu dapat berubah.")
+
+
 PEMBUKA_BAWAAN = "Dengan hormat,\nBersama ini kami sampaikan penawaran harga aspal per hari ini adalah sebagai berikut :"
 PENUTUP_BAWAAN = "Demikian hal ini kami sampaikan, atas perhatian dan kerjasamanya kami ucapkan terima kasih."
 
