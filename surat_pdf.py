@@ -168,6 +168,14 @@ def buat_pdf(d):
     teks(kiri, y, "Hormat Kami,")
     teks(kiri, y - 5.5 * mm, "PT JAYA TRADE INDONESIA", TRB)
     y_nama = y - 35 * mm
+    if d.get("ttd_gambar"):      # tanda tangan digital (bytes PNG), di atas nama penandatangan
+        try:
+            ir_t = ImageReader(io.BytesIO(d["ttd_gambar"]))
+            wt, ht = ir_t.getSize()
+            skala = min(55 * mm / wt, 24 * mm / ht)
+            c.drawImage(ir_t, kiri, y_nama + 3 * mm, width=wt * skala, height=ht * skala, mask="auto")
+        except Exception:
+            pass
     teks(kiri, y_nama, d["ttd_nama"], TRB)
     c.line(kiri, y_nama - 1 * mm, kiri + c.stringWidth(d["ttd_nama"], TRB, ukuran), y_nama - 1 * mm)
     teks(kiri, y_nama - 5.2 * mm, d["ttd_jabatan"])

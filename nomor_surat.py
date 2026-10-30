@@ -239,3 +239,69 @@ def simpan_riwayat(ws, nomor, tgl, customer, perihal, kode, baris, isi, oleh, wa
 
 def baca_riwayat(ws):
     return [r for r in ws.get_all_records(numericise_ignore=["all"]) if str(r.get("nomor", "")).strip()]
+
+
+# ---------- daftar tanda tangan digital (tab 'TandaTangan' di Google Sheet CRM) ----------
+
+KOLOM_TTD = ["id", "nama", "jabatan", "gambar", "dibuat_oleh", "dibuat_pada"]
+BATAS_SEL = 45000      # batas satu sel Google Sheets 50.000 karakter
+
+
+def kecilkan_gambar(data, lebar_maks=420):
+    """Gambar tanda tangan (PNG/JPG, latar putih/transparan) -> PNG kecil berlatar transparan, base64 (muat di satu sel)."""
+    import base64
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGBA")
+    # putih/hampir putih dijadikan transparan agar tanda tangan tidak menutupi tulisan di bawahnya
+    px = im.load()
+    for y in range(im.height):
+        for x in range(im.width):
+            r, g, b, a = px[x, y]
+            if a and r > 235 and g > 235 and b > 235:
+                px[x, y] = (255, 255, 255, 0)
+    kotak = im.getbbox()
+    if kotak:
+        im = im.crop(kotak)
+    lebar = lebar_maks
+    while True:
+        k = im.copy()
+        if k.width > lebar:
+            k = k.resize((lebar, max(1, int(k.height * lebar / k.width))), Image.LANCZOS)
+        buf = io.BytesIO()
+        k.save(buf, "PNG", optimize=True)
+        teks = base64.b64encode(buf.getvalue()).decode()
+        if len(teks) <= BATAS_SEL or lebar <= 120:
+            if len(teks) > BATAS_SEL:
+                raise RegisterError("Gambar tanda tangan terlalu rumit untuk disimpan. Pakai gambar yang lebih sederhana.")
+            return teks
+        lebar = int(lebar * 0.8)
+
+
+def ws_ttd(sh):
+    try:
+        ws = sh.worksheet("TandaTangan")
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet("TandaTangan", rows=100, cols=len(KOLOM_TTD))
+        ws.update(range_name="A1", values=[KOLOM_TTD], value_input_option="RAW")
+        return ws
+    pastikan_kolom(ws, KOLOM_TTD)
+    return ws
+
+
+def baca_ttd(ws):
+    return [r for r in ws.get_all_records(numericise_ignore=["all"]) if str(r.get("id", "")).strip()]
+
+
+def simpan_ttd(ws, nama, jabatan, gambar_b64, oleh, waktu):
+    ada = baca_ttd(ws)
+    baru = max([int(r["id"]) for r in ada if str(r["id"]).isdigit()] + [0]) + 1
+    header = ws.row_values(1)
+    rec = {"id": str(baru), "nama": nama, "jabatan": jabatan, "gambar": gambar_b64, "dibuat_oleh": oleh, "dibuat_pada": waktu}
+    ws.append_row([rec.get(k, "") for k in header], value_input_option="RAW")
+    return baru
+
+
+def hapus_ttd(ws, id_ttd):
+    sel = ws.find(str(id_ttd), in_column=1)
+    if sel:
+        ws.delete_rows(sel.row)

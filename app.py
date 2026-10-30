@@ -285,6 +285,27 @@ def muat_riwayat_surat():
     return nsr.baca_riwayat(ws) if ws is not None else []
 
 
+def sambung_ttd():
+    """Tab 'TandaTangan' (daftar tanda tangan digital), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else nsr.ws_ttd(sh)
+
+
+@st.cache_data(ttl=120)
+def muat_ttd():
+    ws = sambung_ttd()
+    return nsr.baca_ttd(ws) if ws is not None else []
+
+
+def gambar_ttd(rec):
+    """Bytes PNG tanda tangan dari satu baris daftar, atau None."""
+    import base64
+    try:
+        return base64.b64decode(rec["gambar"]) if rec and rec.get("gambar") else None
+    except Exception:
+        return None
+
+
 @st.cache_data(ttl=30, show_spinner=False)
 def intip_nomor(file_id, tahun):
     return nsr.intip(sesi_drive(), file_id, tahun)
@@ -3029,9 +3050,19 @@ if tab_surat is not None:
             ket_s = st.text_area("Ketentuan (satu baris satu poin; awali dengan > untuk baris tebal tanpa tanda strip)", ket_bawaan_s,
                                  height=190, key=f"sk_ket_{syarat_s}_{tempo_s if syarat_s == 'Kredit' else 0}_{amp_s.strip()}")
             penutup_s = st.text_area("Kalimat penutup", surat_pdf.PENUTUP_BAWAAN, height=70, key="sk_penutup")
+            try:
+                daftar_ttd = muat_ttd()
+            except Exception as e:
+                daftar_ttd = []
+                st.warning(f"Daftar tanda tangan tidak bisa dibaca: {e}")
+            pil_ttd = st.selectbox("Tanda tangan digital", range(len(daftar_ttd) + 1), key="sk_ttd_pil",
+                                   format_func=lambda i_: "(tanpa tanda tangan digital)" if i_ == 0
+                                   else f"{daftar_ttd[i_ - 1]['nama']} - {daftar_ttd[i_ - 1]['jabatan']}")
+            ent_ttd = daftar_ttd[pil_ttd - 1] if pil_ttd else None
+            kid_ttd = ent_ttd["id"] if ent_ttd else "0"
             g1, g2, g3, g4 = st.columns(4)
-            ttd_n = g1.text_input("Penandatangan", "Junior S", key="sk_ttd")
-            ttd_j = g2.text_input("Jabatan", "Marketing Manager", key="sk_jab")
+            ttd_n = g1.text_input("Penandatangan", ent_ttd["nama"] if ent_ttd else "Junior S", key=f"sk_ttd_{kid_ttd}")
+            ttd_j = g2.text_input("Jabatan", ent_ttd["jabatan"] if ent_ttd else "Marketing Manager", key=f"sk_jab_{kid_ttd}")
             cp_n = g3.text_input("Contact person", "Junior", key="sk_cpn")
             cp_h = g4.text_input("No. HP contact person", "081211112504", key="sk_cph")
             pic_s = st.text_input("PIC di register", cp_n, key="sk_pic", help="Kolom PIC di register nomor surat.")
@@ -3051,8 +3082,9 @@ if tab_surat is not None:
                     else:
                         isi_s = {"tanggal": tgl_s.isoformat(), "kota": kota_s, "nomor": nomor_s, "lampiran": lamp_s, "perihal": perihal_s,
                                  "kepada": str(kepada_s).strip(), "di": di_s, "pembuka": pembuka_s, "produk": produk_ok, "ketentuan": ket_s,
-                                 "penutup": penutup_s, "ttd_nama": ttd_n, "ttd_jabatan": ttd_j, "cp_nama": cp_n, "cp_hp": cp_h}
-                        pdf_s = surat_pdf.buat_pdf({**isi_s, "tanggal": tgl_s})
+                                 "penutup": penutup_s, "ttd_nama": ttd_n, "ttd_jabatan": ttd_j, "cp_nama": cp_n, "cp_hp": cp_h,
+                                 "ttd_id": str(kid_ttd)}
+                        pdf_s = surat_pdf.buat_pdf({**isi_s, "tanggal": tgl_s, "ttd_gambar": gambar_ttd(ent_ttd)})
                         nama_file_s = "Penawaran_" + re.sub(r"[^A-Za-z0-9]+", "_", str(kepada_s).strip()).strip("_")[:40] + f"_{tgl_s:%d%m%y}.pdf"
                         try:
                             ws_sr = sambung_surat()
@@ -3073,6 +3105,39 @@ if tab_surat is not None:
                     st.dataframe(pd.DataFrame([{"Nomor": r_["nomor"], "Tanggal": r_["tanggal"], "Customer": r_["customer"],
                                                 "Keterangan": r_["keterangan"], "PIC": r_["pic"]} for r_ in reversed(slot_s["terakhir"])]),
                                  hide_index=True, width="stretch")
+            if pengguna["peran"] == "admin":
+                with st.expander("Kelola daftar tanda tangan digital (admin)"):
+                    st.caption("Gambar tanda tangan disimpan di tab TandaTangan pada Google Sheet CRM, dan hanya bisa dipilih oleh pengguna yang punya "
+                               "menu Surat Keluar. Pakai foto/scan tanda tangan di kertas putih; latar putih otomatis dibuat transparan.")
+                    t1, t2 = st.columns(2)
+                    ttd_nama_b = t1.text_input("Nama penandatangan", key="ttd_baru_nama")
+                    ttd_jab_b = t2.text_input("Jabatan", key="ttd_baru_jab")
+                    ttd_file_b = st.file_uploader("Gambar tanda tangan (PNG/JPG)", type=["png", "jpg", "jpeg"], key="ttd_baru_file")
+                    if ttd_file_b is not None:
+                        st.image(ttd_file_b.getvalue(), width=180)
+                    if st.button("Simpan tanda tangan", key="ttd_baru_simpan", disabled=not bisa_input):
+                        if not ttd_nama_b.strip() or not ttd_jab_b.strip() or ttd_file_b is None:
+                            st.error("Isi nama, jabatan, dan pilih gambar tanda tangan.")
+                        else:
+                            try:
+                                b64_t = nsr.kecilkan_gambar(ttd_file_b.getvalue())
+                                nsr.simpan_ttd(sambung_ttd(), ttd_nama_b.strip(), ttd_jab_b.strip(), b64_t, pengguna["username"],
+                                               sekarang().strftime("%Y-%m-%d %H:%M"))
+                                muat_ttd.clear()
+                                st.success("Tanda tangan disimpan.")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Gagal menyimpan: {e}")
+                    for t_ in muat_ttd():
+                        c1_, c2_, c3_ = st.columns([1, 3, 1])
+                        img_t = gambar_ttd(t_)
+                        if img_t:
+                            c1_.image(img_t, width=110)
+                        c2_.markdown(f"**{t_['nama']}**  \n{t_['jabatan']}")
+                        if c3_.button("Hapus", key=f"ttd_hapus_{t_['id']}", disabled=not bisa_input):
+                            nsr.hapus_ttd(sambung_ttd(), t_["id"])
+                            muat_ttd.clear()
+                            st.rerun()
             st.markdown("**Riwayat surat yang dibuat di aplikasi**")
             riw = muat_riwayat_surat()
             if not riw:
@@ -3088,6 +3153,7 @@ if tab_surat is not None:
                         isi_r = json.loads(r_pilih["isi"])
                         isi_r["tanggal"] = date.fromisoformat(isi_r["tanggal"])
                         isi_r["produk"] = [tuple(p_) for p_ in isi_r["produk"]]
+                        isi_r["ttd_gambar"] = gambar_ttd(next((t_ for t_ in muat_ttd() if str(t_["id"]) == str(isi_r.get("ttd_id", ""))), None))
                         st.download_button(f"Unduh ulang PDF {r_pilih['nomor']}", surat_pdf.buat_pdf(isi_r),
                                            "Penawaran_" + re.sub(r"[^A-Za-z0-9]+", "_", r_pilih["nomor"]).strip("_") + ".pdf", "application/pdf",
                                            key="sk_unduh_ulang")
