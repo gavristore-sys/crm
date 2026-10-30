@@ -17,7 +17,7 @@ SHEET_NATIVE = "application/vnd.google-apps.spreadsheet"
 ROMAWI = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
 KODE_PENAWARAN = "PNW"        # kode di nomor surat
 KETERANGAN_PENAWARAN = "SPH"  # isi kolom Keterangan di register untuk surat penawaran harga (sesuai kebiasaan di register)
-KOLOM_LOG = ["nomor", "tanggal", "customer", "perihal", "kode", "baris_register", "isi", "dibuat_oleh", "dibuat_pada"]
+KOLOM_LOG = ["nomor", "tanggal", "customer", "perihal", "kode", "baris_register", "isi", "dibuat_oleh", "dibuat_pada", "diubah_oleh", "diubah_pada"]
 
 
 class RegisterError(Exception):
@@ -305,3 +305,36 @@ def hapus_ttd(ws, id_ttd):
     sel = ws.find(str(id_ttd), in_column=1)
     if sel:
         ws.delete_rows(sel.row)
+
+
+# ---------- ubah surat yang sudah dibuat ----------
+
+def ubah_riwayat(ws, nomor, customer, perihal, isi, oleh, waktu):
+    """Perbarui baris riwayat bernomor `nomor` (nomor dan tanggal surat tidak berubah)."""
+    sel = ws.find(nomor, in_column=1)
+    if not sel:
+        raise RegisterError(f"Surat {nomor} tidak ditemukan di riwayat aplikasi.")
+    header = ws.row_values(1)
+    nilai = {"customer": customer, "perihal": perihal, "isi": json.dumps(isi, ensure_ascii=False, default=str),
+             "diubah_oleh": oleh, "diubah_pada": waktu}
+    for k, v in nilai.items():
+        if k in header:
+            ws.update_cell(sel.row, header.index(k) + 1, v)
+
+
+def ubah_customer_register(sesi, file_id, tahun, baris, nomor_urut, customer):
+    """Ganti nama customer (kolom D) pada baris register bila baris itu masih bernomor `nomor_urut`.
+    True bila ditulis; False bila register bukan Google Sheet asli atau barisnya sudah berbeda (tidak diubah)."""
+    meta = _meta(sesi, file_id)
+    if meta.get("mimeType") != SHEET_NATIVE:
+        return False
+    rentang = f"'{tahun}'!B{baris}:D{baris}"
+    r = drive_io._periksa(drive_io._kirim(sesi, "GET", f"{SHEETS}/{file_id}/values/{_q(rentang)}",
+                                           params={"valueRenderOption": "UNFORMATTED_VALUE"}), "Membaca baris register").json()
+    nilai = (r.get("values") or [[]])[0]
+    if not nilai or _angka(nilai[0]) != int(nomor_urut):
+        return False
+    sel_d = f"'{tahun}'!D{baris}"
+    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(sel_d)}", params={"valueInputOption": "RAW"},
+                                      json={"values": [[customer]]}), "Mengubah customer di register")
+    return True
