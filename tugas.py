@@ -5,7 +5,8 @@ import gspread
 from sheets_io import edit_kolom, pastikan_kolom
 
 KOLOM = ["id", "id_pelanggan", "nama_customer", "judul", "jatuh_tempo", "status",
-         "ditugaskan_ke", "dibuat_oleh", "dibuat", "selesai_pada", "diubah_oleh", "diubah_pada"]
+         "ditugaskan_ke", "dibuat_oleh", "dibuat", "selesai_pada", "diubah_oleh", "diubah_pada", "lampiran"]
+MAKS_LAMPIRAN = 5   # file pendukung per tugas
 WIB = timezone(timedelta(hours=7))  # server Streamlit memakai UTC; tanggal tugas mengikuti WIB
 
 
@@ -34,7 +35,7 @@ def baca(ws):
 
 
 def tambah_tugas(ws, rec):
-    """rec: id_pelanggan, nama_customer, judul, jatuh_tempo (YYYY-MM-DD), ditugaskan_ke, dibuat_oleh."""
+    """rec: id_pelanggan, nama_customer, judul, jatuh_tempo (YYYY-MM-DD), ditugaskan_ke, dibuat_oleh, lampiran (opsional, JSON)."""
     if not str(rec.get("judul", "")).strip():
         raise ValueError("Judul tugas wajib diisi.")
     header = ws.row_values(1)
@@ -54,7 +55,7 @@ def selesaikan(ws, id_tugas):
 def ubah_tugas(ws, id_tugas, isi, oleh):
     """Ubah judul / jatuh tempo / penanggung jawab / status. Sertakan 'status' hanya jika berubah:
     ke 'selesai' mengisi selesai_pada, ke 'belum' mengosongkannya. Siapa dan kapan mengubah dicatat."""
-    boleh = {"judul", "jatuh_tempo", "ditugaskan_ke", "status"}
+    boleh = {"judul", "jatuh_tempo", "ditugaskan_ke", "status", "lampiran"}
     if set(isi) - boleh:
         raise ValueError("Kolom tidak boleh diubah: " + ", ".join(sorted(set(isi) - boleh)))
     if "judul" in isi and not str(isi["judul"]).strip():

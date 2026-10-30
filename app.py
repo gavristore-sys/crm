@@ -17,6 +17,7 @@ from stafwa import baca as baca_staf, nonaktifkan_staf, tambah_staf, ws_staf
 from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, info_kontak, jabatan_terakhir, kanonik, opsi_unik
 from interaksi import MAKS_LAMPIRAN, daftar_lampiran, gabung_lampiran, tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
+from tugas import MAKS_LAMPIRAN as MAKS_LAMPIRAN_TUGAS
 from tugas import KOLOM as KOLOM_TUGAS, hari_ini, sekarang, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
 from tugas import baca as baca_tugas
 from deal import KOLOM as KOLOM_DEAL, TAHAP, TERTUTUP, tambah_deal, ubah_deal, ws_deal
@@ -898,11 +899,11 @@ def simpan_ke_drive(sesi, files, jenis, tanggal_iso, no_dok, customer):
     return tersimpan, folder
 
 
-def galat_lampiran(files, sudah=0):
-    """Pesan kesalahan untuk file bukti interaksi (kosong = semua sah): PDF/JPG/PNG, maks. 3 MB dan 5 halaman per file."""
+def galat_lampiran(files, sudah=0, untuk="interaksi"):
+    """Pesan kesalahan untuk file lampiran (kosong = semua sah): PDF/JPG/PNG, maks. 3 MB dan 5 halaman per file."""
     galat = []
     if sudah + len(files) > MAKS_LAMPIRAN:
-        galat.append(f"Maksimal {MAKS_LAMPIRAN} lampiran per interaksi" + (f" (sudah ada {sudah})." if sudah else "."))
+        galat.append(f"Maksimal {MAKS_LAMPIRAN} lampiran per {untuk}" + (f" (sudah ada {sudah})." if sudah else "."))
     for nama_b, isi_b in files:
         try:
             periksa_berkas(nama_b, isi_b)
@@ -914,16 +915,16 @@ def galat_lampiran(files, sudah=0):
     return galat
 
 
-def unggah_lampiran(files, tanggal_iso, jenis, customer, sudah=0):
-    """Unggah bukti interaksi ke <folder utama>/Interaksi/<customer>. Bila ada yang gagal, yang sudah terunggah dibuang."""
+def unggah_lampiran(files, tanggal_iso, jenis, customer, sudah=0, kategori="Interaksi"):
+    """Unggah lampiran ke <folder utama>/<kategori>/<customer> (kategori: Interaksi atau Tugas). Bila ada yang gagal, yang sudah terunggah dibuang."""
     sesi = sesi_drive()
     folder_utama = drive_io.id_folder(_rahasia("drive_folder_id"))
     tersimpan = []
     try:
         for i, (nama_b, isi_b) in enumerate(files, 1):
-            nm_i = nama_file_dokumen("Interaksi", tanggal_iso, jenis, customer, nama_b.rsplit(".", 1)[-1],
+            nm_i = nama_file_dokumen(kategori, tanggal_iso, jenis, customer, nama_b.rsplit(".", 1)[-1],
                                      sudah + i, sudah + len(files))
-            hd = drive_io.simpan_dokumen(sesi, folder_utama, jalur_folder("Interaksi", customer), nm_i,
+            hd = drive_io.simpan_dokumen(sesi, folder_utama, jalur_folder(kategori, customer), nm_i,
                                          drive_io.mime_dari_nama(nm_i), isi_b, cache_folder_drive())
             tersimpan.append({"nama_file": nm_i, "ukuran_kb": max(1, len(isi_b) // 1024), "sha256": sha256_hex(isi_b),
                               "drive_file_id": hd["id"], "drive_url": hd["url"]})
@@ -1795,7 +1796,11 @@ if tab1 is not None:
             if not tg_c.empty:
                 st.markdown("**Tugas terbuka**")
                 for _, t in tg_c.sort_values("tempo").iterrows():
-                    st.write(f"{t['jatuh_tempo'] or 'tanpa tanggal'} · {t['judul']} (untuk {t['ditugaskan_ke'] or '-'})")
+                    st.write(f"{t['jatuh_tempo'] or 'tanpa tanggal'} · {t['judul']} (untuk {t['ditugaskan_ke'] or '-'})"
+                             + (f" · 📎 {len(daftar_lampiran(t))}" if daftar_lampiran(t) else ""))
+                    if daftar_lampiran(t):
+                        with st.expander(f"Lampiran tugas: {t['judul'][:40]}"):
+                            tombol_unduh_dokumen({"id": t["id"], "berkas": t["lampiran"]}, "tugas")
             tg_selesai = tg_semua[tg_semua["status"] == "selesai"].sort_values("selesai_pada", ascending=False)
             if not tg_selesai.empty:
                 with st.expander(f"Tugas selesai ({len(tg_selesai)})"):
@@ -1826,6 +1831,10 @@ if tab1 is not None:
                             opsi_e.append(t_e["ditugaskan_ke"])
                         opsi_e = opsi_e or [pengguna["username"]]
                         tempo0 = pd.to_datetime(t_e["jatuh_tempo"], errors="coerce")
+                        ada_lt = daftar_lampiran(t_e)
+                        if ada_lt:
+                            st.caption("Lampiran saat ini")
+                            tombol_unduh_dokumen({"id": t_e["id"], "berkas": t_e["lampiran"]}, "tugas_e")
                         with st.form(f"ubah_tugas_{id_t}"):
                             judul_e = st.text_input("Judul tugas", value=t_e["judul"])
                             g1, g2, g3 = st.columns(3)
@@ -1835,19 +1844,36 @@ if tab1 is not None:
                                                      if t_e["ditugaskan_ke"] in opsi_e else 0)
                             status_e = g3.selectbox("Status", ["belum", "selesai"],
                                                     index=1 if t_e["status"] == "selesai" else 0)
+                            lamp_te = st.file_uploader(f"Tambah lampiran (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN_TUGAS} file",
+                                                       type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True,
+                                                       key=f"lamp_te_{id_t}_{st.session_state.get('n_lamp_te', 0)}")
                             if st.form_submit_button("Simpan perubahan"):
-                                isi_t = {"judul": judul_e.strip(), "jatuh_tempo": tempo_e.isoformat(),
-                                         "ditugaskan_ke": pemilik_e}
-                                if status_e != t_e["status"]:
-                                    isi_t["status"] = status_e
+                                tersimpan_t = []
                                 try:
+                                    files_t = [(b.name, b.getvalue()) for b in (lamp_te or [])]
+                                    galat_t = galat_lampiran(files_t, sudah=len(ada_lt), untuk="tugas")
+                                    if galat_t:
+                                        raise ValueError(" ".join(galat_t))
+                                    isi_t = {"judul": judul_e.strip(), "jatuh_tempo": tempo_e.isoformat(),
+                                             "ditugaskan_ke": pemilik_e}
+                                    if status_e != t_e["status"]:
+                                        isi_t["status"] = status_e
+                                    if files_t:
+                                        tersimpan_t = unggah_lampiran(files_t, tempo_e.isoformat(), "tugas", r["nama_customer"],
+                                                                      sudah=len(ada_lt), kategori="Tugas")
+                                        isi_t["lampiran"] = gabung_lampiran(t_e, tersimpan_t)
                                     ubah_tugas(ws_t, id_t, isi_t, pengguna["username"])
                                 except ValueError as e:
+                                    if tersimpan_t:
+                                        batalkan_unggahan(sesi_drive(), tersimpan_t)
                                     st.error(str(e))
                                 except Exception as e:
+                                    if tersimpan_t:
+                                        batalkan_unggahan(sesi_drive(), tersimpan_t)
                                     st.error(f"Gagal menyimpan: {e}")
                                 else:
                                     muat_tugas.clear()
+                                    st.session_state["n_lamp_te"] = st.session_state.get("n_lamp_te", 0) + 1
                                     st.session_state["pesan"] = "Tugas diperbarui."
                                     st.rerun()
 
@@ -1865,14 +1891,29 @@ if tab1 is not None:
                         pemilik = b2.selectbox("Ditugaskan ke", opsi_user,
                                                index=opsi_user.index(pemilik_awal)
                                                if pemilik_awal in opsi_user else 0)
+                        lamp_t = st.file_uploader(f"Lampiran (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN_TUGAS} file",
+                                                  type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True,
+                                                  key=f"lamp_t_{st.session_state.get('n_tugas', 0)}")
                         if st.form_submit_button("Simpan tugas"):
+                            tersimpan_t = []
                             try:
+                                files_t = [(b.name, b.getvalue()) for b in (lamp_t or [])]
+                                galat_t = galat_lampiran(files_t, untuk="tugas")
+                                if galat_t:
+                                    raise ValueError(" ".join(galat_t))
+                                if not judul_t.strip():
+                                    raise ValueError("Judul tugas wajib diisi.")
+                                if files_t:
+                                    tersimpan_t = unggah_lampiran(files_t, tempo_t.isoformat(), "tugas", r["nama_customer"], kategori="Tugas")
                                 tambah_tugas(ws_t, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
                                                     "judul": judul_t.strip(), "jatuh_tempo": tempo_t.isoformat(),
-                                                    "ditugaskan_ke": pemilik, "dibuat_oleh": pengguna["username"]})
+                                                    "ditugaskan_ke": pemilik, "dibuat_oleh": pengguna["username"],
+                                                    "lampiran": gabung_lampiran({}, tersimpan_t)})
                             except ValueError as e:
                                 st.error(str(e))
                             except Exception as e:
+                                if tersimpan_t:
+                                    batalkan_unggahan(sesi_drive(), tersimpan_t)
                                 st.error(f"Gagal menyimpan: {e}")
                             else:
                                 muat_tugas.clear()
@@ -2183,7 +2224,11 @@ if tab_tugas is not None:
                 for _, t in g.iterrows():
                     c1, c2 = st.columns([6, 1])
                     c1.markdown(f"{t['judul']} · **{t['nama_customer']}**  \n"
-                                f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}")
+                                f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}"
+                                + (f" · 📎 {len(daftar_lampiran(t))}" if daftar_lampiran(t) else ""))
+                    if daftar_lampiran(t):
+                        with c1.expander("Lampiran"):
+                            tombol_unduh_dokumen({"id": t["id"], "berkas": t["lampiran"]}, "tugas_tab")
                     if bisa_edit and c2.button("Selesai", key=f"selesai_{t['id']}"):
                         try:
                             selesaikan(ws_t, t["id"])
