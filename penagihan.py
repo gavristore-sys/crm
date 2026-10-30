@@ -349,7 +349,7 @@ def _bucket(umur):
 
 def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, tahun_awal=TAHUN_PIUTANG):
     """Posisi piutang sampai tanggal `sd` (date), meniru laporan 'Analisa Posisi Piutang' sistem internal.
-    Hanya kwitansi 'P' (normal dan realisasi uang muka) yang tidak batal dan bertanggal <= sd.
+    Hanya kwitansi 'P' (normal dan realisasi uang muka) yang tidak batal dan bertanggal < sd (yang bertanggal persis sd tidak dihitung, sama seperti laporan sistem).
       Saldo awal     : kwitansi bertanggal sebelum bulan `sd`, nilainya dikurangi pembayaran (tgl_rk) sebelum bulan `sd`.
       Kwitansi dibuka: nilai kwitansi bertanggal dalam bulan `sd` (tanggal 1 sampai sd).
       Pembayaran     : pembayaran (tgl_bayar; tgl_rk bila kosong) dari tanggal 1 bulan `sd` sampai sd (kwitansi yang dibuka bulan ini: semua
@@ -401,7 +401,7 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
     for k in aktif:
         no, um = _s(k.get("no_kwt")), _s(k.get("nokwt_um"))
         d_kwt = _tgl(k.get("tgl_kwt"))
-        if _s(k.get("type_kwt")).upper() == "U" or not d_kwt or d_kwt > sd:
+        if _s(k.get("type_kwt")).upper() == "U" or not d_kwt or d_kwt >= sd:   # laporan sistem tidak menghitung kwitansi yang bertanggal sama dengan "sd"
             continue
         kc = _s(k.get("k_cus"))
         nilai = angka(k.get("nil_kwt"))
@@ -444,7 +444,7 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
         if _s(k.get("type_kwt")).upper() != "U":
             continue
         d = _tgl(k.get("tgl_kwt"))
-        if not d or d > sd or d.year < tahun_awal:
+        if not d or d >= sd or d.year < tahun_awal:
             continue
         no, kc = _s(k.get("no_kwt")), _s(k.get("k_cus"))
         nilai = angka(k.get("nil_kwt"))
