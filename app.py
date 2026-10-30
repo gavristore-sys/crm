@@ -38,6 +38,7 @@ from pesan_spk import fmt_angka_id, fmt_kuantitas, keterangan_bukti, keterangan_
 from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak, simpan_hak, ws_hak
 from hakakses import baca as baca_hak
 import drive_io
+import rencana as rcn
 from dbf import baca_dbf, info_dbf
 import tempfile
 from impor_dbf import baca_berkas, gabung_folder, keluarkan_dbt, nama_arsip, nama_dbt
@@ -65,19 +66,22 @@ _dataframe_asli = st.dataframe
 
 
 def _dataframe_rp(data=None, *args, **kw):
-    """st.dataframe dengan kolom berformat 'Rp %d' ditampilkan memakai pemisah titik (Rp 1.234.567), nilainya tetap angka (bisa diurutkan)."""
+    """st.dataframe dengan kolom berformat 'Rp %d' / '%d kg' ditampilkan memakai pemisah titik (Rp 1.234.567), nilainya tetap angka (bisa diurutkan)."""
+    FORMAT = {"Rp %d": ("Rp ", ""), "%d kg": ("", " kg")}
     try:
         cfg = dict(kw.get("column_config") or {})
-        kolom = [k for k, v in cfg.items() if isinstance(v, dict) and (v.get("type_config") or {}).get("format") == "Rp %d"
-                 and isinstance(data, pd.DataFrame) and k in data.columns]
+        kolom = {k: FORMAT[(v.get("type_config") or {}).get("format")] for k, v in cfg.items()
+                 if isinstance(v, dict) and (v.get("type_config") or {}).get("format") in FORMAT
+                 and isinstance(data, pd.DataFrame) and k in data.columns}
         if kolom:
             baru_cfg = {**cfg, **{k: {**cfg[k], "type_config": {**cfg[k]["type_config"], "format": None}} for k in kolom}}
-            fmt = lambda v: rp(v) if pd.api.types.is_number(v) and pd.notna(v) else ""
+            def buat(awalan, akhiran):
+                return lambda v: f"{awalan}{int(round(v)):,}".replace(",", ".") + akhiran if pd.api.types.is_number(v) and pd.notna(v) else ""
             def umum(v):
                 if v is None or (isinstance(v, float) and pd.isna(v)):
                     return ""
                 return f"{v:.0f}" if isinstance(v, float) and float(v).is_integer() else str(v)
-            gaya = data.style.format({c: (fmt if c in kolom else umum) for c in data.columns})
+            gaya = data.style.format({c: (buat(*kolom[c]) if c in kolom else umum) for c in data.columns})
             return _dataframe_asli(gaya, *args, **{**kw, "column_config": baru_cfg})
     except Exception:
         pass
@@ -277,6 +281,24 @@ def sesi_drive_data():
     if not _rahasia("drive_folder_data"):
         raise drive_io.DriveError("drive_folder_data belum diisi di Secrets.")
     return drive_io.buat_sesi(st.secrets)
+
+
+@st.cache_resource
+def sesi_drive_rencana():
+    """Sesi Drive untuk membaca spreadsheet rencana (folder drive_folder_rencana)."""
+    if not _rahasia("drive_folder_rencana"):
+        raise drive_io.DriveError("drive_folder_rencana belum diisi di Secrets.")
+    return drive_io.buat_sesi(st.secrets)
+
+
+@st.cache_data(ttl=300, show_spinner="Membaca daftar file rencana di Drive...")
+def muat_file_rencana():
+    return rcn.daftar_file_rencana(sesi_drive_rencana(), drive_io.id_folder(_rahasia("drive_folder_rencana")))
+
+
+@st.cache_data(ttl=300, show_spinner="Membaca rencana dari Drive...")
+def muat_rencana(file_id, tahun, bulan):
+    return rcn.baca_rencana(sesi_drive_rencana(), file_id, tahun, bulan)
 
 
 @st.cache_resource
@@ -2198,7 +2220,7 @@ if tab_sj is not None:
             m2.metric("Belum dicocokkan", n_belum)
             m3.metric("PO tercatat", len(pos))
             m4.metric("Batal", n_batal)
-            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Piutang", "Cek bukti bayar", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
+            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Piutang", "Cek bukti bayar", "Rencana vs realisasi", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
                               horizontal=True, label_visibility="collapsed", key="sj_tampil")
 
             if tampil == "Cocokkan":
@@ -2439,6 +2461,100 @@ if tab_sj is not None:
                             st.dataframe(tum, hide_index=True, width="stretch",
                                          column_config={c_: st.column_config.NumberColumn(format="Rp %d") for c_ in ("Nilai", "Direalisasi", "Sisa")})
 
+            elif tampil == "Rencana vs realisasi":
+                if not _rahasia("drive_folder_rencana"):
+                    st.info("Belum diatur. Isi `drive_folder_rencana` di Secrets dengan ID atau alamat folder Google Drive yang berisi spreadsheet "
+                            "rencana bulanan (mis. 'Oktober 26'). Akun yang dipakai aplikasi harus bisa membuka folder itu.")
+                else:
+                    try:
+                        berkas_r = [f_ for f_ in muat_file_rencana() if f_["bulan"]]
+                    except drive_io.DriveError as e:
+                        st.error(str(e))
+                        berkas_r = []
+                    if berkas_r:
+                        r1, r2, r3 = st.columns([3, 3, 2])
+                        ini = (hari_ini().year, hari_ini().month)
+                        idx_r = next((i_ for i_, f_ in enumerate(berkas_r) if tuple(f_["bulan"]) == ini), 0)
+                        f_pilih = berkas_r[r1.selectbox("Bulan rencana", range(len(berkas_r)), index=idx_r, key="rv_file",
+                                                         format_func=lambda i_: berkas_r[i_]["name"])]
+                        jenis_rv = r2.radio("Yang dibandingkan", ["Volume (kg)", "Cash in (Rp)"], horizontal=True, key="rv_jenis")
+                        if r3.button("Muat ulang dari Drive", key="rv_muat"):
+                            muat_file_rencana.clear()
+                            muat_rencana.clear()
+                            st.rerun()
+                        thn_r, bln_r = f_pilih["bulan"]
+                        try:
+                            rc_ = muat_rencana(f_pilih["id"], thn_r, bln_r)
+                        except drive_io.DriveError as e:
+                            st.error(str(e))
+                            rc_ = None
+                        if rc_ is not None:
+                            vol_mode = jenis_rv.startswith("Volume")
+                            data_r = rc_["Vol" if vol_mode else "CashIn"]
+                            tab_r = rc_["tab_vol" if vol_mode else "tab_cash"]
+                            if not data_r and not vol_mode and thn_r <= 2025:
+                                st.info("Rencana Cash in tahun 2025 diabaikan. Pilih bulan 2026 untuk melihat Cash in.")
+                            elif not data_r:
+                                st.warning(f"Tab {'Vol' if vol_mode else 'Cash in'} untuk {f_pilih['name']} tidak ditemukan atau kosong"
+                                           + (f" (dicari: {tab_r})." if tab_r else "."))
+                            else:
+                                if vol_mode:
+                                    real_r = rcn.realisasi_volume(sj_list, thn_r, bln_r)
+                                else:
+                                    nama_kc_r = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_list if r_["k_cus"]},
+                                                 **dict(zip(df["id"].astype(str), df["nama_customer"]))}
+                                    real_r = rcn.realisasi_cashin(muat_pen("Pembayaran").to_dict("records"), nama_kc_r, thn_r, bln_r)
+                                baris_r, tanpa_rc, tanpa_rl = rcn.susun(data_r, real_r)
+                                if pengguna["peran"] != "admin":
+                                    baris_r = [b_ for b_ in baris_r if b_["kunci"] in kunci_boleh]
+                                satuan = "kg" if vol_mode else "Rp"
+                                fm = (lambda v_: f"{int(round(v_)):,}".replace(",", ".") + " kg") if vol_mode else rp
+                                tot_rc = sum(b_["rencana"] for b_ in baris_r)
+                                tot_rl = sum(b_["realisasi"] for b_ in baris_r)
+                                jt_rc = rcn.rencana_sampai(baris_r, hari_ini(), thn_r, bln_r)
+                                rl_jt = sum(b_["realisasi"] for b_ in baris_r if b_["rencana"] > 0)
+                                k1, k2, k3, k4 = st.columns(4)
+                                k1.metric("Rencana bulan ini", fm(tot_rc))
+                                k2.metric("Realisasi", fm(tot_rl))
+                                k3.metric("Capaian terhadap rencana bulan", f"{tot_rl / tot_rc:.0%}" if tot_rc else "-")
+                                k4.metric("Capaian terhadap rencana s.d. hari ini", f"{tot_rl / jt_rc:.0%}" if jt_rc else "-")
+                                mg_r = sorted({b_["minggu"] for b_ in baris_r})
+                                lab_r = {m_: next((f"M{m_} ({b_['dari']}-{b_['sampai']})" for b_ in baris_r if b_["minggu"] == m_), f"M{m_}") for m_ in mg_r}
+                                per_c = {}
+                                for b_ in baris_r:
+                                    c_ = per_c.setdefault(b_["customer"], {"Customer": b_["customer"], "Saldo piutang awal": b_["saldo"] if not vol_mode else None})
+                                    c_[f"{lab_r[b_['minggu']]} rencana"] = b_["rencana"]
+                                    c_[f"{lab_r[b_['minggu']]} realisasi"] = b_["realisasi"]
+                                    c_["Total rencana"] = c_.get("Total rencana", 0.0) + b_["rencana"]
+                                    c_["Total realisasi"] = c_.get("Total realisasi", 0.0) + b_["realisasi"]
+                                tr_ = pd.DataFrame(list(per_c.values()))
+                                if vol_mode:
+                                    tr_ = tr_.drop(columns=["Saldo piutang awal"])
+                                tr_["Selisih"] = tr_["Total realisasi"] - tr_["Total rencana"]
+                                tr_["Capaian (%)"] = [round(rl_ / rc2_ * 100) if rc2_ else None for rl_, rc2_ in zip(tr_["Total realisasi"], tr_["Total rencana"])]
+                                tr_ = tr_[(tr_["Total rencana"] > 0) | (tr_["Total realisasi"] > 0)].sort_values("Total rencana", ascending=False)
+                                jml_ = {c_: tr_[c_].sum() for c_ in tr_.columns if c_ not in ("Customer", "Capaian (%)")}
+                                jml_["Customer"] = "TOTAL"
+                                jml_["Capaian (%)"] = round(jml_["Total realisasi"] / jml_["Total rencana"] * 100) if jml_["Total rencana"] else None
+                                tr_ = pd.concat([tr_, pd.DataFrame([jml_])], ignore_index=True)
+                                urut_k = (["Customer"] + ([] if vol_mode else ["Saldo piutang awal"])
+                                          + [f"{lab_r[m_]} {j_}" for m_ in mg_r for j_ in ("rencana", "realisasi")]
+                                          + ["Total rencana", "Total realisasi", "Selisih", "Capaian (%)"])
+                                tr_ = tr_[[c_ for c_ in urut_k if c_ in tr_.columns]]
+                                fmt_k = "%d kg" if vol_mode else "Rp %d"
+                                cfg_r = {c_: st.column_config.NumberColumn(format=fmt_k) for c_ in tr_.columns if c_ not in ("Customer", "Capaian (%)")}
+                                cfg_r["Capaian (%)"] = st.column_config.NumberColumn(format="%d%%")
+                                st.dataframe(tr_, hide_index=True, width="stretch", column_config=cfg_r)
+                                st.download_button("Unduh CSV", tr_.to_csv(index=False).encode("utf-8-sig"), f"rencana_vs_realisasi_{thn_r}-{bln_r:02d}.csv", "text/csv")
+                                st.caption(f"Sumber rencana: {f_pilih['name']} / tab {tab_r}. Realisasi "
+                                           + ("= tonase surat jalan (hasil bongkar bila sudah direalisasi, selain itu tonase kirim) menurut tanggal DO, surat jalan batal tidak dihitung."
+                                              if vol_mode else "= total bayar (nilai + adm) menurut tanggal bayar; pembayaran batal tidak dihitung.")
+                                           + " Nama customer di rencana dicocokkan ke data internal tanpa memperhatikan PT/CV dan keterangan dalam kurung; "
+                                             "bila beberapa baris rencana bernama sama, rencananya dijumlahkan.")
+                                if tanpa_rl:
+                                    st.warning("Nama di rencana yang tidak ditemukan di data internal (realisasi dianggap nol): " + ", ".join(tanpa_rl))
+                                if tanpa_rc:
+                                    st.info("Customer yang ada realisasi tetapi tidak ada di rencana bulan ini: " + ", ".join(k_.title() for k_ in tanpa_rc))
             elif tampil == "Cek bukti bayar":
                 byr_l = muat_pen("Pembayaran").to_dict("records")
                 bukti_l = [b_ for b_ in dok_po[dok_po["jenis"] == BUKTI].to_dict("records")
