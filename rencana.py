@@ -6,7 +6,6 @@ dan 'Cash in (<Tahun>)' untuk pembayaran (Rp). Tiap tab punya baris judul minggu
 judul itu dan Realisasi di kolom sebelahnya; satu baris per customer (kolom A nomor, kolom B nama)."""
 import difflib
 import re
-import datetime
 from datetime import date
 
 from crm_data import kunci_nama
@@ -173,43 +172,24 @@ def realisasi_volume(sj_list, tahun, bulan):
     return hasil
 
 
-BATAS_TUNAI_HARI = 1   # bayar paling lama 1 hari setelah tanggal kwitansi = pembelian tunai
+def nomor_tunai(kwt):
+    """Nomor kwitansi pembelian tunai = realisasi uang muka (type P dan nokwt_um berbeda dari no_kwt, mis. KKJC2610001/I)."""
+    return {str(k.get("no_kwt", "")).strip() for k in kwt
+            if str(k.get("type_kwt", "")).strip().upper() == "P" and str(k.get("nokwt_um", "")).strip()
+            and str(k.get("nokwt_um", "")).strip() != str(k.get("no_kwt", "")).strip()}
 
 
-def tanggal_kwitansi(kwt):
-    """{no_kwt: tanggal kwitansi (date)} untuk menentukan pembelian tunai."""
-    hasil = {}
-    for k in kwt:
-        t = str(k.get("tgl_kwt") or "").strip()[:10]
-        try:
-            hasil[str(k.get("no_kwt", "")).strip()] = datetime.date.fromisoformat(t)
-        except ValueError:
-            pass
-    return hasil
-
-
-def hari_ke_bayar(b, tgl_kwt):
-    """Selisih hari tanggal bayar dikurangi tanggal kwitansi untuk satu baris pembayaran (None bila tidak diketahui)."""
-    dk = tgl_kwt.get(str(b.get("no_kwt", "")).strip())
-    t = (str(b.get("tgl_bayar") or "").strip() or str(b.get("tgl_rk") or "").strip())[:10]
-    try:
-        return (datetime.date.fromisoformat(t) - dk).days if dk else None
-    except ValueError:
-        return None
-
-
-def realisasi_cashin(byr, nama_kcus, tahun, bulan, tgl_kwt=None, bagian="piutang", batas_hari=BATAS_TUNAI_HARI):
+def realisasi_cashin(byr, nama_kcus, tahun, bulan, tunai=None, bagian="piutang"):
     """{kunci_customer: {hari: Rp}} dari pembayaran (tanggal bayar; tgl_rk bila kosong), pembayaran batal diabaikan.
-    Pembelian tunai = pembayaran yang tanggal bayarnya paling lama `batas_hari` (1) hari setelah tanggal kwitansinya.
-    bagian 'piutang' = di luar pembelian tunai (dibandingkan dengan rencana), 'tunai' = hanya pembelian tunai (terpisah)."""
-    tgl_kwt = tgl_kwt or {}
+    tunai: himpunan nomor kwitansi pembelian tunai (nomor_tunai). bagian 'piutang' = di luar pembelian tunai (dibandingkan dengan rencana),
+    'tunai' = hanya pembelian tunai (dilaporkan terpisah)."""
+    tunai = tunai or set()
     hasil = {}
     for b in byr:
         t = (str(b.get("tgl_bayar", "")).strip() or str(b.get("tgl_rk", "")).strip())[:10]
         if len(t) != 10 or t[:7] != f"{tahun:04d}-{bulan:02d}" or str(b.get("btl_byr") or "").strip():
             continue
-        sel = hari_ke_bayar(b, tgl_kwt)
-        if (sel is not None and sel <= batas_hari) != (bagian == "tunai"):
+        if (str(b.get("no_kwt", "")).strip() in tunai) != (bagian == "tunai"):
             continue
         k = kunci_nama(nama_kcus.get(str(b.get("k_cus", "")).strip()) or str(b.get("k_cus", "")))
         d = hasil.setdefault(k, {})
