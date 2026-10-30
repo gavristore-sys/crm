@@ -47,13 +47,14 @@ def terbilang(n):
     return str(n)
 
 
-def ketentuan_bawaan(syarat="Cash before delivery", hari=0, amp=""):
+def ketentuan_bawaan(syarat="Cash before delivery", hari=0, amp="", jaminan_cek=True):
     """Teks Ketentuan sesuai syarat pembayaran: 'Cash before delivery' atau 'Kredit' (hari = tempo)."""
     lokasi = f"AMP {amp.strip()}" if str(amp).strip() else "AMP ..."
     if syarat == "Kredit":
         hari = int(hari or 0)
-        bayar = (f"Syarat pembayaran Kredit {hari} ({terbilang(hari).capitalize()}) Hari, jaminan Cek untuk di kliring ke :"
-                 if hari > 0 else "Syarat pembayaran Kredit ... (...) Hari, jaminan Cek untuk di kliring ke :")
+        tempo = f"{hari} ({terbilang(hari).capitalize()})" if hari > 0 else "... (...)"
+        akhir = "jaminan Cek untuk di kliring ke :" if jaminan_cek else "di transfer ke :"
+        bayar = f"Syarat pembayaran Kredit {tempo} Hari, {akhir}"
     else:
         bayar = "Syarat pembayaran Cash Before Delivery (deposit) di transfer ke :"
     return (f"Harga yang tercantum sudah termasuk biaya angkutan sampai ke {lokasi}\n"
@@ -125,6 +126,12 @@ def buat_pdf(d):
     y = paragraf(kiri, y, d["kepada"], lebar, TRB)
     teks(kiri, y, d.get("di") or "Di Tempat")
     y -= 9 * mm
+    if str(d.get("up") or "").strip():       # Up. (u.p.) : nama yang dituju di perusahaan
+        y += 0.5 * mm
+        teks(kiri, y, "Up")
+        teks(kiri + 28 * mm, y, ":")
+        teks(kiri + 38 * mm, y, str(d["up"]).strip())
+        y -= 9 * mm
     y = paragraf(kiri, y, d.get("pembuka") or PEMBUKA_BAWAAN, lebar)
     y -= 1 * mm
 

@@ -3034,21 +3034,26 @@ if tab_surat is not None:
             kota_s = f1.text_input("Kota", "Cilacap", key="sk_kota")
             lamp_s = f2.text_input("Lampiran", "-", key="sk_lamp")
             perihal_s = f3.text_input("Perihal", "Penawaran Harga", key="sk_perihal")
-            di_s = st.text_input("Di", "Tempat", key="sk_di")
+            di_s, up_s = st.columns(2)
+            di_s = di_s.text_input("Di", "Tempat", key="sk_di")
+            up_s = up_s.text_input("Up (opsional)", "", key="sk_up", placeholder="mis. Bapak Deddy",
+                                   help="Bila diisi, muncul baris 'Up : ...' di bawah 'Di Tempat'.")
             pembuka_s = st.text_area("Kalimat pembuka", surat_pdf.PEMBUKA_BAWAAN, height=90, key="sk_pembuka")
             st.markdown("**Produk dan harga**")
             produk_s = st.data_editor(pd.DataFrame({"Jenis produk": ["Aspal Curah Pen 60/70"], "Harga per ton (Rp)": [0]}), num_rows="dynamic",
                                       hide_index=True, width="stretch", key="sk_produk",
                                       column_config={"Harga per ton (Rp)": st.column_config.NumberColumn(min_value=0, step=1000, format="%d")})
-            h1, h2, h3 = st.columns([2, 1, 2])
+            h1, h2, h3, h4 = st.columns([2, 1, 2, 2])
             syarat_s = h1.radio("Syarat pembayaran", ["Cash before delivery", "Kredit"], horizontal=True, key="sk_syarat")
             tempo_s = h2.number_input("Tempo (hari)", min_value=1, max_value=365, value=30, step=1, key="sk_tempo",
                                       disabled=syarat_s != "Kredit")
             amp_s = h3.text_input("Lokasi AMP tujuan", "", key="sk_amp", placeholder="mis. Sleman")
+            cek_s = h4.checkbox("Jaminan cek", value=True, key="sk_cek", disabled=syarat_s != "Kredit",
+                                help="Kredit tanpa jaminan cek: kalimatnya menjadi 'di transfer ke :'.")
             st.caption("Teks Ketentuan di bawah mengikuti pilihan ini. Mengubah syarat, tempo, atau lokasi AMP akan menyusun ulang teksnya.")
-            ket_bawaan_s = surat_pdf.ketentuan_bawaan(syarat_s, tempo_s if syarat_s == "Kredit" else 0, amp_s)
+            ket_bawaan_s = surat_pdf.ketentuan_bawaan(syarat_s, tempo_s if syarat_s == "Kredit" else 0, amp_s, cek_s)
             ket_s = st.text_area("Ketentuan (satu baris satu poin; awali dengan > untuk baris tebal tanpa tanda strip)", ket_bawaan_s,
-                                 height=190, key=f"sk_ket_{syarat_s}_{tempo_s if syarat_s == 'Kredit' else 0}_{amp_s.strip()}")
+                                 height=190, key=f"sk_ket_{syarat_s}_{tempo_s if syarat_s == 'Kredit' else 0}_{amp_s.strip()}_{int(bool(cek_s))}")
             penutup_s = st.text_area("Kalimat penutup", surat_pdf.PENUTUP_BAWAAN, height=70, key="sk_penutup")
             try:
                 daftar_ttd = muat_ttd()
@@ -3081,7 +3086,7 @@ if tab_surat is not None:
                         st.error(f"Nomor surat gagal dicatat di register, surat tidak dibuat: {e}")
                     else:
                         isi_s = {"tanggal": tgl_s.isoformat(), "kota": kota_s, "nomor": nomor_s, "lampiran": lamp_s, "perihal": perihal_s,
-                                 "kepada": str(kepada_s).strip(), "di": di_s, "pembuka": pembuka_s, "produk": produk_ok, "ketentuan": ket_s,
+                                 "kepada": str(kepada_s).strip(), "di": di_s, "up": up_s.strip(), "pembuka": pembuka_s, "produk": produk_ok, "ketentuan": ket_s,
                                  "penutup": penutup_s, "ttd_nama": ttd_n, "ttd_jabatan": ttd_j, "cp_nama": cp_n, "cp_hp": cp_h,
                                  "ttd_id": str(kid_ttd)}
                         pdf_s = surat_pdf.buat_pdf({**isi_s, "tanggal": tgl_s, "ttd_gambar": gambar_ttd(ent_ttd)})
