@@ -6,7 +6,7 @@ import gspread
 from sheets_io import edit_kolom, pastikan_kolom
 from tugas import sekarang
 
-MENU = ["Catat cepat", "Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Dokumen", "Surat Jalan", "Pipeline"]
+MENU = ["Catat cepat", "Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Dokumen", "Surat Jalan", "Pipeline", "Surat Keluar"]
 KOLOM = ["username", "menu", "input", "edit", "hapus", "berlaku", "diubah_oleh", "diubah_pada"]
 _YA = "ya"
 
