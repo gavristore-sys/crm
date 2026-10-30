@@ -41,6 +41,7 @@ from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak,
 from hakakses import baca as baca_hak
 import drive_io
 import rencana as rcn
+import ketrencana as ktr
 import stok_keluar as stk
 import nomor_surat as nsr
 import surat_pdf
@@ -275,6 +276,18 @@ def sambung_pen(jenis):
 
 
 @st.cache_resource
+def sambung_ket():
+    """Tab 'KetRencana' (keterangan pencapaian rencana vs realisasi), atau None (mode lokal)."""
+    sh = buka_sheet()
+    return None if sh is None else ktr.ws_ket(sh)
+
+
+@st.cache_data(ttl=120)
+def muat_ket():
+    ws = sambung_ket()
+    return ktr.baca(ws) if ws is not None else []
+
+
 def sambung_surat():
     """Tab 'SuratKeluar' (riwayat surat yang dibuat di aplikasi), atau None (mode lokal)."""
     sh = buka_sheet()
@@ -2627,15 +2640,53 @@ if tab_sj is not None:
                                 jml_["Customer"] = "TOTAL"
                                 jml_["Capaian (%)"] = round(jml_["Total realisasi"] / jml_["Total rencana"] * 100) if jml_["Total rencana"] else None
                                 tr_ = pd.concat([tr_, pd.DataFrame([jml_])], ignore_index=True)
+                                bulan_ket, jenis_ket = f"{thn_r}-{bln_r:02d}", "Volume" if vol_mode else "CashIn"
+                                try:
+                                    ket_r = ktr.peta(muat_ket(), bulan_ket, jenis_ket)
+                                except Exception as e:
+                                    ket_r = {}
+                                    st.warning(f"Keterangan pencapaian tidak bisa dibaca: {e}")
+                                tr_["Keterangan"] = [ket_r.get(kunci_nama(c_), "") if c_ != "TOTAL" else "" for c_ in tr_["Customer"]]
                                 urut_k = (["Customer"] + ([] if vol_mode else ["Saldo piutang awal"])
                                           + [f"{lab_r[m_]} {j_}" for m_ in mg_r for j_ in ("rencana", "realisasi")]
-                                          + ["Total rencana", "Total realisasi", "Selisih", "Capaian (%)"])
+                                          + ["Total rencana", "Total realisasi", "Selisih", "Capaian (%)", "Keterangan"])
                                 tr_ = tr_[[c_ for c_ in urut_k if c_ in tr_.columns]]
                                 fmt_k = "%d kg" if vol_mode else "Rp %d"
-                                cfg_r = {c_: st.column_config.NumberColumn(format=fmt_k) for c_ in tr_.columns if c_ not in ("Customer", "Capaian (%)")}
+                                cfg_r = {c_: st.column_config.NumberColumn(format=fmt_k) for c_ in tr_.columns if c_ not in ("Customer", "Capaian (%)", "Keterangan")}
                                 cfg_r["Capaian (%)"] = st.column_config.NumberColumn(format="%d%%")
                                 st.dataframe(tr_, hide_index=True, width="stretch", column_config=cfg_r)
                                 st.download_button("Unduh CSV", tr_.to_csv(index=False).encode("utf-8-sig"), f"rencana_vs_realisasi_{thn_r}-{bln_r:02d}.csv", "text/csv")
+                                isi_ket = tr_[tr_["Customer"] != "TOTAL"][["Customer", "Total rencana", "Total realisasi", "Capaian (%)", "Keterangan"]].copy()
+                                isi_ket["Status"] = ["Belum tercapai" if rl_ < rc_ - 0.5 else "Melebihi target" if rl_ > rc_ + 0.5 else "Tercapai"
+                                                     for rl_, rc_ in zip(isi_ket["Total realisasi"], isi_ket["Total rencana"])]
+                                isi_ket = isi_ket.reset_index(drop=True)
+                                kosong_ket = int(((isi_ket["Status"] != "Tercapai") & (isi_ket["Keterangan"].str.strip() == "")).sum())
+                                with st.expander(f"Keterangan pencapaian ({kosong_ket} customer belum diberi keterangan)", expanded=kosong_ket > 0 and bisa_input):
+                                    st.caption("Jelaskan mengapa rencana belum tercapai atau melebihi target. Keterangan disimpan per bulan, per jenis "
+                                               f"({'Volume' if vol_mode else 'Cash in'}), per customer, dan tampil di kolom Keterangan pada tabel di atas.")
+                                    sunting = st.data_editor(
+                                        isi_ket[["Customer", "Status", "Total rencana", "Total realisasi", "Capaian (%)", "Keterangan"]],
+                                        hide_index=True, width="stretch", disabled=not bisa_input, key=f"ket_ed_{bulan_ket}_{jenis_ket}",
+                                        column_config={"Customer": st.column_config.TextColumn(disabled=True),
+                                                       "Status": st.column_config.TextColumn(disabled=True),
+                                                       "Total rencana": st.column_config.NumberColumn(format=fmt_k, disabled=True),
+                                                       "Total realisasi": st.column_config.NumberColumn(format=fmt_k, disabled=True),
+                                                       "Capaian (%)": st.column_config.NumberColumn(format="%d%%", disabled=True),
+                                                       "Keterangan": st.column_config.TextColumn(max_chars=500, width="large")})
+                                    if st.button("Simpan keterangan", key=f"ket_simpan_{bulan_ket}_{jenis_ket}", disabled=not bisa_input):
+                                        ubah_ket = [(kunci_nama(c_), c_, str(k_ or "").strip()) for c_, k_, k0_ in
+                                                    zip(sunting["Customer"], sunting["Keterangan"], isi_ket["Keterangan"]) if str(k_ or "").strip() != str(k0_).strip()]
+                                        if not ubah_ket:
+                                            st.info("Tidak ada perubahan.")
+                                        else:
+                                            try:
+                                                n_ket = ktr.simpan(sambung_ket(), bulan_ket, jenis_ket, ubah_ket, pengguna["username"])
+                                            except Exception as e:
+                                                st.error(f"Gagal menyimpan: {e}")
+                                            else:
+                                                muat_ket.clear()
+                                                st.session_state["pesan"] = f"Keterangan {n_ket} customer disimpan."
+                                                st.rerun()
                                 st.caption(f"Sumber rencana: {f_pilih['name']} / tab {tab_r}. Realisasi "
                                            + ("= tonase surat jalan (hasil bongkar bila sudah direalisasi, selain itu tonase kirim) menurut tanggal DO, surat jalan batal tidak dihitung."
                                               if vol_mode else "= total bayar (nilai + adm) menurut tanggal bayar, tanpa pembelian tunai; pembayaran batal tidak dihitung.")
