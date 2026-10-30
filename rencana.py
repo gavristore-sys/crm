@@ -76,7 +76,9 @@ def parse_tab(nilai, jenis):
     for baris in nilai[awal:]:
         baris = list(baris) + [""] * 3
         nama = str(baris[1]).strip()
-        if "TOTAL" in nama.upper() or "TOTAL" in str(baris[0]).upper():
+        # baris total ("TOTAL JTI CILACAP", "GRAND TOTAL ...") mengakhiri tabel; nama customer yang memuat kata Total
+        # (mis. "PT Total Soyuren Indonesia") tidak boleh dianggap baris total
+        if nama.upper().startswith(("TOTAL", "GRAND TOTAL")) or str(baris[0]).strip().upper().startswith(("TOTAL", "GRAND")):
             break
         if _nomor(baris[0]) is None or not nama or nama.upper().startswith("JTI"):
             continue
