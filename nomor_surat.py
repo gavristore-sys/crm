@@ -4,7 +4,8 @@ Format nomor: (nomor 3 digit)/JTI-AC/(kode)/(bulan romawi)/(2 digit tahun), mis.
 import io
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from urllib.parse import quote
 
 import gspread
 
@@ -84,12 +85,85 @@ def cari_slot(ws, tahun):
                          for r, n, t, c, k, p in terpakai[-10:]]}
 
 
+SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
+_EPOCH = date(1899, 12, 30)
+
+
+class _Sel:
+    def __init__(self, v):
+        self.value = v
+
+
+class _Grid:
+    """Isi satu sheet Google Sheets (list of list) dengan antarmuka mirip worksheet openpyxl: title, max_row, cell(r, c).value.
+    Tanggal (kolom C) yang berupa nomor seri diubah menjadi datetime."""
+
+    def __init__(self, title, values):
+        self.title, self.v, self.max_row = title, values, len(values)
+
+    def cell(self, r, c):
+        baris = self.v[r - 1] if 0 < r <= len(self.v) else []
+        v = baris[c - 1] if 0 < c <= len(baris) else None
+        if c == 3 and isinstance(v, (int, float)) and not isinstance(v, bool) and 20000 < v < 80000:
+            d = _EPOCH + timedelta(days=int(v))
+            v = datetime(d.year, d.month, d.day)
+        return _Sel(v)
+
+
+def _q(teks):
+    return quote(teks, safe="")
+
+
+def _meta(sesi, file_id):
+    return drive_io._periksa(drive_io._kirim(sesi, "GET", f"{drive_io.API}/files/{file_id}", params={
+        "fields": "id,name,mimeType,modifiedTime,version", "supportsAllDrives": "true"}), "Membuka register nomor surat").json()
+
+
+def _muat_native(sesi, file_id, tahun):
+    """(sheetId, _Grid) sheet tahun pada Google Sheets asli."""
+    j = drive_io._periksa(drive_io._kirim(sesi, "GET", f"{SHEETS}/{file_id}", params={"fields": "sheets.properties(sheetId,title)"}),
+                          "Membaca daftar sheet register").json()
+    props = {p["properties"]["title"]: p["properties"]["sheetId"] for p in j.get("sheets", [])}
+    if str(tahun) not in props:
+        raise RegisterError(f"Register belum punya sheet '{tahun}'. Tambahkan sheet tahun itu di register (salin dari sheet tahun lalu).")
+    v = drive_io._periksa(drive_io._kirim(sesi, "GET", f"{SHEETS}/{file_id}/values/{_q(chr(39) + str(tahun) + chr(39))}", params={
+        "valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "SERIAL_NUMBER"}), f"Membaca sheet {tahun}").json()
+    return props[str(tahun)], _Grid(str(tahun), v.get("values", []))
+
+
+def _tulis_native(sesi, file_id, sheet_id, tahun, baris, nilai):
+    rentang = f"'{tahun}'!B{baris}:F{baris}"
+    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(rentang)}", params={"valueInputOption": "RAW"},
+                                      json={"values": [nilai]}), "Menulis nomor di register")
+    drive_io._periksa(drive_io._kirim(sesi, "POST", f"{SHEETS}/{file_id}:batchUpdate", json={"requests": [{"repeatCell": {
+        "range": {"sheetId": sheet_id, "startRowIndex": baris - 1, "endRowIndex": baris, "startColumnIndex": 2, "endColumnIndex": 3},
+        "cell": {"userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": "dd/mm/yy"}}},
+        "fields": "userEnteredFormat.numberFormat"}}]}), "Mengatur format tanggal")
+
+
+def _ambil_native(sesi, file_id, tgl, kode, customer, keterangan, pic, percobaan):
+    for _ in range(percobaan):
+        sheet_id, grid = _muat_native(sesi, file_id, tgl.year)
+        slot = cari_slot(grid, tgl.year)
+        n, baris = slot["nomor"], slot["baris"]
+        _tulis_native(sesi, file_id, sheet_id, tgl.year, baris,
+                      [n, (tgl - _EPOCH).days, customer, keterangan, pic])
+        # pemeriksaan ganda: bila orang lain menulis nomor yang sama pada saat bersamaan, yang barisnya lebih bawah mundur dan mengulang
+        _, grid2 = _muat_native(sesi, file_id, tgl.year)
+        kembar = [r for r in range(1, grid2.max_row + 1) if _angka(grid2.cell(r, 2).value) == n
+                  and _tgl(grid2.cell(r, 3).value) is not None and _tgl(grid2.cell(r, 3).value).year == tgl.year
+                  and not _kosong(grid2.cell(r, 4).value)]
+        if len(kembar) > 1 and baris != min(kembar):
+            drive_io._periksa(drive_io._kirim(sesi, "POST", f"{SHEETS}/{file_id}/values/{_q(chr(39) + str(tgl.year) + chr(39) + '!B' + str(baris) + ':F' + str(baris))}:clear",
+                                              json={}), "Membatalkan nomor kembar")
+            continue
+        return format_nomor(n, kode, tgl), n, baris
+    raise RegisterError("Register sedang diubah orang lain berulang kali. Coba lagi beberapa saat lagi.")
+
+
 def _muat(sesi, file_id, tahun):
     import openpyxl
-    meta = drive_io._periksa(drive_io._kirim(sesi, "GET", f"{drive_io.API}/files/{file_id}", params={
-        "fields": "id,name,mimeType,modifiedTime,version", "supportsAllDrives": "true"}), "Membuka register nomor surat").json()
-    if meta.get("mimeType") == SHEET_NATIVE:
-        raise RegisterError("Register berupa Google Sheets asli, sedangkan fitur ini membaca berkas Excel (.xlsx) di Drive.")
+    meta = _meta(sesi, file_id)
     if meta.get("mimeType") != XLSX:
         raise RegisterError(f"Berkas register bertipe {meta.get('mimeType')}, bukan .xlsx.")
     wb = openpyxl.load_workbook(io.BytesIO(drive_io.unduh_file(sesi, file_id)))
@@ -100,6 +174,8 @@ def _muat(sesi, file_id, tahun):
 
 def intip(sesi, file_id, tahun):
     """Nomor dan baris berikutnya tanpa menulis apa pun."""
+    if _meta(sesi, file_id).get("mimeType") == SHEET_NATIVE:
+        return cari_slot(_muat_native(sesi, file_id, tahun)[1], tahun)
     meta, wb, ws = _muat(sesi, file_id, tahun)
     return cari_slot(ws, tahun)
 
@@ -117,7 +193,10 @@ def _timpa(sesi, file_id, data):
 
 def ambil_nomor(sesi, file_id, tgl, kode, customer, keterangan, pic, percobaan=3):
     """Ambil nomor berikutnya dan tulis barisnya di register (sheet tahun `tgl`). Bila berkas diubah orang lain selama proses,
-    diulang dari awal (sampai `percobaan` kali) supaya nomor tidak kembar. Mengembalikan (nomor_teks, n, baris)."""
+    diulang dari awal (sampai `percobaan` kali) supaya nomor tidak kembar. Mengembalikan (nomor_teks, n, baris).
+    Mendukung Google Sheets asli (lewat Sheets API) maupun berkas .xlsx di Drive."""
+    if _meta(sesi, file_id).get("mimeType") == SHEET_NATIVE:
+        return _ambil_native(sesi, file_id, tgl, kode, customer, keterangan, pic, percobaan)
     for _ in range(percobaan):
         meta, wb, ws = _muat(sesi, file_id, tgl.year)
         slot = cari_slot(ws, tgl.year)
