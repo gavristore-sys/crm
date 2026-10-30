@@ -10,7 +10,11 @@ from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfgen import canvas
 
 BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
-LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo_jti.png")
+_DIR = os.path.dirname(os.path.abspath(__file__))
+LOGO = next((os.path.join(_DIR, n) for n in ("LOGO JTI.png", "logo jti.png", "LOGO_JTI.png", "logo_jti.png")
+             if os.path.isfile(os.path.join(_DIR, n))), os.path.join(_DIR, "LOGO JTI.png"))
+KOP = next((os.path.join(_DIR, n) for n in ("KOP_SURAT.png", "KOP SURAT.png", "kop_surat.png", "kop surat.png")
+            if os.path.isfile(os.path.join(_DIR, n))), None)
 ALAMAT = ["JL. Kramat Raya No. 144, Jakarta 10430 Indonesia", "Phone : 021 - 315 9999", "Fax    : 021 - 314 5888"]
 
 KETENTUAN_BAWAAN = (
@@ -58,8 +62,10 @@ def buat_pdf(d):
                 yy -= sela
         return yy
 
-    # kop
-    if os.path.isfile(LOGO):
+    # kop: bila ada gambar kop satu halaman penuh (logo + alamat + garis merah), dipakai sebagai latar
+    if KOP:
+        c.drawImage(ImageReader(KOP), 0, 0, width=W, height=H, mask="auto")
+    elif os.path.isfile(LOGO):
         ir = ImageReader(LOGO)
         w0, h0 = ir.getSize()
         tinggi = 17 * mm
@@ -131,12 +137,17 @@ def buat_pdf(d):
         if d.get("cp_hp"):
             teks(kiri + 80 * mm, y_nama - 5.2 * mm, d["cp_hp"], TRB)
 
-    # kaki surat
+    # kaki surat (hanya bila tidak memakai gambar kop penuh)
+    if not KOP:
+        _kaki(c, teks, kiri, W)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def _kaki(c, teks, kiri, W):
     teks(kiri, 24 * mm, "PT JAYA TRADE INDONESIA", "Helvetica-Bold", 10)
     for i, a in enumerate(ALAMAT):
         teks(kiri, 24 * mm - (i + 1) * 3.6 * mm, a, "Helvetica", 7.5)
     c.setFillColorRGB(0.89, 0.07, 0.07)
     c.rect(0, 0, W, 9 * mm, stroke=0, fill=1)
-    c.showPage()
-    c.save()
-    return buf.getvalue()
