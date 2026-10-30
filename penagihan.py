@@ -23,6 +23,10 @@ TABEL = {
                    "kunci": ["no_kwt"], "kelompok": True, "angka": ["nil_bayar", "adm_bank", "total_byr"], "ciri": {"TOTAL_BYR", "ADM_BANK"}, "tgl": "tgl_rk", "nama": "Pembayaran (DBT004)"},
     "TandaTerima": {"kolom": ["no_ttk", "tgl_ttk", "no_kwt"],
                     "kunci": ["no_ttk", "no_kwt"], "ciri": {"NO_TTK", "TGL_TTK"}, "tgl": "tgl_ttk", "nama": "Tanda terima kwitansi (DBT005)"},
+    # Master customer (DBM001): limit kredit per customer. Satu salinan per folder bulan, jadi limit bisa ditelusuri per bulan.
+    "LimitCus": {"kolom": ["bulan", "k_cus", "n_cus", "limit"], "sumber": ["k_cus", "n_cus", "limit"],
+                 "kunci": ["bulan", "k_cus"], "angka": ["limit"], "ciri": {"K_CUS", "N_CUS", "LIMIT", "LMT_KCB"}, "tgl": "bulan",
+                 "nama": "Master customer / limit kredit (DBM001)"},
 }
 CIRI_SJ = {"NO_DO", "NO_MOBIL"}
 
@@ -49,6 +53,49 @@ def siapkan(jenis, baris_dbf, tahun=TAHUN_AWAL):
             continue
         recs.append({k: _teks(b.get(k)) for k in t["kolom"]})
     return recs, lewat
+
+
+_POLA_BULAN = re.compile(r"(?<!\d)(20\d{2})[-_ ]?(0[1-9]|1[0-2])(?!\d)")
+
+
+def bulan_dari_jalur(jalur):
+    """'JTC/202510' -> '202510' (pola tahun+bulan terakhir pada jalur folder), atau ''."""
+    m = _POLA_BULAN.findall(str(jalur))
+    return f"{m[-1][0]}{m[-1][1]}" if m else ""
+
+
+def siapkan_limit(baris_dbf, bulan, tahun=TAHUN_AWAL):
+    """Baris DBM001 (k_cus, n_cus, limit) -> (recs, dilewati). `bulan` 'YYYYMM' dari nama folder; sebelum `tahun` dilewati."""
+    if not bulan or int(bulan[:4]) < tahun:
+        return [], len(baris_dbf)
+    recs, lewat = [], 0
+    for b in baris_dbf:
+        k = _teks(b.get("k_cus"))
+        if not k:
+            lewat += 1
+            continue
+        recs.append({"bulan": bulan, "k_cus": k, "n_cus": _teks(b.get("n_cus")), "limit": _teks(b.get("limit")) or "0"})
+    return recs, lewat
+
+
+def limit_pada(baris, sd):
+    """(limit {kunci_nama customer: limit}, bulan_dipakai) dari salinan DBM001 di tab LimitCus: salinan bulan terakhir yang
+    <= bulan `sd`; bila belum ada yang sedini itu, salinan paling awal. Beberapa kode customer dengan nama sama: diambil yang terbesar."""
+    per_bulan = {}
+    for r in baris:
+        b = re.sub(r"\D", "", _s(r.get("bulan")))[:6]
+        if len(b) == 6:
+            per_bulan.setdefault(b, []).append(r)
+    if not per_bulan:
+        return {}, ""
+    target = f"{sd.year:04d}{sd.month:02d}"
+    ada = sorted(per_bulan)
+    pakai = max((b for b in ada if b <= target), default=ada[0])
+    hasil = {}
+    for r in per_bulan[pakai]:
+        k = kunci_nama(_s(r.get("n_cus")))
+        hasil[k] = max(hasil.get(k, 0.0), angka(r.get("limit")))
+    return hasil, pakai
 
 
 def ws_tabel(sh, jenis):
@@ -401,7 +448,10 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
     for k in aktif:
         no, um = _s(k.get("no_kwt")), _s(k.get("nokwt_um"))
         d_kwt = _tgl(k.get("tgl_kwt"))
-        if _s(k.get("type_kwt")).upper() == "U" or not d_kwt or d_kwt >= sd:   # laporan sistem tidak menghitung kwitansi yang bertanggal sama dengan "sd"
+        if _s(k.get("type_kwt")).upper() == "U" or not d_kwt or d_kwt > sd:
+            continue
+        # Kwitansi yang bertanggal persis "sd" dan belum ada pembayarannya tidak dihitung laporan sistem; yang sudah dibayar (tunai) dihitung.
+        if d_kwt == sd and not bayar.get(no):
             continue
         kc = _s(k.get("k_cus"))
         nilai = angka(k.get("nil_kwt"))

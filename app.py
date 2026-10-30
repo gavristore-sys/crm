@@ -43,7 +43,7 @@ from dbf import baca_dbf, info_dbf
 import tempfile
 from impor_dbf import baca_berkas, gabung_folder, keluarkan_dbt, nama_arsip, nama_dbt
 from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, TAHUN_PIUTANG, bangun_siklus, gabung_isi, ganti_isi, hitung_tahap
-from penagihan import jenis_berkas, siapkan as siapkan_pen, ws_tabel
+from penagihan import jenis_berkas, limit_pada, siapkan as siapkan_pen, siapkan_limit, ws_tabel
 from penagihan import BEDA as BUKTI_BEDA, COCOK as BUKTI_COCOK, cocokkan_bukti, tagihan_per_po
 from penagihan import BUCKET as BUCKET_UMUR, BELUM_TTK as BELUM_TTK_UMUR, bangun_piutang, ringkas_umur_piutang
 from penagihan import baca as baca_pen
@@ -2349,6 +2349,7 @@ if tab_sj is not None:
                     limit_k = df.assign(k_=df["nama_customer"].map(kunci_nama), p_=pd.to_numeric(df["plafon"], errors="coerce")).groupby("k_")["p_"].max()
                     n1, n2, n3, n4 = st.columns([2, 2, 3, 3])
                     sd = n1.date_input("Sampai tanggal", value=hari_ini(), key="pi_sd")
+                    limit_k, bln_limit = limit_pada(muat_pen("LimitCus").to_dict("records"), sd)
                     mode_pi = n2.radio("Tampilan piutang", ["Rekap", "Detail"], horizontal=True, key="pi_mode")
                     dasar_pi = n3.radio("Umur piutang dihitung dari", ["Tanggal kwitansi", "Tanggal tanda terima"], horizontal=True, key="pi_dasar",
                                         help="Tanggal kwitansi = sama seperti laporan Analisa Posisi Piutang di sistem internal.")
@@ -2392,6 +2393,8 @@ if tab_sj is not None:
                         else:
                             tu = pd.DataFrame(sorted(ringkas_u, key=lambda g_: g_["customer"].upper()))   # urut nama seperti laporan sistem (huruf besar, spasi sebelum titik)
                             tu["limit"] = tu["customer"].map(lambda n_: limit_k.get(kunci_nama(n_), 0.0))
+                            st.caption(f"Limit kredit dari master customer (dbm001) folder bulan {bln_limit[4:]}-{bln_limit[:4]}." if bln_limit else
+                                       "Limit kredit kosong: impor folder bulan yang berisi dbm001.dbf (menu Impor) supaya terisi.")
                             tot_baris = {"customer": "GRAND TOTAL", **{k_: tu[k_].sum() for k_ in ["limit", "awal", "dibuka", "pembayaran", "adm", "total_bayar", "total", "lewat_tempo", "kwitansi", *bk_cols]},
                                          "terlama": None}
                             kol_u = ["customer", "limit", "awal", "dibuka", "pembayaran", "adm", "total_bayar", "total", *bk_cols, "kwitansi", "terlama", "lewat_tempo"]
@@ -2782,7 +2785,7 @@ if tab_sj is not None:
                                         hasil_dd, ringkas_dd, per_folder = [], [], {}
                                         def proses_dd(jalur_, nama_f, raw_f, label_):
                                             try:
-                                                jn_, rc_, jml_, lw_ = baca_berkas(raw_f, tahun_dr)
+                                                jn_, rc_, jml_, lw_ = baca_berkas(raw_f, tahun_dr, jalur_)
                                             except Exception as e:
                                                 ringkas_dd.append(f":red[{label_}: dilewati ({e})]")
                                                 return
@@ -2842,12 +2845,16 @@ if tab_sj is not None:
                                 info_d = info_dbf(raw_d)
                                 jenis_d = jenis_berkas([c["nama"] for c in info_d["kolom"]])
                                 if jenis_d is None:
-                                    raise ValueError("jenis berkas tidak dikenali (bukan DBT002, DBT002_mhn, DBT003, DBT004, atau DBT005)")
+                                    raise ValueError("jenis berkas tidak dikenali (bukan DBT002, DBT002_mhn, DBT003, DBT004, DBT005, atau DBM001)")
                                 if jenis_d == "SuratJalan":
                                     b_d, _ = baca_dbf(raw_d, kolom=SUMBER_SJ)
                                     semua_d = dari_dbf(b_d)
                                     recs_d = [r_ for r_ in semua_d if r_["tgl_do"][:4].isdigit() and int(r_["tgl_do"][:4]) >= tahun_i]
                                     lewat_d = len(b_d) - len(recs_d)
+                                elif jenis_d == "LimitCus":
+                                    b_d, _ = baca_dbf(raw_d, kolom=TABEL_PEN[jenis_d]["sumber"])
+                                    bln_d = hari_ini().strftime("%Y%m")   # unggah manual: dicatat sebagai master bulan ini
+                                    recs_d, lewat_d = siapkan_limit(b_d, bln_d, tahun_i)
                                 else:
                                     b_d, _ = baca_dbf(raw_d, kolom=TABEL_PEN[jenis_d]["kolom"])
                                     recs_d, lewat_d = siapkan_pen(jenis_d, b_d, tahun_i)
