@@ -2381,7 +2381,7 @@ if tab_sj is not None:
                                "Jatuh tempo = tanggal tanda terima + jt_tempo customer di data pelanggan (tanpa jt_tempo tidak dihitung lewat tempo).")
                     st.caption("Kelebihan bayar pada sebuah kwitansi (saldo awal negatif) dikurangkan dari kwitansi customer yang sama bernomor berurutan, "
                                "mis. KKJC2512036/I kelebihan bayar Rp39.710.961 menutup sisa KKJC2512037/I. Kelebihan yang tidak punya pasangan tidak ditampilkan.")
-                    st.caption(f"Piutang hanya menghitung kwitansi bertanggal {TAHUN_PIUTANG} dan sesudahnya; data lebih lama tetap tersimpan di Sheet untuk analisa.")
+                    st.caption(f"Piutang menghitung semua kwitansi sejak {TAHUN_PIUTANG} yang masih punya saldo pada tanggal laporan (kwitansi lama yang sudah lunas tidak tampil).")
                     bk_cols = ([BELUM_TTK_UMUR] if dasar_pi == "Tanggal tanda terima" else []) + BUCKET_UMUR
                     nm_ang = ["Saldo awal", "Kwitansi dibuka", "Pembayaran", "Adm biaya", "Total bayar", "Saldo akhir"]
                     tampil_pi = piu if tampil_lunas else bel
@@ -2504,7 +2504,7 @@ if tab_sj is not None:
                                     nama_kc_r = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_list if r_["k_cus"]},
                                                  **dict(zip(df["id"].astype(str), df["nama_customer"]))}
                                     byr_r = muat_pen("Pembayaran").to_dict("records")
-                                    tunai_r = rcn.nomor_tunai(muat_pen("Kwitansi").to_dict("records"))
+                                    tunai_r = rcn.tanggal_kwitansi(muat_pen("Kwitansi").to_dict("records"))
                                     real_r = rcn.realisasi_cashin(byr_r, nama_kc_r, thn_r, bln_r, tunai_r, "piutang")
                                     real_tunai_r = rcn.realisasi_cashin(byr_r, nama_kc_r, thn_r, bln_r, tunai_r, "tunai")
                                 baris_r, tanpa_rc, tanpa_rl = rcn.susun(data_r, real_r)
@@ -2564,7 +2564,7 @@ if tab_sj is not None:
                                                            ).sort_values("Pembelian tunai", ascending=False)
                                         st.dataframe(tn_, hide_index=True, width="stretch",
                                                      column_config={"Pembelian tunai": st.column_config.NumberColumn(format="Rp %d")})
-                                    st.caption("Pembelian tunai = pembayaran atas kwitansi realisasi uang muka (nomor berakhiran /I). "
+                                    st.caption("Pembelian tunai = pembayaran yang tanggal bayarnya paling lama 1 hari setelah tanggal kwitansi. "
                                                "Tidak dihitung ke realisasi cash in terhadap rencana, jadi cicilan piutang customer yang juga membeli tunai tidak tercampur.")
                                 if tanpa_rl:
                                     st.warning("Nama di rencana yang tidak ditemukan di data internal (realisasi dianggap nol): " + ", ".join(tanpa_rl))

@@ -11,7 +11,7 @@ from crm_data import kunci_nama
 from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
 
 TAHUN_AWAL = 2019   # data yang diimpor ke Sheet: tahun ini dan sesudahnya
-TAHUN_PIUTANG = 2025   # piutang hanya menghitung kwitansi bertanggal tahun ini dan sesudahnya
+TAHUN_PIUTANG = TAHUN_AWAL   # kwitansi lama yang masih terbuka tetap dihitung (seperti laporan sistem); yang sudah lunas tidak tampil
 
 # nama tab -> kolom DBF yang disimpan (huruf kecil), ciri kolom untuk mengenali berkas, kolom tanggal untuk penyaring tahun
 TABEL = {
