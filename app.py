@@ -39,6 +39,7 @@ from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak,
 from hakakses import baca as baca_hak
 import drive_io
 import rencana as rcn
+import stok_keluar as stk
 from dbf import baca_dbf, info_dbf
 import tempfile
 from impor_dbf import baca_berkas, gabung_folder, keluarkan_dbt, nama_arsip, nama_dbt
@@ -2220,7 +2221,7 @@ if tab_sj is not None:
             m2.metric("Belum dicocokkan", n_belum)
             m3.metric("PO tercatat", len(pos))
             m4.metric("Batal", n_batal)
-            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Piutang", "Cek bukti bayar", "Rencana vs realisasi", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
+            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Piutang", "Cek bukti bayar", "Rencana vs realisasi", "Stok keluar harian", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
                               horizontal=True, label_visibility="collapsed", key="sj_tampil")
 
             if tampil == "Cocokkan":
@@ -2728,6 +2729,52 @@ if tab_sj is not None:
                                                 "nomor_do": "No. SPM"})
                     st.download_button("Unduh CSV", dsj[KOLOM_SJ_DBF].to_csv(index=False).encode("utf-8-sig"),
                                        "surat_jalan.csv", "text/csv")
+
+            elif tampil == "Stok keluar harian":
+                bulan_sk = sorted({str(s_.get("tgl_do", ""))[:7] for s_ in sj_list
+                                   if len(str(s_.get("tgl_do", ""))) >= 7 and str(s_.get("tgl_do", ""))[:4].isdigit() and not sj_batal(s_)}, reverse=True)
+                if not bulan_sk:
+                    st.info("Belum ada surat jalan.")
+                else:
+                    c1_, c2_ = st.columns(2)
+                    pil_b = c1_.selectbox("Bulan", bulan_sk, key="sk_bulan")
+                    nama_cus_sk = sorted({str(s_.get("n_cus", "")).strip() for s_ in sj_list if str(s_.get("n_cus", "")).strip()}, key=str.upper)
+                    pil_c = c2_.selectbox("Customer", ["Semua customer"] + nama_cus_sk, key="sk_cus")
+                    harian_sk, detail_sk = stk.susun_laporan(
+                        sj_list, muat_pen("Permohonan").to_dict("records"), muat_pen("Kwitansi").to_dict("records"),
+                        int(pil_b[:4]), int(pil_b[5:7]), None if pil_c == "Semua customer" else kunci_nama(pil_c))
+                    tot_k = sum(h_["kirim"] for h_ in harian_sk)
+                    tot_b = sum(h_["bongkar"] for h_ in harian_sk)
+                    tot_s = sum(h_["selisih"] for h_ in harian_sk)
+                    tot_u = sum(h_["keu"] for h_ in harian_sk)
+                    kg_ = lambda v_: f"{int(round(v_)):,}".replace(",", ".") + " kg"
+                    m1_, m2_, m3_, m4_, m5_ = st.columns(5)
+                    m1_.metric("Surat jalan", len(detail_sk))
+                    m2_.metric("Qty kirim", kg_(tot_k))
+                    m3_.metric("Qty bongkar", kg_(tot_b))
+                    m4_.metric("Selisih kirim - bongkar", kg_(tot_s))
+                    m5_.metric("Qty keu", kg_(tot_u))
+                    th_ = pd.DataFrame([{"Tanggal": h_["tanggal"], "Jumlah SJ": h_["jumlah_sj"], "Qty kirim": h_["kirim"], "Qty bongkar": h_["bongkar"],
+                                         "Selisih (kirim - bongkar)": h_["selisih"], "Kirim belum bongkar": h_["kirim_belum_bongkar"], "Qty keu": h_["keu"]}
+                                        for h_ in harian_sk])
+                    th_ = pd.concat([th_, pd.DataFrame([{"Tanggal": "TOTAL", "Jumlah SJ": th_["Jumlah SJ"].sum(), **{c_: th_[c_].sum() for c_ in th_.columns[2:]}}])],
+                                    ignore_index=True)
+                    st.dataframe(th_, hide_index=True, width="stretch",
+                                 column_config={c_: st.column_config.NumberColumn(format="%d kg") for c_ in th_.columns[2:]})
+                    st.download_button("Unduh CSV harian", th_.to_csv(index=False).encode("utf-8-sig"), f"stok_keluar_{pil_b}.csv", "text/csv")
+                    st.caption("Tanggal = tanggal DO; surat jalan batal tidak dihitung. Qty kirim = qty bersih muat, qty bongkar = qty bersih bongkar. "
+                               "Qty bongkar dan selisih hanya dari surat jalan yang sudah dibongkar; yang belum dibongkar masuk kolom 'Kirim belum bongkar'. "
+                               "Qty keu = qty keuangan pada permohonan kwitansi (DBT002_mhn) untuk surat jalan itu.")
+                    with st.expander(f"Rincian per surat jalan ({len(detail_sk)})"):
+                        td_ = pd.DataFrame([{"Tanggal": r_["tanggal"], "No. DO": r_["no_do"], "Customer": r_["customer"], "No. mobil": r_["mobil"],
+                                             "Barang": r_["barang"], "Qty kirim": r_["kirim"], "Qty bongkar": r_["bongkar"],
+                                             "Selisih": r_["selisih"], "Qty keu": r_["keu"]} for r_ in detail_sk])
+                        if td_.empty:
+                            st.info("Tidak ada surat jalan pada bulan dan customer ini.")
+                        else:
+                            st.dataframe(td_, hide_index=True, width="stretch",
+                                         column_config={c_: st.column_config.NumberColumn(format="%d kg") for c_ in ("Qty kirim", "Qty bongkar", "Selisih", "Qty keu")})
+                            st.download_button("Unduh CSV rincian", td_.to_csv(index=False).encode("utf-8-sig"), f"stok_keluar_rincian_{pil_b}.csv", "text/csv")
 
             elif tampil == "Rekap supir & kenek":
                 if not sj_list:
