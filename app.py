@@ -2503,7 +2503,10 @@ if tab_sj is not None:
                                 else:
                                     nama_kc_r = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_list if r_["k_cus"]},
                                                  **dict(zip(df["id"].astype(str), df["nama_customer"]))}
-                                    real_r = rcn.realisasi_cashin(muat_pen("Pembayaran").to_dict("records"), nama_kc_r, thn_r, bln_r)
+                                    byr_r = muat_pen("Pembayaran").to_dict("records")
+                                    tunai_r = rcn.tanggal_kwitansi(muat_pen("Kwitansi").to_dict("records"))
+                                    real_r = rcn.realisasi_cashin(byr_r, nama_kc_r, thn_r, bln_r, tunai_r, "piutang")
+                                    real_tunai_r = rcn.realisasi_cashin(byr_r, nama_kc_r, thn_r, bln_r, tunai_r, "tunai")
                                 baris_r, tanpa_rc, tanpa_rl = rcn.susun(data_r, real_r)
                                 if pengguna["peran"] != "admin":
                                     baris_r = [b_ for b_ in baris_r if b_["kunci"] in kunci_boleh]
@@ -2548,9 +2551,21 @@ if tab_sj is not None:
                                 st.download_button("Unduh CSV", tr_.to_csv(index=False).encode("utf-8-sig"), f"rencana_vs_realisasi_{thn_r}-{bln_r:02d}.csv", "text/csv")
                                 st.caption(f"Sumber rencana: {f_pilih['name']} / tab {tab_r}. Realisasi "
                                            + ("= tonase surat jalan (hasil bongkar bila sudah direalisasi, selain itu tonase kirim) menurut tanggal DO, surat jalan batal tidak dihitung."
-                                              if vol_mode else "= total bayar (nilai + adm) menurut tanggal bayar; pembayaran batal tidak dihitung.")
+                                              if vol_mode else "= total bayar (nilai + adm) menurut tanggal bayar, tanpa pembelian tunai; pembayaran batal tidak dihitung.")
                                            + " Nama customer di rencana dicocokkan ke data internal tanpa memperhatikan PT/CV dan keterangan dalam kurung; "
                                              "bila beberapa baris rencana bernama sama, rencananya dijumlahkan.")
+                                if not vol_mode:
+                                    jml_tn = sum(sum(h_.values()) for h_ in real_tunai_r.values())
+                                    st.markdown("**Pembelian tunai (di luar realisasi cash in di atas)**")
+                                    st.metric("Total pembelian tunai bulan ini", rp(jml_tn))
+                                    if jml_tn:
+                                        tn_ = pd.DataFrame([{"Customer": k_.title(), "Pembelian tunai": sum(h_.values())}
+                                                            for k_, h_ in real_tunai_r.items() if sum(h_.values()) > 0]
+                                                           ).sort_values("Pembelian tunai", ascending=False)
+                                        st.dataframe(tn_, hide_index=True, width="stretch",
+                                                     column_config={"Pembelian tunai": st.column_config.NumberColumn(format="Rp %d")})
+                                    st.caption("Pembelian tunai = pembayaran yang tanggal bayarnya paling lama 1 hari setelah tanggal kwitansi. "
+                                               "Tidak dihitung ke realisasi cash in terhadap rencana, jadi cicilan piutang customer yang juga membeli tunai tidak tercampur.")
                                 if tanpa_rl:
                                     st.warning("Nama di rencana yang tidak ditemukan di data internal (realisasi dianggap nol): " + ", ".join(tanpa_rl))
                                 if tanpa_rc:
