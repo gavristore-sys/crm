@@ -52,5 +52,7 @@ def susun_laporan(sj_list, mhn, kwt, tahun, bulan, customer=None):
         harian.append({"tanggal": t, "jumlah_sj": len(ds), "kirim": sum(r["kirim"] for r in ds),
                        "bongkar": sum(r["bongkar"] for r in sb), "selisih": sum(r["selisih"] for r in sb),
                        "kirim_belum_bongkar": sum(r["kirim"] for r in ds if not r["sudah_bongkar"]),
-                       "keu": sum(r["keu"] or 0.0 for r in ds)})
+                       "keu": sum(r["keu"] or 0.0 for r in ds),
+                       "sj_belum_bongkar": sum(1 for r in ds if not r["sudah_bongkar"]),
+                       "sj_tanpa_keu": sum(1 for r in ds if not r["keu"])})
     return harian, detail

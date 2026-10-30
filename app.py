@@ -2759,8 +2759,22 @@ if tab_sj is not None:
                                         for h_ in harian_sk])
                     th_ = pd.concat([th_, pd.DataFrame([{"Tanggal": "TOTAL", "Jumlah SJ": th_["Jumlah SJ"].sum(), **{c_: th_[c_].sum() for c_ in th_.columns[2:]}}])],
                                     ignore_index=True)
-                    st.dataframe(th_, hide_index=True, width="stretch",
-                                 column_config={c_: st.column_config.NumberColumn(format="%d kg") for c_ in th_.columns[2:]})
+                    def warna_baris(bb_, kk_):
+                        """Kuning = ada surat jalan belum bongkar, merah muda = ada yang belum punya qty keu, oranye = keduanya."""
+                        if bb_ and kk_:
+                            return "background-color: rgba(255, 140, 0, 0.45)"
+                        if bb_:
+                            return "background-color: rgba(255, 213, 0, 0.40)"
+                        if kk_:
+                            return "background-color: rgba(255, 82, 82, 0.35)"
+                        return ""
+                    fmt_kg = lambda v_: f"{int(round(v_)):,}".replace(",", ".") + " kg" if pd.notna(v_) else ""
+                    flag_h = [(h_["sj_belum_bongkar"] > 0, h_["sj_tanpa_keu"] > 0) for h_ in harian_sk] + [(False, False)]
+                    gaya_h = (th_.style.format({c_: fmt_kg for c_ in th_.columns[2:]})
+                              .apply(lambda r_: [warna_baris(*flag_h[r_.name])] * len(r_), axis=1))
+                    st.dataframe(gaya_h, hide_index=True, width="stretch")
+                    st.markdown(":orange-background[Kuning] ada surat jalan belum bongkar · :red-background[Merah] ada surat jalan belum punya qty keu · "
+                                "Oranye: kedua-duanya")
                     st.download_button("Unduh CSV harian", th_.to_csv(index=False).encode("utf-8-sig"), f"stok_keluar_{pil_b}.csv", "text/csv")
                     st.caption("Tanggal = tanggal DO; surat jalan batal tidak dihitung. Qty kirim = qty bersih muat, qty bongkar = qty bersih bongkar. "
                                "Qty bongkar dan selisih hanya dari surat jalan yang sudah dibongkar; yang belum dibongkar masuk kolom 'Kirim belum bongkar'. "
@@ -2772,8 +2786,10 @@ if tab_sj is not None:
                         if td_.empty:
                             st.info("Tidak ada surat jalan pada bulan dan customer ini.")
                         else:
-                            st.dataframe(td_, hide_index=True, width="stretch",
-                                         column_config={c_: st.column_config.NumberColumn(format="%d kg") for c_ in ("Qty kirim", "Qty bongkar", "Selisih", "Qty keu")})
+                            flag_d = [(not r_["sudah_bongkar"], not r_["keu"]) for r_ in detail_sk]
+                            gaya_d = (td_.style.format({c_: fmt_kg for c_ in ("Qty kirim", "Qty bongkar", "Selisih", "Qty keu")})
+                                      .apply(lambda r_: [warna_baris(*flag_d[r_.name])] * len(r_), axis=1))
+                            st.dataframe(gaya_d, hide_index=True, width="stretch")
                             st.download_button("Unduh CSV rincian", td_.to_csv(index=False).encode("utf-8-sig"), f"stok_keluar_rincian_{pil_b}.csv", "text/csv")
 
             elif tampil == "Rekap supir & kenek":
