@@ -2352,7 +2352,7 @@ if tab_sj is not None:
                     mode_pi = n2.radio("Tampilan piutang", ["Rekap", "Detail"], horizontal=True, key="pi_mode")
                     dasar_pi = n3.radio("Umur piutang dihitung dari", ["Tanggal kwitansi", "Tanggal tanda terima"], horizontal=True, key="pi_dasar",
                                         help="Tanggal kwitansi = sama seperti laporan Analisa Posisi Piutang di sistem internal.")
-                    tampil_lunas = n4.checkbox("Tampilkan juga yang saldo akhirnya nol (lunas)", key="pi_lunas")
+                    tampil_lunas = True   # baris yang sudah lunas sebelum bulan ini sudah disaring di bangun_piutang; sisanya (ada saldo awal atau kwitansi dibuka bulan ini) selalu tampil
                     piu, um_l = bangun_piutang(kwt_l, byr_l, ttk_l, nama_kcus, jt_kcus, sd)
                     if pengguna["peran"] != "admin":
                         piu = [p_ for p_ in piu if kunci_nama(p_["customer"]) in kunci_boleh]
