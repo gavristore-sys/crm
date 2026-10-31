@@ -3451,9 +3451,13 @@ if tab_kalk is not None:
                     m1_, m2_, m3_ = st.columns(3)
                     harga_k = m1_.number_input("Harga jual per ton, include PPN (Rp)", min_value=0, value=17500000, step=50000, key="kl_harga")
                     bulan_k = m2_.number_input("Lama pembayaran (bulan, 0 = tunai)", min_value=0.0, max_value=12.0, value=0.0, step=0.5, key="kl_bulan")
-                    tonase_k = m3_.number_input("Tonase (opsional, ton)", min_value=0.0, value=0.0, step=1.0, key="kl_tonase")
+                    tonase_k = m3_.number_input("Tonase muatan (kg) - menentukan kas jalan", min_value=0.0, value=0.0, step=500.0, format="%.0f", key="kl_tonase")
                     o1, o2, o3, o4 = st.columns(4)
-                    band_k = o1.selectbox("Muatan per rit", list(klk.BAND_LABEL), format_func=lambda k_: klk.BAND_LABEL[k_], index=1, key="kl_band")
+                    band_oto = "rit_1516" if tonase_k <= 16500 else ("rit_1718" if tonase_k <= 18500 else "rit_1920")
+                    band_l = list(klk.BAND_LABEL)
+                    band_k = o1.selectbox("Kas jalan (otomatis dari tonase)" if tonase_k else "Muatan per rit", band_l,
+                                          format_func=lambda k_: klk.BAND_LABEL[k_], index=band_l.index(band_oto) if tonase_k else 1,
+                                          key=f"kl_band_{band_oto if tonase_k else 'm'}")
                     rit_awal = float(oc_[band_k]) if oc_ and oc_[band_k] != "" else 0.0
                     rit_k = o2.number_input("Ongkos angkut per rit (Rp)", min_value=0.0, value=rit_awal, step=1000.0, format="%.0f", key=f"kl_rit_{pil_c}_{band_k}")
                     muatan_k = o3.number_input("Pembagi muatan (ton)", min_value=1.0, value=float(P["muatan_ton"]), step=1.0, key="kl_muatan")
@@ -3482,8 +3486,9 @@ if tab_kalk is not None:
                     st.dataframe(tb_k, hide_index=True, width="stretch",
                                  column_config={"Rp per ton": st.column_config.NumberColumn(format="Rp %d"), "%": st.column_config.NumberColumn(format="%.2f%%")})
                     if tonase_k:
-                        st.caption(f"Untuk {tonase_k:g} ton: penjualan Rp {fm_(hs_['penjualan'] * tonase_k)} (tanpa PPN), laba kotor Rp {fm_(hs_['laba_kotor'] * tonase_k)}, "
-                                   f"laba operasi Rp {fm_(hs_['laba_operasi'] * tonase_k)}.")
+                        tn_ = tonase_k / 1000
+                        st.caption(f"Untuk {tn_:g} ton: penjualan Rp {fm_(hs_['penjualan'] * tn_)} (tanpa PPN), laba kotor Rp {fm_(hs_['laba_kotor'] * tn_)}, "
+                                   f"laba operasi Rp {fm_(hs_['laba_operasi'] * tn_)}.")
                     st.markdown("**Pengaruh lama pembayaran**")
                     skn = []
                     for b_ in (0, 0.5, 1, 1.5, 2, 3):
