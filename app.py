@@ -3445,7 +3445,18 @@ if tab_kalk is not None:
 
                 with tk1:
                     ed = st.session_state.get("kl_edit")
-                    E = ed["isi"] if ed else {}
+                    E = dict(ed["isi"]) if ed else {}
+                    if ed:       # lengkapi data riwayat lama yang belum menyimpan semua isian
+                        E["nama"] = E.get("nama") or ed["customer"]
+                        if not E.get("pilih_customer"):
+                            cocok_ = next((o_ for o_ in ongkos_l if str(o_["customer"]).strip().lower() == str(E["nama"]).strip().lower()), None)
+                            if cocok_:
+                                E["pilih_customer"], E["pilih_amp"] = cocok_["customer"], cocok_["amp"]
+                        if not E.get("cab") and E.get("stok"):
+                            bag_ = str(E["stok"]).rsplit(" ", 1)
+                            E["cab"], E["stok_tgl"] = (bag_[0], bag_[1]) if len(bag_) == 2 else (E["stok"], "")
+                        if not E.get("band_key"):
+                            E["band_key"] = next((k_ for k_, v_ in klk.BAND_LABEL.items() if v_ == E.get("band")), "rit_1718")
                     sfx = f"_e{ed['id']}" if ed else ""
                     if ed:
                         be1, be2 = st.columns([5, 1])
@@ -3682,6 +3693,25 @@ if tab_kalk is not None:
                         st.session_state["kl_edit"] = {"id": str(r_["id"]), "isi": i_, "customer": r_["customer"], "tanggal": str(r_["tanggal"])}
 
                     b2_.button("Ubah kalkulasi ini", key="kl_riw_ubah", disabled=not bisa_input, on_click=_mulai_ubah_kl, args=(pilih_r, isi_p))
+                    with st.expander("Hapus kalkulasi ini"):
+                        ok_h = st.checkbox(f"Ya, hapus #{pilih_r['id']} - {pilih_r['customer']} dari riwayat (tidak bisa dikembalikan)", key=f"kl_hapus_ok_{pilih_r['id']}")
+
+                        def _hapus_kl(nomor_):
+                            try:
+                                if klk.hapus_riwayat(sambung_kalk("riwayat"), nomor_):
+                                    ed_ = st.session_state.get("kl_edit")
+                                    if ed_ and str(ed_["id"]) == str(nomor_):
+                                        st.session_state.pop("kl_edit", None)
+                                    muat_riwayat_kalk.clear()
+                                    st.session_state["kl_info"] = ("ok", f"Kalkulasi #{nomor_} dihapus.")
+                                else:
+                                    st.session_state["kl_info"] = ("err", "Baris tidak ditemukan di sheet.")
+                            except Exception as e_:
+                                st.session_state["kl_info"] = ("err", f"Gagal menghapus: {e_}")
+
+                        st.button("Hapus", key="kl_riw_hapus", disabled=not (ok_h and bisa_hapus), on_click=_hapus_kl, args=(pilih_r["id"],))
+                        if not bisa_hapus:
+                            st.caption("Akun Anda tidak punya hak hapus.")
                     if st.session_state.get("kl_edit"):
                         st.info("Kalkulasi dimuat. Buka tab Kalkulasi untuk mengubah dan menyimpan.")
 

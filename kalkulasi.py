@@ -280,3 +280,12 @@ def simpan_atau_ubah(ws, edit_id, tgl, customer, harga_incl, persen, isi, oleh, 
         if str(r.get("customer")) == customer and json.dumps(lama, ensure_ascii=False, default=str, sort_keys=True) == kini:
             return r["id"]
     return simpan_riwayat(ws, tgl, customer, harga_incl, persen, isi, oleh)
+
+
+def hapus_riwayat(ws, nomor):
+    """Hapus satu baris riwayat berdasarkan id; True bila ditemukan."""
+    for i, r in enumerate(ws.get_all_values()[1:], start=2):
+        if str(r[0]).strip() == str(nomor):
+            ws.delete_rows(i)
+            return True
+    return False
