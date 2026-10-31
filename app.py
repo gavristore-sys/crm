@@ -3551,7 +3551,9 @@ if tab_kalk is not None:
                     with st.expander("Cetak lembar kalkulasi (untuk ditandatangani dan dikirim ke pusat)", expanded=bool(ed)):
                         c1_, c2_, c3_ = st.columns(3)
                         ket_k = c1_.text_input("Keterangan", E.get("ket", "JTI-C"), key="kl_ket" + sfx)
-                        lok_k = c2_.text_input("Lokasi / AMP di kepala tabel", E.get("lokasi", oc_["amp"] if oc_ else ""), key=f"kl_lok_{pil_c}{sfx}")
+                        lok_bawaan = str(oc_["amp"]).strip().title() if oc_ and oc_.get("amp") else ""
+                        lok_k = c2_.text_input("Jobsite (tampil di bawah nama customer)", E["lokasi"] if E and pil_c == idx_c0 and E.get("lokasi") else lok_bawaan,
+                                               key=f"kl_lok_{pil_c}{sfx}", help="Otomatis dari jobsite customer yang dipilih; bisa diubah manual.")
                         try:
                             tgl_awal = date.fromisoformat(E["tanggal_cetak"]) if E.get("tanggal_cetak") else hari_ini()
                         except ValueError:
