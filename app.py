@@ -42,6 +42,7 @@ from hakakses import baca as baca_hak
 import drive_io
 import rencana as rcn
 import ketrencana as ktr
+import kalkulasi as klk
 import stok_keluar as stk
 import nomor_surat as nsr
 import surat_pdf
@@ -276,6 +277,30 @@ def sambung_pen(jenis):
 
 
 @st.cache_resource
+@st.cache_data(ttl=300, show_spinner="Membaca sheet kalkulasi...")
+def muat_sumber_kalk(file_id):
+    return klk.baca_sumber(sesi_drive(), file_id)
+
+
+def sambung_kalk(nama):
+    sh = buka_sheet()
+    if sh is None:
+        return None
+    return klk.ws_param(sh) if nama == "param" else klk.ws_riwayat(sh)
+
+
+@st.cache_data(ttl=120)
+def muat_param_kalk():
+    ws = sambung_kalk("param")
+    return klk.baca(ws) if ws is not None else []
+
+
+@st.cache_data(ttl=120)
+def muat_riwayat_kalk():
+    ws = sambung_kalk("riwayat")
+    return klk.baca(ws) if ws is not None else []
+
+
 def sambung_ket():
     """Tab 'KetRencana' (keterangan pencapaian rencana vs realisasi), atau None (mode lokal)."""
     sh = buka_sheet()
@@ -1572,7 +1597,7 @@ if not nama_tab:
     st.stop()
 tabs = st.tabs(nama_tab)
 _tab_menu = dict(zip(nama_tab, tabs))  # menu yang tidak diizinkan bernilai None dan blok kodenya tidak dijalankan
-tab_cepat, tab1, tab2, tab3, tab_tugas, tab_keluhan, tab_dokumen, tab_sj, tab_pipeline, tab_surat = (_tab_menu.get(m) for m in MENU_APLIKASI)
+tab_cepat, tab1, tab2, tab3, tab_tugas, tab_keluhan, tab_dokumen, tab_sj, tab_pipeline, tab_surat, tab_kalk = (_tab_menu.get(m) for m in MENU_APLIKASI)
 tab_pengguna = _tab_menu.get("Pengguna")
 
 if tab1 is not None:
@@ -3368,6 +3393,185 @@ if tab_surat is not None:
                                            key="sk_unduh_ulang")
                     except Exception as e:
                         st.warning(f"Isi surat ini tidak bisa dibuka ulang: {e}")
+
+if tab_kalk is not None:
+    with tab_kalk:
+        st.subheader("Kalkulasi harga jual")
+        id_kal = _rahasia("drive_file_kalkulasi")
+        if not id_kal:
+            st.info("Belum diatur. Isi `drive_file_kalkulasi` di Secrets dengan alamat Google Sheet 'Kalkulasi CILACAP'. Akun Google Drive yang dipakai "
+                    "aplikasi harus bisa membuka sheet itu. Sheet harus punya sheet bernama `harga aspal`, `biaya`, dan `kasjalanbaru`.")
+        else:
+            id_kal = nsr.id_berkas(id_kal)
+            src = None
+            try:
+                src = muat_sumber_kalk(id_kal)
+            except ValueError as e:
+                st.error(str(e))
+            except Exception as e:
+                st.error(f"Sheet kalkulasi tidak bisa dibaca: {e}")
+            tk1, tk2, tk3 = st.tabs(["Kalkulasi", "Data dari sheet", "Riwayat"])
+            if src:
+                try:
+                    param_app = muat_param_kalk()
+                except Exception:
+                    param_app = []
+                P = klk.param_dict(param_app, src["param"])
+                harga_l = sorted(src["harga"], key=lambda r_: r_["tgl_masuk"], reverse=True)
+                ongkos_l = src["ongkos"]
+                fm_ = lambda v_: f"{int(round(v_)):,}".replace(",", ".")
+
+                with tk1:
+                    kb1, kb2 = st.columns([5, 1])
+                    kb1.caption("USD dan kurs dari sheet 'harga aspal' (stok masuk dari kantor pusat, pembelian Pertamina); biaya per ton dari sheet 'biaya'; "
+                                "ongkos angkut dari sheet 'kasjalanbaru'. Semuanya dibaca langsung dari Google Sheet (tersimpan sementara 5 menit).")
+                    if kb2.button("Muat ulang", key="kl_muat"):
+                        muat_sumber_kalk.clear()
+                        st.rerun()
+                    cabang_l = sorted({r_["stok_cabang"] for r_ in harga_l if r_["stok_cabang"]})
+                    a1, a2 = st.columns(2)
+                    pil_c = a1.selectbox("Customer / jobsite (dari sheet kas jalan)", range(len(ongkos_l) + 1), key="kl_pil",
+                                         format_func=lambda i_: "(isi manual)" if i_ == 0
+                                         else f"{ongkos_l[i_ - 1]['customer']} - {ongkos_l[i_ - 1]['amp']} ({ongkos_l[i_ - 1]['jarak_km']} km)")
+                    oc_ = ongkos_l[pil_c - 1] if pil_c else None
+                    nama_k = a2.text_input("Nama customer (untuk riwayat)", oc_["customer"] if oc_ else "", key=f"kl_nama_{pil_c}")
+                    s1, s2 = st.columns(2)
+                    cab = s1.selectbox("Stok cabang", cabang_l or [""], index=cabang_l.index("Cilacap") if "Cilacap" in cabang_l else 0, key="kl_cab")
+                    hc = [r_ for r_ in harga_l if r_["stok_cabang"] == cab] or harga_l
+                    pil_h = s2.selectbox("Stok masuk yang dipakai (terbaru di atas)", range(len(hc)), key=f"kl_stok_{cab}",
+                                         format_func=lambda i_: f"{hc[i_]['tgl_masuk']} - {hc[i_]['usd']:g} USD x {fm_(hc[i_]['kurs'])} - {hc[i_]['keterangan']}")
+                    hsel = hc[pil_h] if hc else {"usd": 0.0, "kurs": 0.0, "tgl_masuk": ""}
+                    n1, n2, n3 = st.columns(3)
+                    usd_k = n1.number_input("USD per ton", min_value=0.0, value=float(hsel["usd"]), step=0.5, format="%.2f", key=f"kl_usd_{cab}_{hsel['tgl_masuk']}")
+                    kurs_k = n2.number_input("Kurs (Rp per USD)", min_value=0.0, value=float(hsel["kurs"]), step=1.0, format="%.0f", key=f"kl_kurs_{cab}_{hsel['tgl_masuk']}")
+                    n3.metric("HPP aspal per ton", "Rp " + fm_(usd_k * kurs_k))
+                    m1_, m2_, m3_ = st.columns(3)
+                    harga_k = m1_.number_input("Harga jual per ton, include PPN (Rp)", min_value=0, value=17500000, step=50000, key="kl_harga")
+                    bulan_k = m2_.number_input("Lama pembayaran (bulan, 0 = tunai)", min_value=0.0, max_value=12.0, value=0.0, step=0.5, key="kl_bulan")
+                    tonase_k = m3_.number_input("Tonase (opsional, ton)", min_value=0.0, value=0.0, step=1.0, key="kl_tonase")
+                    o1, o2, o3, o4 = st.columns(4)
+                    band_k = o1.selectbox("Muatan per rit", list(klk.BAND_LABEL), format_func=lambda k_: klk.BAND_LABEL[k_], index=1, key="kl_band")
+                    rit_awal = float(oc_[band_k]) if oc_ and oc_[band_k] != "" else 0.0
+                    rit_k = o2.number_input("Ongkos angkut per rit (Rp)", min_value=0.0, value=rit_awal, step=1000.0, format="%.0f", key=f"kl_rit_{pil_c}_{band_k}")
+                    muatan_k = o3.number_input("Pembagi muatan (ton)", min_value=1.0, value=float(P["muatan_ton"]), step=1.0, key="kl_muatan")
+                    tambah_k = o4.number_input("Tambahan angkutan per ton (Rp)", min_value=0.0, value=float(P["tambahan_angkut"]), step=5000.0, format="%.0f", key="kl_tambah")
+                    q1, q2, q3 = st.columns(3)
+                    bunga_k = q1.number_input("Bunga modal kerja per bulan (%)", min_value=0.0, value=float(P["bunga_bulanan"]) * 100, step=0.05, format="%.2f", key="kl_bunga")
+                    prov_k = q2.number_input("Provisi bank (% dari HPP aspal)", min_value=0.0, value=0.0, step=0.05, format="%.2f", key="kl_prov")
+                    bea_k = q3.number_input("Bea masuk per ton (Rp)", min_value=0.0, value=0.0, step=1000.0, format="%.0f", key="kl_bea")
+                    Pk = {**P, "bunga_bulanan": bunga_k / 100, "muatan_ton": muatan_k, "tambahan_angkut": tambah_k}
+                    angk_k = rit_k / muatan_k + tambah_k if rit_k else 0.0
+                    if oc_ is None and not rit_k:
+                        st.caption("Customer manual: isi ongkos angkut per rit bila ada (angkutan 0 jika dikosongkan).")
+                    hs_ = klk.hitung(float(harga_k), usd_k, kurs_k, bulan_k, angk_k, Pk, prov_k / 100, bea_k)
+                    st.divider()
+                    r1, r2, r3, r4 = st.columns(4)
+                    r1.metric("Laba kotor per ton", "Rp " + fm_(hs_["laba_kotor"]), f"{hs_['laba_kotor'] / hs_['penjualan']:.2%}" if hs_["penjualan"] else None)
+                    r2.metric("Laba operasi per ton", "Rp " + fm_(hs_["laba_operasi"]), f"{hs_['persen_laba_operasi']:.2%}" if hs_["penjualan"] else None)
+                    impas = klk.harga_minimum(0.0, usd_k, kurs_k, bulan_k, angk_k, Pk, prov_k / 100, bea_k)
+                    r3.metric("Harga impas (include PPN)", "Rp " + fm_(impas))
+                    target_k = r4.number_input("Target laba operasi (%)", min_value=0.0, max_value=90.0, value=10.0, step=0.5, key="kl_target")
+                    hmin = klk.harga_minimum(target_k / 100, usd_k, kurs_k, bulan_k, angk_k, Pk, prov_k / 100, bea_k)
+                    st.success(f"Agar laba operasi {target_k:g}%, harga jual include PPN minimal **Rp {fm_(hmin)}** per ton.")
+                    if hs_["laba_operasi"] < 0:
+                        st.error("Harga ini rugi di tingkat laba operasi.")
+                    tb_k = pd.DataFrame([{"Kelompok": g_, "Uraian": u_, "Rp per ton": v_, "%": p_ * 100} for g_, u_, v_, p_ in hs_["baris"]])
+                    st.dataframe(tb_k, hide_index=True, width="stretch",
+                                 column_config={"Rp per ton": st.column_config.NumberColumn(format="Rp %d"), "%": st.column_config.NumberColumn(format="%.2f%%")})
+                    if tonase_k:
+                        st.caption(f"Untuk {tonase_k:g} ton: penjualan Rp {fm_(hs_['penjualan'] * tonase_k)} (tanpa PPN), laba kotor Rp {fm_(hs_['laba_kotor'] * tonase_k)}, "
+                                   f"laba operasi Rp {fm_(hs_['laba_operasi'] * tonase_k)}.")
+                    st.markdown("**Pengaruh lama pembayaran**")
+                    skn = []
+                    for b_ in (0, 0.5, 1, 1.5, 2, 3):
+                        h_ = klk.hitung(float(harga_k), usd_k, kurs_k, b_, angk_k, Pk, prov_k / 100, bea_k)
+                        skn.append({"Lama bayar (bulan)": b_, "Bunga modal kerja": h_["bunga"], "Laba operasi per ton": h_["laba_operasi"],
+                                    "% laba operasi": h_["persen_laba_operasi"] * 100,
+                                    "Harga impas (include PPN)": klk.harga_minimum(0.0, usd_k, kurs_k, b_, angk_k, Pk, prov_k / 100, bea_k)})
+                    st.dataframe(pd.DataFrame(skn), hide_index=True, width="stretch",
+                                 column_config={"Bunga modal kerja": st.column_config.NumberColumn(format="Rp %d"),
+                                                "Laba operasi per ton": st.column_config.NumberColumn(format="Rp %d"),
+                                                "% laba operasi": st.column_config.NumberColumn(format="%.2f%%"),
+                                                "Harga impas (include PPN)": st.column_config.NumberColumn(format="Rp %d")})
+                    st.caption("Rumus: penjualan = harga include PPN / (1 + PPN); HPP aspal = USD x kurs; angkutan = ongkos rit / muatan + tambahan; "
+                               "bunga modal kerja = HPP aspal x bunga per bulan x lama bayar; laba operasi = penjualan - HPP, angkutan & inklaring - biaya lain-lain - overhead.")
+                    if st.button("Simpan ke riwayat", key="kl_simpan", disabled=not bisa_input):
+                        try:
+                            isi_kl = {"usd": usd_k, "kurs": kurs_k, "stok": f"{cab} {hsel['tgl_masuk']}", "harga_incl_ppn": harga_k, "bulan_bayar": bulan_k,
+                                      "ongkos_rit": rit_k, "muatan": muatan_k, "tambahan": tambah_k, "band": klk.BAND_LABEL[band_k], "bunga_persen": bunga_k,
+                                      "provisi_persen": prov_k, "bea_masuk": bea_k, "angkutan_per_ton": round(angk_k), "tonase": tonase_k,
+                                      "hpp_aspal": round(hs_["hpp_aspal"]), "laba_kotor": round(hs_["laba_kotor"]), "laba_operasi": round(hs_["laba_operasi"]),
+                                      "harga_impas": round(impas), "harga_target": round(hmin), "target_persen": target_k}
+                            klk.simpan_riwayat(sambung_kalk("riwayat"), hari_ini(), nama_k.strip() or "(tanpa nama)", harga_k, hs_["persen_laba_operasi"], isi_kl,
+                                               pengguna["username"])
+                            muat_riwayat_kalk.clear()
+                            st.success("Tersimpan di riwayat.")
+                        except Exception as e:
+                            st.error(f"Gagal menyimpan: {e}")
+
+                with tk2:
+                    st.markdown("**Stok masuk (sheet harga aspal)**")
+                    st.dataframe(pd.DataFrame([{"Tanggal masuk": r_["tgl_masuk"], "USD per ton": r_["usd"], "Kurs": r_["kurs"],
+                                                "Harga rupiah per ton": r_["usd"] * r_["kurs"], "Stok cabang": r_["stok_cabang"], "Keterangan": r_["keterangan"]}
+                                               for r_ in harga_l]), hide_index=True, width="stretch",
+                                 column_config={"Kurs": st.column_config.NumberColumn(format="%d"),
+                                                "Harga rupiah per ton": st.column_config.NumberColumn(format="Rp %d")})
+                    st.markdown("**Biaya per ton (sheet biaya)**")
+                    nama_param = {"sewa_terminal": "Sewa terminal", "retribusi": "Retribusi keamanan", "kendaraan": "Kendaraan", "bongkar_kapal": "Bongkar kapal",
+                                  "karyawan": "Biaya karyawan", "operasional": "Biaya operasional"}
+                    st.dataframe(pd.DataFrame([{"Biaya": n_, "Rp per ton": P[k_]} for k_, n_ in nama_param.items()]), hide_index=True, width="stretch",
+                                 column_config={"Rp per ton": st.column_config.NumberColumn(format="Rp %d")})
+                    st.markdown("**Ongkos angkut per rit (sheet kasjalanbaru)**")
+                    st.caption(src["judul_kas"])
+                    cari_o = st.text_input("Cari customer atau AMP", key="kl_cari_o")
+                    to_ = pd.DataFrame([{"Customer": o_["customer"], "AMP": o_["amp"], "Jarak (km)": o_["jarak_km"],
+                                         "15-16 ton": o_["rit_1516"] or None, "17-18 ton": o_["rit_1718"] or None, "19-20 ton": o_["rit_1920"] or None}
+                                        for o_ in ongkos_l])
+                    if cari_o and not to_.empty:
+                        to_ = to_[to_[["Customer", "AMP"]].astype(str).agg(" ".join, axis=1).str.lower().str.contains(cari_o.lower(), regex=False)]
+                    st.dataframe(to_, hide_index=True, width="stretch",
+                                 column_config={c_: st.column_config.NumberColumn(format="Rp %d") for c_ in ("15-16 ton", "17-18 ton", "19-20 ton")})
+                    st.markdown("**Pengaturan lain (disimpan di aplikasi)**")
+                    kode_app = [("ppn", "PPN (0,11 = 11%)"), ("rc", "R/C per ton"), ("oc", "O/C per ton"), ("bunga_bulanan", "Bunga modal kerja per bulan (0,0075 = 0,75%)"),
+                                ("muatan_ton", "Pembagi muatan per rit (ton)"), ("tambahan_angkut", "Tambahan angkutan per ton")]
+                    ed_p = st.data_editor(pd.DataFrame([{"kode": k_, "Pengaturan": n_, "Nilai": P[k_]} for k_, n_ in kode_app]), hide_index=True, width="stretch",
+                                          disabled=["kode", "Pengaturan"] if pengguna["peran"] == "admin" else True, key="kl_param_ed",
+                                          column_config={"kode": None, "Nilai": st.column_config.NumberColumn(format="%g")})
+                    if pengguna["peran"] == "admin":
+                        if st.button("Simpan pengaturan", key="kl_param_simpan"):
+                            try:
+                                klk.simpan_param(sambung_kalk("param"), {r_["kode"]: float(r_["Nilai"]) for r_ in ed_p.to_dict("records")})
+                                muat_param_kalk.clear()
+                                st.success("Pengaturan disimpan.")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Gagal menyimpan: {e}")
+                    else:
+                        st.caption("Hanya admin yang bisa mengubah pengaturan ini.")
+            with tk3:
+                try:
+                    riw_k = muat_riwayat_kalk()
+                except Exception as e:
+                    riw_k = []
+                    st.warning(f"Riwayat tidak bisa dibaca: {e}")
+                if not riw_k:
+                    st.caption("Belum ada kalkulasi yang disimpan.")
+                else:
+                    rows_k = []
+                    for r_ in sorted(riw_k, key=lambda x_: str(x_.get("dibuat_pada", "")), reverse=True):
+                        try:
+                            i_ = json.loads(r_["isi"])
+                        except ValueError:
+                            i_ = {}
+                        rows_k.append({"Tanggal": r_["tanggal"], "Customer": r_["customer"], "Harga include PPN": i_.get("harga_incl_ppn"),
+                                       "Bayar (bulan)": i_.get("bulan_bayar"), "USD": i_.get("usd"), "Kurs": i_.get("kurs"),
+                                       "Laba operasi per ton": i_.get("laba_operasi"), "% laba operasi": float(r_["laba_operasi_persen"] or 0) * 100,
+                                       "Dibuat oleh": r_["dibuat_oleh"]})
+                    st.dataframe(pd.DataFrame(rows_k), hide_index=True, width="stretch",
+                                 column_config={"Harga include PPN": st.column_config.NumberColumn(format="Rp %d"),
+                                                "Kurs": st.column_config.NumberColumn(format="%d"),
+                                                "Laba operasi per ton": st.column_config.NumberColumn(format="Rp %d"),
+                                                "% laba operasi": st.column_config.NumberColumn(format="%.2f%%")})
 
 if tab_pipeline is not None:
     with tab_pipeline:

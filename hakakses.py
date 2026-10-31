@@ -6,9 +6,11 @@ import gspread
 from sheets_io import edit_kolom, pastikan_kolom
 from tugas import sekarang
 
-MENU = ["Catat cepat", "Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Dokumen", "Surat Jalan", "Pipeline", "Surat Keluar"]
+MENU = ["Catat cepat", "Pelanggan", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Dokumen", "Surat Jalan", "Pipeline", "Surat Keluar", "Kalkulasi Harga"]
 KOLOM = ["username", "menu", "input", "edit", "hapus", "berlaku", "diubah_oleh", "diubah_pada"]
 _YA = "ya"
+MENU_KHUSUS_ADMIN = {"Kalkulasi Harga"}   # memuat HPP dan margin: hanya admin, atau pengguna yang diberi hak eksplisit
+_MENU_UMUM = [m for m in MENU if m not in MENU_KHUSUS_ADMIN]
 
 
 def ws_hak(sh):
@@ -51,10 +53,10 @@ def hak_efektif(peran, rec=None):
         hapus = _ya(rec.get("hapus", ""))
         return {"menu": menu, "input": _ya(rec.get("input", "")), "edit": _ya(rec.get("edit", "")),
                 "hapus_semua": hapus, "hapus_sendiri": hapus, "eksplisit": True, "admin": False}
-    if peran == "staf":  # bawaan: semua menu, boleh input dan ubah, hapus hanya milik sendiri
-        return {"menu": list(MENU), "input": True, "edit": True, "hapus_semua": False, "hapus_sendiri": True,
+    if peran == "staf":  # bawaan: semua menu umum, boleh input dan ubah, hapus hanya milik sendiri
+        return {"menu": list(_MENU_UMUM), "input": True, "edit": True, "hapus_semua": False, "hapus_sendiri": True,
                 "eksplisit": False, "admin": False}
-    return {"menu": list(MENU), "input": False, "edit": False, "hapus_semua": False, "hapus_sendiri": False,
+    return {"menu": list(_MENU_UMUM), "input": False, "edit": False, "hapus_semua": False, "hapus_sendiri": False,
             "eksplisit": False, "admin": False}  # peran 'lihat' dan lainnya: hanya melihat
 
 
