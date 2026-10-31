@@ -3471,13 +3471,16 @@ if tab_kalk is not None:
                         muat_sumber_kalk.clear()
                         st.rerun()
                     cabang_l = sorted({r_["stok_cabang"] for r_ in harga_l if r_["stok_cabang"]})
-                    a1, a2 = st.columns(2)
+                    a1, a2, a3 = st.columns([3, 2, 2])
                     idx_c0 = next((i_ + 1 for i_, o_ in enumerate(ongkos_l) if E and o_["customer"] == E.get("pilih_customer") and o_["amp"] == E.get("pilih_amp")), 0)
                     pil_c = a1.selectbox("Customer / jobsite (dari sheet kas jalan)", range(len(ongkos_l) + 1), index=idx_c0, key="kl_pil" + sfx,
                                          format_func=lambda i_: "(isi manual)" if i_ == 0
                                          else f"{ongkos_l[i_ - 1]['customer']} - {ongkos_l[i_ - 1]['amp']} ({ongkos_l[i_ - 1]['jarak_km']} km)")
                     oc_ = ongkos_l[pil_c - 1] if pil_c else None
                     nama_k = a2.text_input("Nama customer (untuk riwayat dan cetak)", E.get("nama", "") if (E and pil_c == idx_c0) else (oc_["customer"] if oc_ else ""), key=f"kl_nama_{pil_c}{sfx}")
+                    lok_bawaan = str(oc_["amp"]).strip().title() if oc_ and oc_.get("amp") else ""
+                    lok_k = a3.text_input("Jobsite (tampil di cetak)", E["lokasi"] if E and pil_c == idx_c0 and E.get("lokasi") else lok_bawaan,
+                                           key=f"kl_lok_{pil_c}{sfx}", help="Otomatis dari jobsite customer yang dipilih; bisa diubah manual.")
                     s1, s2 = st.columns(2)
                     ya_ = next((r_ for r_ in harga_l if r_.get("dipakai", "").strip().upper() == "YA"), None)
                     cab_awal = ya_["stok_cabang"] if ya_ and ya_["stok_cabang"] in cabang_l else ("Cilacap" if "Cilacap" in cabang_l else None)
@@ -3549,11 +3552,9 @@ if tab_kalk is not None:
                     st.caption("Rumus: penjualan = harga include PPN / (1 + PPN); HPP aspal = USD x kurs; angkutan = ongkos rit / muatan + tambahan; "
                                "bunga modal kerja = HPP aspal x bunga per bulan x lama bayar; laba operasi = penjualan - HPP, angkutan & inklaring - biaya lain-lain - overhead.")
                     with st.expander("Cetak lembar kalkulasi (untuk ditandatangani dan dikirim ke pusat)", expanded=bool(ed)):
-                        c1_, c2_, c3_ = st.columns(3)
+                        c1_, c3_ = st.columns(2)
                         ket_k = c1_.text_input("Keterangan", E.get("ket", "JTI-C"), key="kl_ket" + sfx)
-                        lok_bawaan = str(oc_["amp"]).strip().title() if oc_ and oc_.get("amp") else ""
-                        lok_k = c2_.text_input("Jobsite (tampil di bawah nama customer)", E["lokasi"] if E and pil_c == idx_c0 and E.get("lokasi") else lok_bawaan,
-                                               key=f"kl_lok_{pil_c}{sfx}", help="Otomatis dari jobsite customer yang dipilih; bisa diubah manual.")
+
                         try:
                             tgl_awal = date.fromisoformat(E["tanggal_cetak"]) if E.get("tanggal_cetak") else hari_ini()
                         except ValueError:
