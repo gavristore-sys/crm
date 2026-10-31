@@ -43,6 +43,7 @@ import drive_io
 import rencana as rcn
 import ketrencana as ktr
 import kalkulasi as klk
+import kalkulasi_pdf
 import stok_keluar as stk
 import nomor_surat as nsr
 import surat_pdf
@@ -3516,6 +3517,31 @@ if tab_kalk is not None:
                             st.success("Tersimpan di riwayat.")
                         except Exception as e:
                             st.error(f"Gagal menyimpan: {e}")
+
+                    with st.expander("Cetak lembar kalkulasi (untuk ditandatangani dan dikirim ke pusat)"):
+                        c1_, c2_ = st.columns(2)
+                        ket_k = c1_.text_input("Keterangan", "JTI-C", key="kl_ket")
+                        lok_k = c2_.text_input("Lokasi / AMP di kepala tabel", oc_["amp"] if oc_ else "", key=f"kl_lok_{pil_c}")
+                        try:
+                            daftar_ttd = muat_ttd()
+                        except Exception:
+                            daftar_ttd = []
+                        opsi_ttd = [None] + list(daftar_ttd)
+                        fmt_ttd = lambda t_: "(tanpa tanda tangan digital, ditandatangani basah)" if t_ is None else f"{t_['nama']} - {t_['jabatan']}"
+                        g1, g2 = st.columns(2)
+                        nm_m = g1.text_input("Mengetahui - nama", "Ika Fitriana", key="kl_nm_m")
+                        jb_m = g1.text_input("Mengetahui - jabatan", "General Manager", key="kl_jb_m")
+                        ttd_m = g1.selectbox("Tanda tangan digital (mengetahui)", opsi_ttd, format_func=fmt_ttd, key="kl_ttd_m")
+                        nm_d = g2.text_input("Dibuat oleh - nama", pengguna.get("nama") or pengguna["username"], key="kl_nm_d")
+                        jb_d = g2.text_input("Dibuat oleh - jabatan", "Marketing", key="kl_jb_d")
+                        ttd_d = g2.selectbox("Tanda tangan digital (dibuat oleh)", opsi_ttd, format_func=fmt_ttd, key="kl_ttd_d")
+                        pdf_kl = kalkulasi_pdf.buat_pdf({
+                            "keterangan": ket_k, "bulan": bulan_k, "kurs": kurs_k, "usd": usd_k, "customer": nama_k.strip() or "(tanpa nama)",
+                            "lokasi": lok_k, "hs": hs_, "harga_incl": harga_k, "bea_masuk": bea_k, "provisi": prov_k / 100, "bunga": bunga_k / 100,
+                            "tanggal": hari_ini(), "mengetahui": {"nama": nm_m, "jabatan": jb_m, "gambar": gambar_ttd(ttd_m)},
+                            "dibuat": {"nama": nm_d, "jabatan": jb_d, "gambar": gambar_ttd(ttd_d)}})
+                        st.download_button("Unduh PDF kalkulasi", pdf_kl, file_name="Kalkulasi_" + re.sub(r"[^A-Za-z0-9]+", "_", nama_k.strip() or "harga").strip("_")[:40]
+                                           + f"_{hari_ini():%d%m%y}.pdf", mime="application/pdf", key="kl_unduh")
 
                 with tk2:
                     st.markdown("**Stok masuk (sheet harga aspal)**")
