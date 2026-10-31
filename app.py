@@ -3505,7 +3505,7 @@ if tab_kalk is not None:
                                       "provisi_persen": prov_k, "bea_masuk": bea_k, "angkutan_per_ton": round(angk_k), "tonase": tonase_k,
                                       "hpp_aspal": round(hs_["hpp_aspal"]), "laba_kotor": round(hs_["laba_kotor"]), "laba_operasi": round(hs_["laba_operasi"]),
                                       "harga_impas": round(impas), "harga_target": round(hmin), "target_persen": target_k}
-                            klk.simpan_riwayat(sambung_kalk("riwayat"), hari_ini(), nama_k.strip() or "(tanpa nama)", harga_k, hs_["persen_laba_operasi"], isi_kl,
+                            klk.simpan_riwayat(sambung_kalk("riwayat"), hari_ini(), nama_k.strip() or "(tanpa nama)", harga_k, hs_["persen_laba_operasi"] * 100, isi_kl,
                                                pengguna["username"])
                             muat_riwayat_kalk.clear()
                             st.success("Tersimpan di riwayat.")
@@ -3568,7 +3568,7 @@ if tab_kalk is not None:
                             i_ = {}
                         rows_k.append({"Tanggal": r_["tanggal"], "Customer": r_["customer"], "Harga include PPN": i_.get("harga_incl_ppn"),
                                        "Bayar (bulan)": i_.get("bulan_bayar"), "USD": i_.get("usd"), "Kurs": i_.get("kurs"),
-                                       "Laba operasi per ton": i_.get("laba_operasi"), "% laba operasi": float(r_["laba_operasi_persen"] or 0) * 100,
+                                       "Laba operasi per ton": i_.get("laba_operasi"), "% laba operasi": klk.angka(r_.get("laba_operasi_persen")),
                                        "Dibuat oleh": r_["dibuat_oleh"]})
                     st.dataframe(pd.DataFrame(rows_k), hide_index=True, width="stretch",
                                  column_config={"Harga include PPN": st.column_config.NumberColumn(format="Rp %d"),

@@ -248,6 +248,6 @@ def simpan_param(ws, nilai):
 def simpan_riwayat(ws, tgl, customer, harga_incl, persen, isi, oleh):
     ada = baca(ws)
     nomor = max([int(r["id"]) for r in ada if str(r.get("id", "")).isdigit()] + [0]) + 1
-    ws.append_row([nomor, tgl.isoformat(), customer, harga_incl, round(persen, 4), json.dumps(isi, ensure_ascii=False, default=str), oleh,
+    ws.append_row([nomor, tgl.isoformat(), customer, harga_incl, round(persen, 2), json.dumps(isi, ensure_ascii=False, default=str), oleh,
                    sekarang().isoformat(timespec="seconds")], value_input_option="RAW")
     return nomor
