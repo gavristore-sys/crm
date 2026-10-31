@@ -3436,10 +3436,13 @@ if tab_kalk is not None:
                     oc_ = ongkos_l[pil_c - 1] if pil_c else None
                     nama_k = a2.text_input("Nama customer (untuk riwayat)", oc_["customer"] if oc_ else "", key=f"kl_nama_{pil_c}")
                     s1, s2 = st.columns(2)
-                    cab = s1.selectbox("Stok cabang", cabang_l or [""], index=cabang_l.index("Cilacap") if "Cilacap" in cabang_l else 0, key="kl_cab")
+                    ya_ = next((r_ for r_ in harga_l if r_.get("dipakai", "").strip().upper() == "YA"), None)
+                    cab_awal = ya_["stok_cabang"] if ya_ and ya_["stok_cabang"] in cabang_l else ("Cilacap" if "Cilacap" in cabang_l else None)
+                    cab = s1.selectbox("Stok cabang", cabang_l or [""], index=cabang_l.index(cab_awal) if cab_awal else 0, key="kl_cab")
                     hc = [r_ for r_ in harga_l if r_["stok_cabang"] == cab] or harga_l
-                    pil_h = s2.selectbox("Stok masuk yang dipakai (terbaru di atas)", range(len(hc)), key=f"kl_stok_{cab}",
-                                         format_func=lambda i_: f"{hc[i_]['tgl_masuk']} - {hc[i_]['usd']:g} USD x {fm_(hc[i_]['kurs'])} - {hc[i_]['keterangan']}")
+                    idx_ya = next((i_ for i_, r_ in enumerate(hc) if r_.get("dipakai", "").strip().upper() == "YA"), 0)
+                    pil_h = s2.selectbox("Stok masuk yang dipakai (baris bertanda YA di sheet)", range(len(hc)), index=idx_ya, key=f"kl_stok_{cab}",
+                                         format_func=lambda i_: ("[DIPAKAI] " if hc[i_].get("dipakai", "").strip().upper() == "YA" else "") + f"{hc[i_]['tgl_masuk']} - {hc[i_]['usd']:g} USD x {fm_(hc[i_]['kurs'])} - {hc[i_]['keterangan']}")
                     hsel = hc[pil_h] if hc else {"usd": 0.0, "kurs": 0.0, "tgl_masuk": ""}
                     n1, n2, n3 = st.columns(3)
                     usd_k = n1.number_input("USD per ton", min_value=0.0, value=float(hsel["usd"]), step=0.5, format="%.2f", key=f"kl_usd_{cab}_{hsel['tgl_masuk']}")
@@ -3512,7 +3515,7 @@ if tab_kalk is not None:
                 with tk2:
                     st.markdown("**Stok masuk (sheet harga aspal)**")
                     st.dataframe(pd.DataFrame([{"Tanggal masuk": r_["tgl_masuk"], "USD per ton": r_["usd"], "Kurs": r_["kurs"],
-                                                "Harga rupiah per ton": r_["usd"] * r_["kurs"], "Stok cabang": r_["stok_cabang"], "Keterangan": r_["keterangan"]}
+                                                "Harga rupiah per ton": r_["usd"] * r_["kurs"], "Dipakai": r_.get("dipakai", ""), "Stok cabang": r_["stok_cabang"], "Keterangan": r_["keterangan"]}
                                                for r_ in harga_l]), hide_index=True, width="stretch",
                                  column_config={"Kurs": st.column_config.NumberColumn(format="%d"),
                                                 "Harga rupiah per ton": st.column_config.NumberColumn(format="Rp %d")})
