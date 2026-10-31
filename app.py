@@ -278,6 +278,27 @@ def sambung_pen(jenis):
 
 
 @st.cache_resource
+def klk_pdf_dari_isi(isi, hs=None, P=None):
+    """PDF lembar kalkulasi dari isi riwayat (hs dihitung ulang dengan parameter yang tersimpan bila tidak diberikan)."""
+    if hs is None:
+        Pk = {**(P or {}), **{k_: float(v_) for k_, v_ in (isi.get("param") or {}).items()}}
+        hs = klk.hitung(float(isi.get("harga_incl_ppn") or 0), float(isi.get("usd") or 0), float(isi.get("kurs") or 0), float(isi.get("bulan_bayar") or 0),
+                        float(isi.get("angk", isi.get("angkutan_per_ton") or 0) or 0), Pk, float(isi.get("provisi_persen") or 0) / 100,
+                        float(isi.get("bea_masuk") or 0))
+    try:
+        tg = date.fromisoformat(isi["tanggal_cetak"]) if isi.get("tanggal_cetak") else hari_ini()
+    except ValueError:
+        tg = hari_ini()
+    ttd = {str(t_["id"]): t_ for t_ in (muat_ttd() or [])}
+    return kalkulasi_pdf.buat_pdf({
+        "keterangan": isi.get("ket", "JTI-C"), "bulan": float(isi.get("bulan_bayar") or 0), "kurs": float(isi.get("kurs") or 0), "usd": float(isi.get("usd") or 0),
+        "customer": isi.get("nama") or "(tanpa nama)", "lokasi": isi.get("lokasi", ""), "hs": hs, "harga_incl": float(isi.get("harga_incl_ppn") or 0),
+        "bea_masuk": float(isi.get("bea_masuk") or 0), "provisi": float(isi.get("provisi_persen") or 0) / 100,
+        "bunga": float(isi.get("bunga_persen") or 0) / 100, "tanggal": tg,
+        "mengetahui": {"nama": isi.get("m_nama", ""), "jabatan": isi.get("m_jabatan", ""), "gambar": gambar_ttd(ttd.get(str(isi.get("m_ttd", ""))))},
+        "dibuat": {"nama": isi.get("d_nama", ""), "jabatan": isi.get("d_jabatan", ""), "gambar": gambar_ttd(ttd.get(str(isi.get("d_ttd", ""))))}})
+
+
 @st.cache_data(ttl=300, show_spinner="Membaca sheet kalkulasi...")
 def muat_sumber_kalk(file_id):
     return klk.baca_sumber(sesi_drive(), file_id)
@@ -3423,6 +3444,15 @@ if tab_kalk is not None:
                 fm_ = lambda v_: f"{int(round(v_)):,}".replace(",", ".")
 
                 with tk1:
+                    ed = st.session_state.get("kl_edit")
+                    E = ed["isi"] if ed else {}
+                    sfx = f"_e{ed['id']}" if ed else ""
+                    if ed:
+                        be1, be2 = st.columns([5, 1])
+                        be1.warning(f"Mengubah kalkulasi #{ed['id']} ({ed['customer']}). Simpan perubahan di bagian bawah.")
+                        if be2.button("Batal ubah", key="kl_batal_ubah"):
+                            st.session_state.pop("kl_edit", None)
+                            st.rerun()
                     kb1, kb2 = st.columns([5, 1])
                     kb1.caption("USD dan kurs dari sheet 'harga aspal' (stok masuk dari kantor pusat, pembelian Pertamina); biaya per ton dari sheet 'biaya'; "
                                 "ongkos angkut dari sheet 'kasjalanbaru'. Semuanya dibaca langsung dari Google Sheet (tersimpan sementara 5 menit).")
@@ -3431,42 +3461,45 @@ if tab_kalk is not None:
                         st.rerun()
                     cabang_l = sorted({r_["stok_cabang"] for r_ in harga_l if r_["stok_cabang"]})
                     a1, a2 = st.columns(2)
-                    pil_c = a1.selectbox("Customer / jobsite (dari sheet kas jalan)", range(len(ongkos_l) + 1), key="kl_pil",
+                    idx_c0 = next((i_ + 1 for i_, o_ in enumerate(ongkos_l) if E and o_["customer"] == E.get("pilih_customer") and o_["amp"] == E.get("pilih_amp")), 0)
+                    pil_c = a1.selectbox("Customer / jobsite (dari sheet kas jalan)", range(len(ongkos_l) + 1), index=idx_c0, key="kl_pil" + sfx,
                                          format_func=lambda i_: "(isi manual)" if i_ == 0
                                          else f"{ongkos_l[i_ - 1]['customer']} - {ongkos_l[i_ - 1]['amp']} ({ongkos_l[i_ - 1]['jarak_km']} km)")
                     oc_ = ongkos_l[pil_c - 1] if pil_c else None
-                    nama_k = a2.text_input("Nama customer (untuk riwayat)", oc_["customer"] if oc_ else "", key=f"kl_nama_{pil_c}")
+                    nama_k = a2.text_input("Nama customer (untuk riwayat dan cetak)", E.get("nama", "") if (E and pil_c == idx_c0) else (oc_["customer"] if oc_ else ""), key=f"kl_nama_{pil_c}{sfx}")
                     s1, s2 = st.columns(2)
                     ya_ = next((r_ for r_ in harga_l if r_.get("dipakai", "").strip().upper() == "YA"), None)
                     cab_awal = ya_["stok_cabang"] if ya_ and ya_["stok_cabang"] in cabang_l else ("Cilacap" if "Cilacap" in cabang_l else None)
-                    cab = s1.selectbox("Stok cabang", cabang_l or [""], index=cabang_l.index(cab_awal) if cab_awal else 0, key="kl_cab")
+                    cab = s1.selectbox("Stok cabang", cabang_l or [""], index=cabang_l.index(E["cab"]) if E.get("cab") in cabang_l else (cabang_l.index(cab_awal) if cab_awal else 0), key="kl_cab" + sfx)
                     hc = [r_ for r_ in harga_l if r_["stok_cabang"] == cab] or harga_l
                     idx_ya = next((i_ for i_, r_ in enumerate(hc) if r_.get("dipakai", "").strip().upper() == "YA"), 0)
-                    pil_h = s2.selectbox("Stok masuk yang dipakai (baris bertanda YA di sheet)", range(len(hc)), index=idx_ya, key=f"kl_stok_{cab}",
+                    if E and cab == E.get("cab"):
+                        idx_ya = next((i_ for i_, r_ in enumerate(hc) if str(r_["tgl_masuk"]) == str(E.get("stok_tgl"))), idx_ya)
+                    pil_h = s2.selectbox("Stok masuk yang dipakai (baris bertanda YA di sheet)", range(len(hc)), index=idx_ya, key=f"kl_stok_{cab}{sfx}",
                                          format_func=lambda i_: ("[DIPAKAI] " if hc[i_].get("dipakai", "").strip().upper() == "YA" else "") + f"{hc[i_]['tgl_masuk']} - {hc[i_]['usd']:g} USD x {fm_(hc[i_]['kurs'])} - {hc[i_]['keterangan']}")
                     hsel = hc[pil_h] if hc else {"usd": 0.0, "kurs": 0.0, "tgl_masuk": ""}
                     n1, n2, n3 = st.columns(3)
-                    usd_k = n1.number_input("USD per ton", min_value=0.0, value=float(hsel["usd"]), step=0.5, format="%.2f", key=f"kl_usd_{cab}_{hsel['tgl_masuk']}")
-                    kurs_k = n2.number_input("Kurs (Rp per USD)", min_value=0.0, value=float(hsel["kurs"]), step=1.0, format="%.0f", key=f"kl_kurs_{cab}_{hsel['tgl_masuk']}")
+                    usd_k = n1.number_input("USD per ton", min_value=0.0, value=float(E["usd"]) if E and "usd" in E and cab == E.get("cab") and str(hsel["tgl_masuk"]) == str(E.get("stok_tgl")) else float(hsel["usd"]), step=0.5, format="%.2f", key=f"kl_usd_{cab}_{hsel['tgl_masuk']}{sfx}")
+                    kurs_k = n2.number_input("Kurs (Rp per USD)", min_value=0.0, value=float(E["kurs"]) if E and "kurs" in E and cab == E.get("cab") and str(hsel["tgl_masuk"]) == str(E.get("stok_tgl")) else float(hsel["kurs"]), step=1.0, format="%.0f", key=f"kl_kurs_{cab}_{hsel['tgl_masuk']}{sfx}")
                     n3.metric("HPP aspal per ton", "Rp " + fm_(usd_k * kurs_k))
                     m1_, m2_, m3_ = st.columns(3)
-                    harga_k = m1_.number_input("Harga jual per ton, include PPN (Rp)", min_value=0, value=17500000, step=50000, key="kl_harga")
-                    bulan_k = m2_.number_input("Lama pembayaran (bulan, 0 = tunai)", min_value=0.0, max_value=12.0, value=0.0, step=0.5, key="kl_bulan")
-                    tonase_k = m3_.number_input("Tonase muatan (kg) - menentukan kas jalan", min_value=0.0, value=0.0, step=500.0, format="%.0f", key="kl_tonase")
+                    harga_k = m1_.number_input("Harga jual per ton, include PPN (Rp)", min_value=0, value=int(E.get("harga_incl_ppn", 17500000)), step=50000, key="kl_harga" + sfx)
+                    bulan_k = m2_.number_input("Lama pembayaran (bulan, 0 = tunai)", min_value=0.0, max_value=12.0, value=float(E.get("bulan_bayar", 0.0)), step=0.5, key="kl_bulan" + sfx)
+                    tonase_k = m3_.number_input("Tonase muatan (kg) - menentukan kas jalan", min_value=0.0, value=float(E.get("tonase", 0.0)), step=500.0, format="%.0f", key="kl_tonase" + sfx)
                     o1, o2, o3, o4 = st.columns(4)
                     band_oto = "rit_1516" if tonase_k <= 16500 else ("rit_1718" if tonase_k <= 18500 else "rit_1920")
                     band_l = list(klk.BAND_LABEL)
                     band_k = o1.selectbox("Kas jalan (otomatis dari tonase)" if tonase_k else "Muatan per rit", band_l,
-                                          format_func=lambda k_: klk.BAND_LABEL[k_], index=band_l.index(band_oto) if tonase_k else 1,
-                                          key=f"kl_band_{band_oto if tonase_k else 'm'}")
+                                          format_func=lambda k_: klk.BAND_LABEL[k_], index=band_l.index(band_oto) if tonase_k else band_l.index(E.get("band_key", "rit_1718")),
+                                          key=f"kl_band_{band_oto if tonase_k else 'm'}{sfx}")
                     rit_awal = float(oc_[band_k]) if oc_ and oc_[band_k] != "" else 0.0
-                    rit_k = o2.number_input("Ongkos angkut per rit (Rp)", min_value=0.0, value=rit_awal, step=1000.0, format="%.0f", key=f"kl_rit_{pil_c}_{band_k}")
-                    muatan_k = o3.number_input("Pembagi muatan (ton)", min_value=1.0, value=float(P["muatan_ton"]), step=1.0, key="kl_muatan")
-                    tambah_k = o4.number_input("Tambahan angkutan per ton (Rp)", min_value=0.0, value=float(P["tambahan_angkut"]), step=5000.0, format="%.0f", key="kl_tambah")
+                    rit_k = o2.number_input("Ongkos angkut per rit (Rp)", min_value=0.0, value=float(E["ongkos_rit"]) if E and "ongkos_rit" in E and band_k == E.get("band_key") and pil_c == idx_c0 else rit_awal, step=1000.0, format="%.0f", key=f"kl_rit_{pil_c}_{band_k}{sfx}")
+                    muatan_k = o3.number_input("Pembagi muatan (ton)", min_value=1.0, value=float(E.get("muatan", P["muatan_ton"])), step=1.0, key="kl_muatan")
+                    tambah_k = o4.number_input("Tambahan angkutan per ton (Rp)", min_value=0.0, value=float(E.get("tambahan", P["tambahan_angkut"])), step=5000.0, format="%.0f", key="kl_tambah" + sfx)
                     q1, q2, q3 = st.columns(3)
-                    bunga_k = q1.number_input("Bunga modal kerja per bulan (%)", min_value=0.0, value=float(P["bunga_bulanan"]) * 100, step=0.05, format="%.2f", key="kl_bunga")
-                    prov_k = q2.number_input("Provisi bank (% dari HPP aspal)", min_value=0.0, value=0.0, step=0.05, format="%.2f", key="kl_prov")
-                    bea_k = q3.number_input("Bea masuk per ton (Rp)", min_value=0.0, value=0.0, step=1000.0, format="%.0f", key="kl_bea")
+                    bunga_k = q1.number_input("Bunga modal kerja per bulan (%)", min_value=0.0, value=float(E.get("bunga_persen", float(P["bunga_bulanan"]) * 100)), step=0.05, format="%.2f", key="kl_bunga" + sfx)
+                    prov_k = q2.number_input("Provisi bank (% dari HPP aspal)", min_value=0.0, value=float(E.get("provisi_persen", 0.0)), step=0.05, format="%.2f", key="kl_prov" + sfx)
+                    bea_k = q3.number_input("Bea masuk per ton (Rp)", min_value=0.0, value=float(E.get("bea_masuk", 0.0)), step=1000.0, format="%.0f", key="kl_bea" + sfx)
                     Pk = {**P, "bunga_bulanan": bunga_k / 100, "muatan_ton": muatan_k, "tambahan_angkut": tambah_k}
                     angk_k = rit_k / muatan_k + tambah_k if rit_k else 0.0
                     if oc_ is None and not rit_k:
@@ -3478,7 +3511,7 @@ if tab_kalk is not None:
                     r2.metric("Laba operasi per ton", "Rp " + fm_(hs_["laba_operasi"]), f"{hs_['persen_laba_operasi']:.2%}" if hs_["penjualan"] else None)
                     impas = klk.harga_minimum(0.0, usd_k, kurs_k, bulan_k, angk_k, Pk, prov_k / 100, bea_k)
                     r3.metric("Harga impas (include PPN)", "Rp " + fm_(impas))
-                    target_k = r4.number_input("Target laba operasi (%)", min_value=0.0, max_value=90.0, value=10.0, step=0.5, key="kl_target")
+                    target_k = r4.number_input("Target laba operasi (%)", min_value=0.0, max_value=90.0, value=float(E.get("target_persen", 10.0)), step=0.5, key="kl_target" + sfx)
                     hmin = klk.harga_minimum(target_k / 100, usd_k, kurs_k, bulan_k, angk_k, Pk, prov_k / 100, bea_k)
                     st.success(f"Agar laba operasi {target_k:g}%, harga jual include PPN minimal **Rp {fm_(hmin)}** per ton.")
                     if hs_["laba_operasi"] < 0:
@@ -3504,44 +3537,65 @@ if tab_kalk is not None:
                                                 "Harga impas (include PPN)": st.column_config.NumberColumn(format="Rp %d")})
                     st.caption("Rumus: penjualan = harga include PPN / (1 + PPN); HPP aspal = USD x kurs; angkutan = ongkos rit / muatan + tambahan; "
                                "bunga modal kerja = HPP aspal x bunga per bulan x lama bayar; laba operasi = penjualan - HPP, angkutan & inklaring - biaya lain-lain - overhead.")
-                    if st.button("Simpan ke riwayat", key="kl_simpan", disabled=not bisa_input):
+                    with st.expander("Cetak lembar kalkulasi (untuk ditandatangani dan dikirim ke pusat)", expanded=bool(ed)):
+                        c1_, c2_, c3_ = st.columns(3)
+                        ket_k = c1_.text_input("Keterangan", E.get("ket", "JTI-C"), key="kl_ket" + sfx)
+                        lok_k = c2_.text_input("Lokasi / AMP di kepala tabel", E.get("lokasi", oc_["amp"] if oc_ else ""), key=f"kl_lok_{pil_c}{sfx}")
                         try:
-                            isi_kl = {"usd": usd_k, "kurs": kurs_k, "stok": f"{cab} {hsel['tgl_masuk']}", "harga_incl_ppn": harga_k, "bulan_bayar": bulan_k,
-                                      "ongkos_rit": rit_k, "muatan": muatan_k, "tambahan": tambah_k, "band": klk.BAND_LABEL[band_k], "bunga_persen": bunga_k,
-                                      "provisi_persen": prov_k, "bea_masuk": bea_k, "angkutan_per_ton": round(angk_k), "tonase": tonase_k,
-                                      "hpp_aspal": round(hs_["hpp_aspal"]), "laba_kotor": round(hs_["laba_kotor"]), "laba_operasi": round(hs_["laba_operasi"]),
-                                      "harga_impas": round(impas), "harga_target": round(hmin), "target_persen": target_k}
-                            klk.simpan_riwayat(sambung_kalk("riwayat"), hari_ini(), nama_k.strip() or "(tanpa nama)", harga_k, hs_["persen_laba_operasi"] * 100, isi_kl,
-                                               pengguna["username"])
-                            muat_riwayat_kalk.clear()
-                            st.success("Tersimpan di riwayat.")
-                        except Exception as e:
-                            st.error(f"Gagal menyimpan: {e}")
-
-                    with st.expander("Cetak lembar kalkulasi (untuk ditandatangani dan dikirim ke pusat)"):
-                        c1_, c2_ = st.columns(2)
-                        ket_k = c1_.text_input("Keterangan", "JTI-C", key="kl_ket")
-                        lok_k = c2_.text_input("Lokasi / AMP di kepala tabel", oc_["amp"] if oc_ else "", key=f"kl_lok_{pil_c}")
+                            tgl_awal = date.fromisoformat(E["tanggal_cetak"]) if E.get("tanggal_cetak") else hari_ini()
+                        except ValueError:
+                            tgl_awal = hari_ini()
+                        tgl_cetak = c3_.date_input("Tanggal cetak", tgl_awal, key="kl_tgl_cetak" + sfx)
                         try:
                             daftar_ttd = muat_ttd()
                         except Exception:
                             daftar_ttd = []
                         opsi_ttd = [None] + list(daftar_ttd)
                         fmt_ttd = lambda t_: "(tanpa tanda tangan digital, ditandatangani basah)" if t_ is None else f"{t_['nama']} - {t_['jabatan']}"
+                        idx_ttd = lambda kid_: next((i_ for i_, t_ in enumerate(opsi_ttd) if t_ is not None and str(t_["id"]) == str(kid_)), 0)
                         g1, g2 = st.columns(2)
-                        nm_m = g1.text_input("Mengetahui - nama", "Ika Fitriana", key="kl_nm_m")
-                        jb_m = g1.text_input("Mengetahui - jabatan", "General Manager", key="kl_jb_m")
-                        ttd_m = g1.selectbox("Tanda tangan digital (mengetahui)", opsi_ttd, format_func=fmt_ttd, key="kl_ttd_m")
-                        nm_d = g2.text_input("Dibuat oleh - nama", pengguna.get("nama") or pengguna["username"], key="kl_nm_d")
-                        jb_d = g2.text_input("Dibuat oleh - jabatan", "Marketing", key="kl_jb_d")
-                        ttd_d = g2.selectbox("Tanda tangan digital (dibuat oleh)", opsi_ttd, format_func=fmt_ttd, key="kl_ttd_d")
-                        pdf_kl = kalkulasi_pdf.buat_pdf({
-                            "keterangan": ket_k, "bulan": bulan_k, "kurs": kurs_k, "usd": usd_k, "customer": nama_k.strip() or "(tanpa nama)",
-                            "lokasi": lok_k, "hs": hs_, "harga_incl": harga_k, "bea_masuk": bea_k, "provisi": prov_k / 100, "bunga": bunga_k / 100,
-                            "tanggal": hari_ini(), "mengetahui": {"nama": nm_m, "jabatan": jb_m, "gambar": gambar_ttd(ttd_m)},
-                            "dibuat": {"nama": nm_d, "jabatan": jb_d, "gambar": gambar_ttd(ttd_d)}})
-                        st.download_button("Unduh PDF kalkulasi", pdf_kl, file_name="Kalkulasi_" + re.sub(r"[^A-Za-z0-9]+", "_", nama_k.strip() or "harga").strip("_")[:40]
-                                           + f"_{hari_ini():%d%m%y}.pdf", mime="application/pdf", key="kl_unduh")
+                        nm_m = g1.text_input("Mengetahui - nama", E.get("m_nama", "Ika Fitriana"), key="kl_nm_m" + sfx)
+                        jb_m = g1.text_input("Mengetahui - jabatan", E.get("m_jabatan", "General Manager"), key="kl_jb_m" + sfx)
+                        ttd_m = g1.selectbox("Tanda tangan digital (mengetahui)", opsi_ttd, index=idx_ttd(E.get("m_ttd")), format_func=fmt_ttd, key="kl_ttd_m" + sfx)
+                        nm_d = g2.text_input("Dibuat oleh - nama", E.get("d_nama", pengguna.get("nama") or pengguna["username"]), key="kl_nm_d" + sfx)
+                        jb_d = g2.text_input("Dibuat oleh - jabatan", E.get("d_jabatan", "Marketing"), key="kl_jb_d" + sfx)
+                        ttd_d = g2.selectbox("Tanda tangan digital (dibuat oleh)", opsi_ttd, index=idx_ttd(E.get("d_ttd")), format_func=fmt_ttd, key="kl_ttd_d" + sfx)
+
+                    isi_kl = {"nama": nama_k.strip(), "pilih_customer": oc_["customer"] if oc_ else "", "pilih_amp": oc_["amp"] if oc_ else "",
+                              "cab": cab, "stok_tgl": str(hsel["tgl_masuk"]), "usd": usd_k, "kurs": kurs_k, "stok": f"{cab} {hsel['tgl_masuk']}",
+                              "harga_incl_ppn": harga_k, "bulan_bayar": bulan_k, "ongkos_rit": rit_k, "muatan": muatan_k, "tambahan": tambah_k,
+                              "band": klk.BAND_LABEL[band_k], "band_key": band_k, "bunga_persen": bunga_k, "provisi_persen": prov_k, "bea_masuk": bea_k,
+                              "angkutan_per_ton": round(angk_k), "angk": angk_k, "tonase": tonase_k, "param": {k_: float(v_) for k_, v_ in Pk.items()},
+                              "hpp_aspal": round(hs_["hpp_aspal"]), "laba_kotor": round(hs_["laba_kotor"]), "laba_operasi": round(hs_["laba_operasi"]),
+                              "harga_impas": round(impas), "harga_target": round(hmin), "target_persen": target_k,
+                              "ket": ket_k, "lokasi": lok_k, "tanggal_cetak": tgl_cetak.isoformat(),
+                              "m_nama": nm_m, "m_jabatan": jb_m, "m_ttd": str(ttd_m["id"]) if ttd_m else "",
+                              "d_nama": nm_d, "d_jabatan": jb_d, "d_ttd": str(ttd_d["id"]) if ttd_d else ""}
+                    nama_riw = nama_k.strip() or "(tanpa nama)"
+                    tgl_riw = date.fromisoformat(ed["tanggal"]) if ed and ed.get("tanggal") else hari_ini()
+
+                    def _simpan_kl(isi_, nama_, harga_, persen_, edit_id_, tgl_):
+                        try:
+                            nomor_ = klk.simpan_atau_ubah(sambung_kalk("riwayat"), edit_id_, tgl_, nama_, harga_, persen_, isi_, pengguna["username"],
+                                                          sekarang().strftime("%Y-%m-%d %H:%M"))
+                            muat_riwayat_kalk.clear()
+                            st.session_state["kl_info"] = ("ok", f"Tersimpan di riwayat (#{nomor_})." if not edit_id_ else f"Perubahan kalkulasi #{nomor_} disimpan.")
+                            if edit_id_:
+                                st.session_state.pop("kl_edit", None)
+                        except Exception as e_:
+                            st.session_state["kl_info"] = ("err", f"Gagal menyimpan: {e_}")
+
+                    argumen = (isi_kl, nama_riw, harga_k, hs_["persen_laba_operasi"] * 100, ed["id"] if ed else None, tgl_riw)
+                    pdf_kl = klk_pdf_dari_isi(isi_kl, hs_)
+                    nama_pdf = "Kalkulasi_" + re.sub(r"[^A-Za-z0-9]+", "_", nama_riw).strip("_")[:40] + f"_{tgl_cetak:%d%m%y}.pdf"
+                    t1_, t2_ = st.columns(2)
+                    t1_.button("Simpan perubahan" if ed else "Simpan ke riwayat", key="kl_simpan" + sfx, disabled=not bisa_input,
+                               on_click=_simpan_kl, args=argumen, type="primary" if ed else "secondary")
+                    t2_.download_button("Unduh PDF dan simpan ke riwayat", pdf_kl, file_name=nama_pdf, mime="application/pdf", key="kl_unduh" + sfx,
+                                        on_click=_simpan_kl if bisa_input else "ignore", args=argumen if bisa_input else None)
+                    if "kl_info" in st.session_state:
+                        jenis_, pesan_ = st.session_state.pop("kl_info")
+                        (st.success if jenis_ == "ok" else st.error)(pesan_)
 
                 with tk2:
                     st.markdown("**Stok masuk (sheet harga aspal)**")
@@ -3588,24 +3642,49 @@ if tab_kalk is not None:
                 except Exception as e:
                     riw_k = []
                     st.warning(f"Riwayat tidak bisa dibaca: {e}")
+                if "kl_info" in st.session_state:
+                    jenis_, pesan_ = st.session_state.pop("kl_info")
+                    (st.success if jenis_ == "ok" else st.error)(pesan_)
                 if not riw_k:
                     st.caption("Belum ada kalkulasi yang disimpan.")
                 else:
+                    urut_k = sorted(riw_k, key=lambda x_: str(x_.get("dibuat_pada", "")), reverse=True)
+                    isi_map = {}
                     rows_k = []
-                    for r_ in sorted(riw_k, key=lambda x_: str(x_.get("dibuat_pada", "")), reverse=True):
+                    for r_ in urut_k:
                         try:
                             i_ = json.loads(r_["isi"])
                         except ValueError:
                             i_ = {}
-                        rows_k.append({"Tanggal": r_["tanggal"], "Customer": r_["customer"], "Harga include PPN": i_.get("harga_incl_ppn"),
+                        isi_map[str(r_["id"])] = i_
+                        rows_k.append({"No": r_["id"], "Tanggal": r_["tanggal"], "Customer": r_["customer"], "Harga include PPN": i_.get("harga_incl_ppn"),
                                        "Bayar (bulan)": i_.get("bulan_bayar"), "USD": i_.get("usd"), "Kurs": i_.get("kurs"),
                                        "Laba operasi per ton": i_.get("laba_operasi"), "% laba operasi": klk.angka(r_.get("laba_operasi_persen")),
-                                       "Dibuat oleh": r_["dibuat_oleh"]})
+                                       "Dibuat oleh": r_["dibuat_oleh"], "Diubah": i_.get("diubah_pada", "")})
                     st.dataframe(pd.DataFrame(rows_k), hide_index=True, width="stretch",
                                  column_config={"Harga include PPN": st.column_config.NumberColumn(format="Rp %d"),
                                                 "Kurs": st.column_config.NumberColumn(format="%d"),
                                                 "Laba operasi per ton": st.column_config.NumberColumn(format="Rp %d"),
                                                 "% laba operasi": st.column_config.NumberColumn(format="%.2f%%")})
+                    pilih_r = st.selectbox("Pilih kalkulasi", urut_k, key="kl_riw_pil",
+                                           format_func=lambda r_: f"#{r_['id']} - {r_['tanggal']} - {r_['customer']}")
+                    isi_p = isi_map.get(str(pilih_r["id"]), {})
+                    b1_, b2_ = st.columns(2)
+                    try:
+                        param_p = klk.param_dict(muat_param_kalk(), {})
+                        b1_.download_button("Unduh PDF kalkulasi ini", klk_pdf_dari_isi(isi_p, None, param_p),
+                                            file_name="Kalkulasi_" + re.sub(r"[^A-Za-z0-9]+", "_", str(pilih_r["customer"])).strip("_")[:40] + f"_{pilih_r['tanggal']}.pdf",
+                                            mime="application/pdf", key="kl_riw_unduh")
+                    except Exception as e:
+                        b1_.error(f"PDF tidak bisa dibuat: {e}")
+
+                    def _mulai_ubah_kl(r_, i_):
+                        st.session_state["kl_edit"] = {"id": str(r_["id"]), "isi": i_, "customer": r_["customer"], "tanggal": str(r_["tanggal"])}
+
+                    b2_.button("Ubah kalkulasi ini", key="kl_riw_ubah", disabled=not bisa_input, on_click=_mulai_ubah_kl, args=(pilih_r, isi_p))
+                    if st.session_state.get("kl_edit"):
+                        st.info("Kalkulasi dimuat. Buka tab Kalkulasi untuk mengubah dan menyimpan.")
+
 
 if tab_pipeline is not None:
     with tab_pipeline:

@@ -251,3 +251,32 @@ def simpan_riwayat(ws, tgl, customer, harga_incl, persen, isi, oleh):
     ws.append_row([nomor, tgl.isoformat(), customer, harga_incl, round(persen, 2), json.dumps(isi, ensure_ascii=False, default=str), oleh,
                    sekarang().isoformat(timespec="seconds")], value_input_option="RAW")
     return nomor
+
+
+def ubah_riwayat(ws, nomor, customer, harga_incl, persen, isi, oleh, waktu):
+    """Perbarui satu baris riwayat (tanggal & pembuat asli tetap)."""
+    semua = ws.get_all_values()
+    for i, r in enumerate(semua[1:], start=2):
+        if str(r[0]).strip() == str(nomor):
+            isi = {**isi, "diubah_oleh": oleh, "diubah_pada": waktu}
+            ws.update(range_name=f"C{i}:F{i}", values=[[customer, harga_incl, round(persen, 2), json.dumps(isi, ensure_ascii=False, default=str)]],
+                      value_input_option="RAW")
+            return True
+    return False
+
+
+def simpan_atau_ubah(ws, edit_id, tgl, customer, harga_incl, persen, isi, oleh, waktu):
+    """Mode ubah: perbarui baris itu. Baru: simpan; bila isinya persis sama dengan yang sudah ada, tidak dibuat ganda."""
+    if edit_id:
+        if ubah_riwayat(ws, edit_id, customer, harga_incl, persen, isi, oleh, waktu):
+            return edit_id
+        raise ValueError("Baris riwayat tidak ditemukan (mungkin sudah dihapus dari sheet).")
+    kini = json.dumps(isi, ensure_ascii=False, default=str, sort_keys=True)
+    for r in baca(ws):
+        try:
+            lama = {a: b for a, b in json.loads(r["isi"]).items() if a not in ("diubah_oleh", "diubah_pada")}
+        except ValueError:
+            continue
+        if str(r.get("customer")) == customer and json.dumps(lama, ensure_ascii=False, default=str, sort_keys=True) == kini:
+            return r["id"]
+    return simpan_riwayat(ws, tgl, customer, harga_incl, persen, isi, oleh)
