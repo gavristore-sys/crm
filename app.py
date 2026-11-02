@@ -68,38 +68,39 @@ STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
 st.set_page_config(page_title="CRM Pelanggan", layout="wide")
 
 st.markdown("""<style>
-:root { --merah: #E42328; --hitam: #221E20; }
+/* Warna netral (translusen) supaya terbaca di tema terang maupun gelap; aksen merah Jaya Trade */
+:root { --merah: #E42328; }
 .block-container { padding-top: 2.2rem; max-width: 1400px; }
-h1, h2, h3 { color: var(--hitam); letter-spacing: -0.01em; }
+h1, h2, h3 { letter-spacing: -0.01em; }
 h2 { border-bottom: 3px solid var(--merah); padding-bottom: .25rem; display: inline-block; }
-/* kartu angka */
-div[data-testid="stMetric"] { background: #fff; border: 1px solid #ece7e7; border-left: 5px solid var(--merah);
-    border-radius: 10px; padding: .7rem 1rem; box-shadow: 0 1px 4px rgba(34,30,32,.08); }
-div[data-testid="stMetricLabel"] p { color: #6b6466; font-size: .82rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
-div[data-testid="stMetricValue"] { color: var(--hitam); font-weight: 700; }
-/* tab */
+div[data-testid="stMetric"] { background: rgba(128,128,128,.10); border: 1px solid rgba(128,128,128,.25); border-left: 5px solid var(--merah);
+    border-radius: 10px; padding: .7rem 1rem; }
+div[data-testid="stMetricLabel"] p { opacity: .75; font-size: .82rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+div[data-testid="stMetricValue"] { font-weight: 700; }
 button[data-baseweb="tab"] { font-weight: 600; }
 button[data-baseweb="tab"][aria-selected="true"] { color: var(--merah); }
 div[data-baseweb="tab-highlight"] { background-color: var(--merah) !important; }
-/* tombol */
 div.stButton > button, div.stDownloadButton > button, div[data-testid="stFormSubmitButton"] > button { border-radius: 8px; font-weight: 600; }
 div.stButton > button[kind="primary"], div[data-testid="stFormSubmitButton"] > button[kind="primary"],
 div.stDownloadButton > button[kind="primary"] { background: var(--merah); border-color: var(--merah); color: #fff; }
-/* kotak lipat dan form */
-div[data-testid="stExpander"] { border: 1px solid #ece7e7; border-radius: 10px; background: #fff; }
-div[data-testid="stForm"] { border: 1px solid #ece7e7; border-radius: 10px; background: #fcfbfb; }
-/* sidebar */
-section[data-testid="stSidebar"] { border-right: 4px solid var(--merah); background: #F5F2F2 !important; }
-section[data-testid="stSidebar"], section[data-testid="stSidebar"] p, section[data-testid="stSidebar"] span,
-section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] summary { color: #221E20; }
-section[data-testid="stSidebar"] div[data-testid="stExpander"] { background: #fff; border-color: #e3dcdc; }
-section[data-testid="stSidebar"] div.stButton > button { background: #fff; color: #221E20; border: 1px solid #cfc7c7; }
+div[data-testid="stExpander"] { border: 1px solid rgba(128,128,128,.30); border-radius: 10px; }
+div[data-testid="stForm"] { border: 1px solid rgba(128,128,128,.30); border-radius: 10px; }
+section[data-testid="stSidebar"] { border-right: 4px solid var(--merah); }
 @media (max-width: 640px) { .block-container { padding-left: .8rem; padding-right: .8rem; } }
 </style>""", unsafe_allow_html=True)
 
 
 def rp(x):
     return "Rp " + f"{int(x):,}".replace(",", ".")
+
+
+def rp_ringkas(x):
+    """Rupiah singkat untuk kartu angka sempit: Rp 12,3 miliar / Rp 1,2 triliun."""
+    x = float(x)
+    for batas, satuan in ((1e12, "triliun"), (1e9, "miliar"), (1e6, "juta")):
+        if abs(x) >= batas:
+            return f"Rp {x / batas:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + f" {satuan}"
+    return rp(x)
 
 
 _dataframe_asli = st.dataframe
@@ -777,7 +778,7 @@ if "Pelanggan" in menu_ok or "Grup" in menu_ok:
     a.metric("Customer", len(cust))
     b.metric("Jobsite / cabang", len(df))
     c.metric("Grup", len(grup))
-    d.metric("Total plafon", rp(cust["plafon"].sum()))
+    d.metric("Total plafon", rp_ringkas(cust["plafon"].sum()), help=rp(cust["plafon"].sum()))
 
 # ---------------- Keluhan & buku kontak PIC (dipakai di halaman detail pelanggan dan tab Keluhan) ----------------
 def _norm_teks(x):
@@ -1658,9 +1659,8 @@ with menu_slot:
         option_menu = None
     if option_menu is not None:
         pilih_menu = option_menu(None, nama_tab, icons=[IKON_MENU.get(m, "circle") for m in nama_tab], default_index=0, key="menu_utama",
-                                 styles={"container": {"padding": "0", "background-color": "transparent"},
-                                         "icon": {"color": "#E42328", "font-size": "15px"},
-                                         "nav-link": {"color": "#221E20", "font-size": "14px", "text-align": "left", "margin": "1px 0", "--hover-color": "#E9E3E3"},
+                                 styles={"icon": {"color": "#E42328", "font-size": "15px"},
+                                         "nav-link": {"font-size": "14px", "text-align": "left", "margin": "1px 0"},
                                          "nav-link-selected": {"background-color": "#E42328", "color": "#FFFFFF", "font-weight": "600"}})
     else:
         pilih_menu = st.radio("Menu", nama_tab, key="menu_utama_radio")
@@ -4059,35 +4059,37 @@ if tab_beranda is not None:
                 st.markdown("**Perlu perhatian**")
                 for _, t_ in urgen_.head(8).iterrows():
                     st.markdown(f"- {'🔴' if t_['selisih'] < 0 else '🟠'} {t_['judul']} · **{t_['nama_customer'] or 'Internal · ' + (t_['kategori'] or 'Umum')}** · {t_['jatuh_tempo']}")
-        g1_, g2_ = st.columns(2)
-        with g1_:
-            st.markdown("**Customer per wilayah**")
-            w_ = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).drop_duplicates("kunci")["wilayah"].replace("", "(kosong)")
-                  .value_counts().head(10))
-            if not w_.empty:
-                st.bar_chart(w_, horizontal=True)
-        with g2_:
-            st.markdown("**10 customer dengan plafon terbesar (Rp juta)**")
-            p_ = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).groupby("kunci", as_index=False)
-                    .agg(customer=("nama_customer", "first"), plafon=("plafon", "max")).sort_values("plafon", ascending=False).head(10))
-            p_ = p_[p_["plafon"] > 0]
-            if not p_.empty:
-                st.bar_chart(p_.assign(plafon=p_["plafon"] / 1e6).set_index("customer")["plafon"], horizontal=True)
         try:
             if sambung_sj() is not None:
                 sj_b = muat_sj()
                 if pengguna["peran"] != "admin":
                     sj_b = sj_b[sj_b["n_cus"].map(kunci_nama).isin(set(df["nama_customer"].map(kunci_nama)))]
-                vol_b = {}
-                for s_ in sj_b.to_dict("records"):
-                    bl_ = str(s_.get("tgl_do", ""))[:7]
-                    if len(bl_) == 7 and bl_[:4].isdigit() and not sj_batal(s_):
-                        vol_b[bl_] = vol_b.get(bl_, 0.0) + kg_hitung(s_) / 1000
-                if vol_b:
-                    st.markdown("**Volume pengiriman per bulan (ton)**")
-                    st.bar_chart(pd.Series(dict(sorted(vol_b.items())[-12:])))
-        except Exception:
-            pass
+                sj_bl = sj_b.to_dict("records")
+                kwt_b, byr_b, ttk_b = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+                dasar_b = pjl.rekap(bangun_siklus(sj_bl, muat_pen("Permohonan").to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
+                if dasar_b:
+                    d_b = pd.DataFrame(dasar_b)
+                    d_b["kategori"] = d_b["kategori"].replace({pjl.BELUM_KWT: "Belum dikwitansi", pjl.TANPA_KWT: "Belum dikwitansi"})
+                    urut_kat = ["Tunai", "Kredit", "Belum dikwitansi"]
+                    warna_kat = ["#E42328", "#8E8A8B", "#F2A900"]
+                    bulan_b = sorted(d_b["bulan"].unique())[-6:]
+                    d_b = d_b[d_b["bulan"].isin(bulan_b)]
+
+                    def tabel_bulanan(kolom, bagi):
+                        pv = d_b.pivot_table(index="bulan", columns="kategori", values=kolom, aggfunc="sum", fill_value=0.0) / bagi
+                        return pv.reindex(columns=urut_kat, fill_value=0.0).reindex(bulan_b, fill_value=0.0)
+
+                    g1_, g2_ = st.columns(2)
+                    with g1_:
+                        st.markdown("**Volume tunai vs kredit per bulan (ton)**")
+                        st.bar_chart(tabel_bulanan("kg", 1000.0), color=warna_kat, stack=True)
+                    with g2_:
+                        st.markdown("**Penjualan tunai vs kredit per bulan (Rp juta)**")
+                        pj_b = tabel_bulanan("nilai", 1e6)[["Tunai", "Kredit"]]
+                        st.bar_chart(pj_b, color=warna_kat[:2], stack=True)
+                    st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi. Rincian per customer ada di menu Surat Jalan, tampilan Penjualan tunai & kredit.")
+        except Exception as e:
+            st.caption(f"Grafik penjualan belum bisa ditampilkan: {e}")
 
 if tab_cepat is not None:
     with tab_cepat:
