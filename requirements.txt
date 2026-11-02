@@ -11,3 +11,4 @@ pypdfium2
 pytesseract
 py7zr
 reportlab
+streamlit-option-menu

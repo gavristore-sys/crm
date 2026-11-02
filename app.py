@@ -67,6 +67,33 @@ STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
 
 st.set_page_config(page_title="CRM Pelanggan", layout="wide")
 
+st.markdown("""<style>
+:root { --merah: #E42328; --hitam: #221E20; }
+.block-container { padding-top: 2.2rem; max-width: 1400px; }
+h1, h2, h3 { color: var(--hitam); letter-spacing: -0.01em; }
+h2 { border-bottom: 3px solid var(--merah); padding-bottom: .25rem; display: inline-block; }
+/* kartu angka */
+div[data-testid="stMetric"] { background: #fff; border: 1px solid #ece7e7; border-left: 5px solid var(--merah);
+    border-radius: 10px; padding: .7rem 1rem; box-shadow: 0 1px 4px rgba(34,30,32,.08); }
+div[data-testid="stMetricLabel"] p { color: #6b6466; font-size: .82rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+div[data-testid="stMetricValue"] { color: var(--hitam); font-weight: 700; }
+/* tab */
+button[data-baseweb="tab"] { font-weight: 600; }
+button[data-baseweb="tab"][aria-selected="true"] { color: var(--merah); }
+div[data-baseweb="tab-highlight"] { background-color: var(--merah) !important; }
+/* tombol */
+div.stButton > button, div.stDownloadButton > button, div[data-testid="stFormSubmitButton"] > button { border-radius: 8px; font-weight: 600; }
+div.stButton > button[kind="primary"], div[data-testid="stFormSubmitButton"] > button[kind="primary"],
+div.stDownloadButton > button[kind="primary"] { background: var(--merah); border-color: var(--merah); color: #fff; }
+/* kotak lipat dan form */
+div[data-testid="stExpander"] { border: 1px solid #ece7e7; border-radius: 10px; background: #fff; }
+div[data-testid="stForm"] { border: 1px solid #ece7e7; border-radius: 10px; background: #fcfbfb; }
+/* sidebar */
+section[data-testid="stSidebar"] { border-right: 4px solid var(--merah); }
+section[data-testid="stSidebar"] div[data-testid="stExpander"] { background: #383234; border-color: #4a4345; }
+@media (max-width: 640px) { .block-container { padding-left: .8rem; padding-right: .8rem; } }
+</style>""", unsafe_allow_html=True)
+
 
 def rp(x):
     return "Rp " + f"{int(x):,}".replace(",", ".")
@@ -676,6 +703,7 @@ menu_ok = [m for m in MENU_APLIKASI if m in hak["menu"]]  # menu yang boleh dita
 bisa_input, bisa_edit = hak["input"], hak["edit"]
 bisa_hapus = hak["hapus_semua"] or hak["hapus_sendiri"]
 
+menu_slot = st.sidebar.container()   # menu utama di bagian atas sidebar (diisi di bawah)
 with st.sidebar:
     st.markdown(f"**{pengguna['nama']}**  \n{pengguna['peran']}" + (f" · {pengguna['marketing']}" if pengguna.get("marketing") else "")
                 + f"  \nHak: {ringkas_hak(hak)}")
@@ -1614,12 +1642,29 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
                         st.rerun()
 
 
-nama_tab = menu_ok + (["Pengguna"] if pengguna["peran"] == "admin" else [])
-if not nama_tab:
+nama_tab = ["Beranda"] + menu_ok + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
-    st.stop()
-tabs = st.tabs(nama_tab)
-_tab_menu = dict(zip(nama_tab, tabs))  # menu yang tidak diizinkan bernilai None dan blok kodenya tidak dijalankan
+IKON_MENU = {"Beranda": "house", "Catat cepat": "lightning-charge", "Pelanggan": "people", "Grup": "diagram-3", "Tambah pelanggan": "person-plus",
+             "Tugas": "check2-square", "Keluhan": "exclamation-triangle", "Dokumen": "folder2-open", "Surat Jalan": "truck", "Pipeline": "funnel",
+             "Surat Keluar": "envelope-paper", "Kalkulasi Harga": "calculator", "Pengguna": "shield-lock"}
+with menu_slot:
+    try:
+        from streamlit_option_menu import option_menu
+    except ImportError:
+        option_menu = None
+    if option_menu is not None:
+        pilih_menu = option_menu(None, nama_tab, icons=[IKON_MENU.get(m, "circle") for m in nama_tab], default_index=0, key="menu_utama",
+                                 styles={"container": {"padding": "0", "background-color": "transparent"},
+                                         "icon": {"color": "#E42328", "font-size": "15px"},
+                                         "nav-link": {"color": "#FFFFFF", "font-size": "14px", "text-align": "left", "margin": "1px 0", "--hover-color": "#383234"},
+                                         "nav-link-selected": {"background-color": "#E42328", "color": "#FFFFFF", "font-weight": "600"}})
+    else:
+        pilih_menu = st.radio("Menu", nama_tab, key="menu_utama_radio")
+    st.divider()
+# hanya menu yang dipilih yang dijalankan (yang lain bernilai None dan blok kodenya dilewati)
+_tab_menu = {m: (st.container() if m == pilih_menu else None) for m in nama_tab}
+tab_beranda = _tab_menu.get("Beranda")
 tab_cepat, tab1, tab2, tab3, tab_tugas, tab_keluhan, tab_dokumen, tab_sj, tab_pipeline, tab_surat, tab_kalk = (_tab_menu.get(m) for m in MENU_APLIKASI)
 tab_pengguna = _tab_menu.get("Pengguna")
 
@@ -3947,6 +3992,61 @@ def _cepat_pill():  # memilih dari tombol "sering dikunjungi" mengosongkan penca
 def _cepat_sel():  # memilih dari pencarian mengosongkan tombol
     st.session_state[f"cepat_pill_{st.session_state.get('n_cepat', 0)}"] = None
 
+
+if tab_beranda is not None:
+    with tab_beranda:
+        st.subheader(f"Selamat datang, {pengguna['nama'] or pengguna['username']}")
+        st.caption(f"{hari_ini():%d-%m-%Y} · pilih menu di samping kiri.")
+        hari_b = pd.Timestamp(hari_ini())
+        n_cus_b = int(df["nama_customer"].map(kunci_nama).nunique())
+        t_buka = pd.DataFrame()
+        try:
+            if sambung_tugas() is not None:
+                tg_b = muat_tugas()
+                tg_b = tg_b[(tg_b["status"] != "selesai") & (tg_b["ditugaskan_ke"] == pengguna["username"])]
+                t_buka = tg_b.assign(selisih=(tg_b["tempo"] - hari_b).dt.days)
+        except Exception:
+            pass
+        b1_, b2_, b3_, b4_ = st.columns(4)
+        b1_.metric("Customer", n_cus_b)
+        b2_.metric("Tugas saya terbuka", len(t_buka))
+        b3_.metric("Terlambat", int((t_buka["selisih"] < 0).sum()) if not t_buka.empty else 0)
+        b4_.metric("Jatuh tempo hari ini", int((t_buka["selisih"] == 0).sum()) if not t_buka.empty else 0)
+        if not t_buka.empty:
+            urgen_ = t_buka[t_buka["selisih"] <= 0].sort_values("tempo")
+            if not urgen_.empty:
+                st.markdown("**Perlu perhatian**")
+                for _, t_ in urgen_.head(8).iterrows():
+                    st.markdown(f"- {'🔴' if t_['selisih'] < 0 else '🟠'} {t_['judul']} · **{t_['nama_customer'] or 'Internal · ' + (t_['kategori'] or 'Umum')}** · {t_['jatuh_tempo']}")
+        g1_, g2_ = st.columns(2)
+        with g1_:
+            st.markdown("**Customer per wilayah**")
+            w_ = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).drop_duplicates("kunci")["wilayah"].replace("", "(kosong)")
+                  .value_counts().head(10))
+            if not w_.empty:
+                st.bar_chart(w_, horizontal=True)
+        with g2_:
+            st.markdown("**10 customer dengan plafon terbesar (Rp juta)**")
+            p_ = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).groupby("kunci", as_index=False)
+                    .agg(customer=("nama_customer", "first"), plafon=("plafon", "max")).sort_values("plafon", ascending=False).head(10))
+            p_ = p_[p_["plafon"] > 0]
+            if not p_.empty:
+                st.bar_chart(p_.assign(plafon=p_["plafon"] / 1e6).set_index("customer")["plafon"], horizontal=True)
+        try:
+            if sambung_sj() is not None:
+                sj_b = muat_sj()
+                if pengguna["peran"] != "admin":
+                    sj_b = sj_b[sj_b["n_cus"].map(kunci_nama).isin(set(df["nama_customer"].map(kunci_nama)))]
+                vol_b = {}
+                for s_ in sj_b.to_dict("records"):
+                    bl_ = str(s_.get("tgl_do", ""))[:7]
+                    if len(bl_) == 7 and bl_[:4].isdigit() and not sj_batal(s_):
+                        vol_b[bl_] = vol_b.get(bl_, 0.0) + kg_hitung(s_) / 1000
+                if vol_b:
+                    st.markdown("**Volume pengiriman per bulan (ton)**")
+                    st.bar_chart(pd.Series(dict(sorted(vol_b.items())[-12:])))
+        except Exception:
+            pass
 
 if tab_cepat is not None:
     with tab_cepat:

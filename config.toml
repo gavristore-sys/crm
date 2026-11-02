@@ -1,0 +1,13 @@
+# Tema aplikasi mengikuti warna logo Jaya Trade: merah #E42328 dan hitam #221E20.
+# Letakkan di repo pada folder .streamlit/ (nama file: config.toml).
+[theme]
+primaryColor = "#E42328"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F5F2F2"
+textColor = "#221E20"
+font = "sans serif"
+
+[theme.sidebar]
+backgroundColor = "#221E20"
+secondaryBackgroundColor = "#383234"
+textColor = "#FFFFFF"
