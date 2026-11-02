@@ -41,6 +41,7 @@ from hakakses import MENU as MENU_APLIKASI, hak_efektif, hapus_hak, ringkas_hak,
 from hakakses import baca as baca_hak
 import drive_io
 import rencana as rcn
+import penjualan as pjl
 import ketrencana as ktr
 import kalkulasi as klk
 import kalkulasi_pdf
@@ -2473,7 +2474,7 @@ if tab_sj is not None:
             m2.metric("Belum dicocokkan", n_belum)
             m3.metric("PO tercatat", len(pos))
             m4.metric("Batal", n_batal)
-            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Piutang", "Cek bukti bayar", "Rencana vs realisasi", "Stok keluar harian", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
+            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Piutang", "Cek bukti bayar", "Rencana vs realisasi", "Penjualan tunai & kredit", "Stok keluar harian", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
                               horizontal=True, label_visibility="collapsed", key="sj_tampil")
 
             if tampil == "Cocokkan":
@@ -3015,6 +3016,67 @@ if tab_sj is not None:
                                                 "nomor_do": "No. SPM"})
                     st.download_button("Unduh CSV", dsj[KOLOM_SJ_DBF].to_csv(index=False).encode("utf-8-sig"),
                                        "surat_jalan.csv", "text/csv")
+
+            elif tampil == "Penjualan tunai & kredit":
+                kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+                dasar_pj = pjl.rekap(bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini()), sj_list, kwt_l, byr_l)
+                if not dasar_pj:
+                    st.info("Belum ada surat jalan yang bisa direkap. Buka tampilan Impor.")
+                else:
+                    d_pj = pd.DataFrame(dasar_pj)
+                    bulan_pj = sorted(d_pj["bulan"].unique(), reverse=True)
+                    p1_, p2_ = st.columns([2, 3])
+                    pil_bl = p1_.multiselect("Bulan (tanggal surat jalan)", bulan_pj, default=bulan_pj[:1], key="pj_bulan")
+                    cus_pj = p2_.multiselect("Customer (kosong = semua)", sorted(d_pj["customer"].unique(), key=str.upper), key="pj_cus")
+                    d_pj = d_pj[d_pj["bulan"].isin(pil_bl)]
+                    if cus_pj:
+                        d_pj = d_pj[d_pj["customer"].isin(cus_pj)]
+                    ton_ = lambda v_: f"{v_ / 1000:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + " ton"
+                    ring = d_pj.groupby("kategori")[["kg", "nilai"]].sum()
+                    g_ = lambda k_, c_: float(ring.loc[k_, c_]) if k_ in ring.index else 0.0
+                    kg_tot = float(d_pj["kg"].sum())
+                    nilai_tt = g_(pjl.TUNAI, "nilai") + g_(pjl.KREDIT, "nilai")
+                    m1_, m2_, m3_, m4_ = st.columns(4)
+                    m1_.metric("Total volume", ton_(kg_tot))
+                    m2_.metric("Total penjualan (kwitansi)", rp(nilai_tt))
+                    m3_.metric("Tunai", rp(g_(pjl.TUNAI, "nilai")), ton_(g_(pjl.TUNAI, "kg")), delta_color="off")
+                    m4_.metric("Kredit", rp(g_(pjl.KREDIT, "nilai")), ton_(g_(pjl.KREDIT, "kg")), delta_color="off")
+                    kg_kw = g_(pjl.TUNAI, "kg") + g_(pjl.KREDIT, "kg")
+                    st.caption(f"Porsi tunai: {g_(pjl.TUNAI, 'kg') / kg_kw:.1%} dari volume, {g_(pjl.TUNAI, 'nilai') / nilai_tt:.1%} dari nilai. " if kg_kw and nilai_tt else "")
+                    if g_(pjl.BELUM_KWT, "kg") or g_(pjl.TANPA_KWT, "kg"):
+                        st.warning(f"Belum masuk hitungan tunai/kredit: {ton_(g_(pjl.BELUM_KWT, 'kg'))} surat jalan belum punya kwitansi "
+                                   f"(estimasi nilai {rp(g_(pjl.BELUM_KWT, 'nilai'))} dari harga PO) dan {ton_(g_(pjl.TANPA_KWT, 'kg'))} ditandai tanpa kwitansi.")
+                    pv_ = d_pj.pivot_table(index="customer", columns="kategori", values=["kg", "nilai"], aggfunc="sum", fill_value=0.0)
+                    kol_ = lambda j_, k_: pv_[(j_, k_)] if (j_, k_) in pv_.columns else 0.0
+                    tb_pj = pd.DataFrame({"Customer": pv_.index,
+                                          "Volume tunai (ton)": (kol_("kg", pjl.TUNAI) / 1000).values if hasattr(kol_("kg", pjl.TUNAI), "values") else 0.0,
+                                          "Volume kredit (ton)": (kol_("kg", pjl.KREDIT) / 1000).values if hasattr(kol_("kg", pjl.KREDIT), "values") else 0.0,
+                                          "Penjualan tunai": kol_("nilai", pjl.TUNAI).values if hasattr(kol_("nilai", pjl.TUNAI), "values") else 0.0,
+                                          "Penjualan kredit": kol_("nilai", pjl.KREDIT).values if hasattr(kol_("nilai", pjl.KREDIT), "values") else 0.0,
+                                          "Belum dikwitansi (ton)": (kol_("kg", pjl.BELUM_KWT) / 1000).values if hasattr(kol_("kg", pjl.BELUM_KWT), "values") else 0.0})
+                    tb_pj["Total volume (ton)"] = tb_pj["Volume tunai (ton)"] + tb_pj["Volume kredit (ton)"] + tb_pj["Belum dikwitansi (ton)"]
+                    tb_pj["Total penjualan"] = tb_pj["Penjualan tunai"] + tb_pj["Penjualan kredit"]
+                    tb_pj = tb_pj.sort_values("Total penjualan", ascending=False)
+                    tot_row = {"Customer": "TOTAL", **{c_: tb_pj[c_].sum() for c_ in tb_pj.columns[1:]}}
+                    tb_pj = pd.concat([pd.DataFrame([tot_row]), tb_pj], ignore_index=True)
+                    fmt_t = st.column_config.NumberColumn(format="%.1f")
+                    fmt_r = st.column_config.NumberColumn(format="Rp %d")
+                    st.dataframe(tb_pj, hide_index=True, width="stretch",
+                                 column_config={"Volume tunai (ton)": fmt_t, "Volume kredit (ton)": fmt_t, "Belum dikwitansi (ton)": fmt_t, "Total volume (ton)": fmt_t,
+                                                "Penjualan tunai": fmt_r, "Penjualan kredit": fmt_r, "Total penjualan": fmt_r})
+                    if len(pil_bl) > 1:
+                        pb_ = d_pj.pivot_table(index="bulan", columns="kategori", values=["kg", "nilai"], aggfunc="sum", fill_value=0.0)
+                        tb_b = pd.DataFrame({"Bulan": pb_.index})
+                        for lab_, j_, k_, bagi_ in (("Volume tunai (ton)", "kg", pjl.TUNAI, 1000), ("Volume kredit (ton)", "kg", pjl.KREDIT, 1000),
+                                                    ("Penjualan tunai", "nilai", pjl.TUNAI, 1), ("Penjualan kredit", "nilai", pjl.KREDIT, 1)):
+                            tb_b[lab_] = (pb_[(j_, k_)].values / bagi_) if (j_, k_) in pb_.columns else 0.0
+                        st.markdown("**Per bulan**")
+                        st.dataframe(tb_b.sort_values("Bulan"), hide_index=True, width="stretch",
+                                     column_config={"Volume tunai (ton)": fmt_t, "Volume kredit (ton)": fmt_t, "Penjualan tunai": fmt_r, "Penjualan kredit": fmt_r})
+                    st.caption("Volume dari surat jalan (hasil bongkar bila sudah direalisasi, selain itu tonase kirim), menurut tanggal surat jalan. "
+                               "Nilai penjualan dari kwitansi, dihitung sekali per kwitansi pada bulan surat jalan pertamanya. "
+                               "Tunai = pembayaran pertama paling lama 1 hari setelah tanggal kwitansi; kredit = selain itu, termasuk kwitansi yang belum ada pembayarannya. "
+                               "Karena bergantung pada pembayaran, kwitansi yang baru terbit bisa pindah dari kredit ke tunai setelah dibayar.")
 
             elif tampil == "Stok keluar harian":
                 bulan_sk = sorted({str(s_.get("tgl_do", ""))[:7] for s_ in sj_list
