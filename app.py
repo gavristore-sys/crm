@@ -18,7 +18,7 @@ from interaksi import JENIS, KOLOM as KOLOM_INTERAKSI, info_kontak, jabatan_tera
 from interaksi import MAKS_LAMPIRAN, daftar_lampiran, gabung_lampiran, tambah_interaksi, ubah_interaksi, ws_interaksi
 from interaksi import baca as baca_interaksi
 from tugas import MAKS_LAMPIRAN as MAKS_LAMPIRAN_TUGAS
-from tugas import KOLOM as KOLOM_TUGAS, hari_ini, sekarang, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
+from tugas import KATEGORI_INTERNAL, KOLOM as KOLOM_TUGAS, hari_ini, sekarang, selesaikan, tambah_tugas, ubah_tugas, ws_tugas
 from tugas import baca as baca_tugas
 from deal import KOLOM as KOLOM_DEAL, TAHAP, TERTUTUP, tambah_deal, ubah_deal, ws_deal
 from deal import baca as baca_deal
@@ -2258,8 +2258,10 @@ if tab_tugas is not None:
             st.info("Mode lokal: tugas aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
             tg = muat_tugas()
-            if pengguna["peran"] != "admin":  # hanya tugas untuk customer yang boleh dilihat
-                tg = tg[tg["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+            if pengguna["peran"] != "admin":  # tugas customer yang boleh dilihat + tugas internal milik/untuk sendiri
+                internal_ = (tg["nama_customer"].str.strip() == "") & ((tg["dibuat_oleh"] == pengguna["username"]) | (tg["ditugaskan_ke"] == pengguna["username"]))
+                tg = tg[tg["kunci"].isin(set(df["nama_customer"].map(kunci_nama))) | internal_]
+            tg_semua_t = tg
             saya = st.checkbox("Hanya tugas saya", value=True)
             buka = tg[tg["status"] != "selesai"]
             if saya:
@@ -2271,7 +2273,7 @@ if tab_tugas is not None:
             m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
             m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
             if buka.empty:
-                st.caption("Tidak ada tugas terbuka. Buat tugas dari halaman detail pelanggan (tab Pelanggan).")
+                st.caption("Tidak ada tugas terbuka. Tugas customer dibuat dari halaman detail pelanggan; tugas internal dibuat di bawah.")
 
             kelompok = [("Terlambat", buka["selisih"] < 0), ("Hari ini", buka["selisih"] == 0),
                         ("7 hari ke depan", (buka["selisih"] > 0) & (buka["selisih"] <= 7)),
@@ -2283,7 +2285,7 @@ if tab_tugas is not None:
                 st.markdown(f":red[**{nama_k}**] ({len(g)})" if nama_k == "Terlambat" else f"**{nama_k}** ({len(g)})")
                 for _, t in g.iterrows():
                     c1, c2 = st.columns([6, 1])
-                    c1.markdown(f"{t['judul']} · **{t['nama_customer']}**  \n"
+                    c1.markdown(f"{t['judul']} · **{t['nama_customer'] or 'Internal · ' + (t['kategori'] or 'Umum')}**  \n"
                                 f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}"
                                 + (f" · 📎 {len(daftar_lampiran(t))}" if daftar_lampiran(t) else ""))
                     if daftar_lampiran(t):
@@ -2298,6 +2300,110 @@ if tab_tugas is not None:
                             muat_tugas.clear()
                             st.session_state["pesan"] = "Tugas ditandai selesai."
                             st.rerun()
+
+            if bisa_input:
+                with st.expander("Buat tugas internal (tanpa customer)"):
+                    peta_user_i = muat_user_aktif()
+                    opsi_user_i = (sorted(peta_user_i) if pengguna["peran"] == "admin" else []) or [pengguna["username"]]
+                    n_ti = st.session_state.get("n_tugas_int", 0)
+                    with st.form(f"tugas_internal_{n_ti}"):
+                        judul_i = st.text_input("Judul tugas (misalnya: rekap biaya bulan ini)")
+                        i1_, i2_, i3_ = st.columns(3)
+                        kat_i = i1_.selectbox("Kategori", KATEGORI_INTERNAL)
+                        tempo_i = i2_.date_input("Jatuh tempo", value=hari_ini() + timedelta(days=3))
+                        pemilik_i = i3_.selectbox("Ditugaskan ke", opsi_user_i,
+                                                  index=opsi_user_i.index(pengguna["username"]) if pengguna["username"] in opsi_user_i else 0)
+                        lamp_i = st.file_uploader(f"Lampiran (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN_TUGAS} file",
+                                                  type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"lamp_ti_{n_ti}")
+                        if st.form_submit_button("Simpan tugas internal"):
+                            tersimpan_i = []
+                            try:
+                                files_i = [(b.name, b.getvalue()) for b in (lamp_i or [])]
+                                galat_i = galat_lampiran(files_i, untuk="tugas")
+                                if galat_i:
+                                    raise ValueError(" ".join(galat_i))
+                                if not judul_i.strip():
+                                    raise ValueError("Judul tugas wajib diisi.")
+                                if files_i:
+                                    tersimpan_i = unggah_lampiran(files_i, tempo_i.isoformat(), "tugas", f"Internal {kat_i}", kategori="Tugas")
+                                tambah_tugas(ws_t, {"id_pelanggan": "", "nama_customer": "", "kategori": kat_i, "judul": judul_i.strip(),
+                                                    "jatuh_tempo": tempo_i.isoformat(), "ditugaskan_ke": pemilik_i, "dibuat_oleh": pengguna["username"],
+                                                    "lampiran": gabung_lampiran({}, tersimpan_i)})
+                            except ValueError as e:
+                                st.error(str(e))
+                            except Exception as e:
+                                if tersimpan_i:
+                                    batalkan_unggahan(sesi_drive(), tersimpan_i)
+                                st.error(f"Gagal menyimpan: {e}")
+                            else:
+                                muat_tugas.clear()
+                                st.session_state["n_tugas_int"] = n_ti + 1
+                                st.session_state["pesan"] = "Tugas internal tersimpan."
+                                st.rerun()
+
+            if bisa_edit and not tg_semua_t.empty:
+                tg_bisa_t = tg_semua_t if pengguna["peran"] == "admin" else tg_semua_t[
+                    (tg_semua_t["dibuat_oleh"] == pengguna["username"]) | (tg_semua_t["ditugaskan_ke"] == pengguna["username"])]
+                if not tg_bisa_t.empty:
+                    tg_bisa_t = tg_bisa_t.assign(_selesai=tg_bisa_t["status"] == "selesai").sort_values(["_selesai", "tempo"])
+                    with st.expander("Ubah tugas (termasuk tugas internal)"):
+                        label_tt = {i_: ("✓ " if s_ == "selesai" else "") + f"{j_ or 'tanpa tanggal'} · {(c_ or 'Internal ' + (k_ or 'Umum'))[:25]} · {u_[:40]}"
+                                    for i_, j_, u_, s_, c_, k_ in zip(tg_bisa_t["id"], tg_bisa_t["jatuh_tempo"], tg_bisa_t["judul"], tg_bisa_t["status"],
+                                                                      tg_bisa_t["nama_customer"], tg_bisa_t["kategori"])}
+                        id_tt = st.selectbox("Pilih tugas", list(label_tt), format_func=lambda i_: label_tt[i_], key="pilih_tugas_tab")
+                        t_x = tg_bisa_t[tg_bisa_t["id"] == id_tt].iloc[0]
+                        interna_ = not t_x["nama_customer"].strip()
+                        opsi_x = sorted(muat_user_aktif()) if pengguna["peran"] == "admin" else [pengguna["username"]]
+                        if t_x["ditugaskan_ke"] and t_x["ditugaskan_ke"] not in opsi_x:
+                            opsi_x.append(t_x["ditugaskan_ke"])
+                        opsi_x = opsi_x or [pengguna["username"]]
+                        tempo_x0 = pd.to_datetime(t_x["jatuh_tempo"], errors="coerce")
+                        ada_lx = daftar_lampiran(t_x)
+                        if ada_lx:
+                            st.caption("Lampiran saat ini")
+                            tombol_unduh_dokumen({"id": t_x["id"], "berkas": t_x["lampiran"]}, "tugas_ex")
+                        with st.form(f"ubah_tugas_tab_{id_tt}"):
+                            judul_x = st.text_input("Judul tugas", value=t_x["judul"])
+                            x1_, x2_, x3_ = st.columns(3)
+                            tempo_x = x1_.date_input("Jatuh tempo", value=hari_ini() if pd.isna(tempo_x0) else tempo_x0.date())
+                            pemilik_x = x2_.selectbox("Ditugaskan ke", opsi_x, index=opsi_x.index(t_x["ditugaskan_ke"]) if t_x["ditugaskan_ke"] in opsi_x else 0)
+                            status_x = x3_.selectbox("Status", ["belum", "selesai"], index=1 if t_x["status"] == "selesai" else 0)
+                            if interna_:
+                                kat_opsi = KATEGORI_INTERNAL + ([t_x["kategori"]] if t_x["kategori"] and t_x["kategori"] not in KATEGORI_INTERNAL else [])
+                                kat_x = st.selectbox("Kategori", kat_opsi, index=kat_opsi.index(t_x["kategori"]) if t_x["kategori"] in kat_opsi else kat_opsi.index("Umum"))
+                            lamp_x = st.file_uploader(f"Tambah lampiran (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN_TUGAS} file",
+                                                      type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True,
+                                                      key=f"lamp_tx_{id_tt}_{st.session_state.get('n_lamp_tx', 0)}")
+                            if st.form_submit_button("Simpan perubahan"):
+                                tersimpan_x = []
+                                try:
+                                    files_x = [(b.name, b.getvalue()) for b in (lamp_x or [])]
+                                    galat_x = galat_lampiran(files_x, sudah=len(ada_lx), untuk="tugas")
+                                    if galat_x:
+                                        raise ValueError(" ".join(galat_x))
+                                    isi_x = {"judul": judul_x.strip(), "jatuh_tempo": tempo_x.isoformat(), "ditugaskan_ke": pemilik_x}
+                                    if interna_:
+                                        isi_x["kategori"] = kat_x
+                                    if status_x != t_x["status"]:
+                                        isi_x["status"] = status_x
+                                    if files_x:
+                                        folder_x = t_x["nama_customer"] if not interna_ else f"Internal {kat_x}"
+                                        tersimpan_x = unggah_lampiran(files_x, tempo_x.isoformat(), "tugas", folder_x, sudah=len(ada_lx), kategori="Tugas")
+                                        isi_x["lampiran"] = gabung_lampiran(t_x, tersimpan_x)
+                                    ubah_tugas(ws_t, id_tt, isi_x, pengguna["username"])
+                                except ValueError as e:
+                                    if tersimpan_x:
+                                        batalkan_unggahan(sesi_drive(), tersimpan_x)
+                                    st.error(str(e))
+                                except Exception as e:
+                                    if tersimpan_x:
+                                        batalkan_unggahan(sesi_drive(), tersimpan_x)
+                                    st.error(f"Gagal menyimpan: {e}")
+                                else:
+                                    muat_tugas.clear()
+                                    st.session_state["n_lamp_tx"] = st.session_state.get("n_lamp_tx", 0) + 1
+                                    st.session_state["pesan"] = "Tugas diperbarui."
+                                    st.rerun()
 
             with st.expander("Pelanggan yang lama tidak dihubungi"):
                 batas = st.slider("Lebih dari (hari)", 7, 180, 30)
