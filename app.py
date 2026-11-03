@@ -1681,19 +1681,48 @@ if not menu_ok and pengguna["peran"] != "admin":
 IKON_MENU = {"Beranda": "house", "Catat cepat": "lightning-charge", "Pelanggan": "people", "Aktivitas": "clipboard-check", "Grup": "diagram-3", "Tambah pelanggan": "person-plus",
              "Tugas": "check2-square", "Keluhan": "exclamation-triangle", "Dokumen": "folder2-open", "Penjualan & Pengiriman": "truck", "Pipeline": "funnel",
              "Surat Keluar": "envelope-paper", "Kalkulasi Harga": "calculator", "Pengguna": "shield-lock"}
+MENU_PP = "Penjualan & Pengiriman"
+SUB_PP = {"Cocokkan": "link-45deg", "Siklus penagihan": "arrow-repeat", "Piutang": "cash-coin", "Cek bukti bayar": "receipt",
+          "Rencana vs realisasi": "bar-chart-steps", "Penjualan tunai & kredit": "wallet2", "Stok keluar harian": "box-seam",
+          "Per PO": "file-earmark-text", "Semua surat jalan": "list-ul", "Rekap supir & kenek": "person-badge", "Impor": "upload"}
+_AWAL_SUB = "\u00a0\u00a0\u00a0\u21b3 "   # penanda submenu di sidebar
 with menu_slot:
     try:
         from streamlit_option_menu import option_menu
     except ImportError:
         option_menu = None
+    for _k, _v in (("nav_menu", "Beranda"), ("nav_sub", "Cocokkan")):
+        st.session_state.setdefault(_k, _v)
+    if st.session_state["nav_menu"] not in nama_tab:
+        st.session_state["nav_menu"] = "Beranda"
+    buka_sub = MENU_PP in nama_tab and st.session_state["nav_menu"] == MENU_PP
+    item_menu, ikon_menu = [], []
+    for m_ in nama_tab:
+        item_menu.append(m_)
+        ikon_menu.append(IKON_MENU.get(m_, "circle"))
+        if m_ == MENU_PP and buka_sub:
+            for sub_, ik_ in SUB_PP.items():
+                item_menu.append(_AWAL_SUB + sub_)
+                ikon_menu.append(ik_)
+    aktif = _AWAL_SUB + st.session_state["nav_sub"] if buka_sub else st.session_state["nav_menu"]
+    idx_aktif = item_menu.index(aktif) if aktif in item_menu else 0
+    kunci_menu = "menu_utama_sub" if buka_sub else "menu_utama"
     if option_menu is not None:
-        pilih_menu = option_menu(None, nama_tab, icons=[IKON_MENU.get(m, "circle") for m in nama_tab], default_index=0, key="menu_utama",
+        pilih_item = option_menu(None, item_menu, icons=ikon_menu, default_index=idx_aktif, key=kunci_menu,
                                  styles={"icon": {"color": "#E42328", "font-size": "15px"},
                                          "nav-link": {"font-size": "14px", "text-align": "left", "margin": "1px 0"},
                                          "nav-link-selected": {"background-color": "#E42328", "color": "#FFFFFF", "font-weight": "600"}})
     else:
-        pilih_menu = st.radio("Menu", nama_tab, key="menu_utama_radio")
+        pilih_item = st.radio("Menu", item_menu, index=idx_aktif, key=kunci_menu + "_radio")
     st.divider()
+# terjemahkan pilihan sidebar menjadi menu + submenu; susun ulang sidebar bila submenu perlu dibuka/ditutup
+if pilih_item.startswith(_AWAL_SUB):
+    st.session_state["nav_menu"], st.session_state["nav_sub"] = MENU_PP, pilih_item[len(_AWAL_SUB):]
+else:
+    st.session_state["nav_menu"] = pilih_item
+if (MENU_PP in nama_tab and st.session_state["nav_menu"] == MENU_PP) != buka_sub:
+    st.rerun()
+pilih_menu = st.session_state["nav_menu"]
 # hanya menu yang dipilih yang dijalankan (yang lain bernilai None dan blok kodenya dilewati)
 _tab_menu = {m: (st.container() if m == pilih_menu else None) for m in nama_tab}
 tab_beranda = _tab_menu.get("Beranda")
@@ -2589,8 +2618,8 @@ if tab_sj is not None:
             m2.metric("Belum dicocokkan", n_belum)
             m3.metric("PO tercatat", len(pos))
             m4.metric("Batal", n_batal)
-            tampil = st.radio("Tampilan", ["Cocokkan", "Siklus penagihan", "Piutang", "Cek bukti bayar", "Rencana vs realisasi", "Penjualan tunai & kredit", "Stok keluar harian", "Per PO", "Semua surat jalan", "Rekap supir & kenek", "Impor"],
-                              horizontal=True, label_visibility="collapsed", key="sj_tampil")
+            tampil = st.session_state["nav_sub"]   # dipilih lewat submenu di sidebar
+            st.subheader(tampil)
 
             if tampil == "Cocokkan":
                 if po_hilang:
