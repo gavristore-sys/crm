@@ -9,6 +9,7 @@ from datetime import date, timedelta
 import pandas as pd
 import altair as alt
 import streamlit as st
+from unit import UNIT_BAWAAN, daftar_unit, unit_dari
 from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
@@ -138,6 +139,7 @@ def rapikan(df):
     df = df.copy()
     if "marketing" not in df.columns:  # sheet lama tanpa kolom marketing
         df["marketing"] = ""
+    df["unit"] = df["unit"].map(unit_dari) if "unit" in df.columns else UNIT_BAWAAN
     df["plafon"] = pd.to_numeric(df["plafon"], errors="coerce").fillna(0).astype("int64")
     df["jt_tempo"] = pd.to_numeric(df["jt_tempo"], errors="coerce").fillna(0).astype(int)
     for c in df.columns.difference(["plafon", "jt_tempo"]):
@@ -848,6 +850,11 @@ if pengguna["peran"] != "admin" and not pengguna.get("marketing", "").strip():
     st.stop()
 
 df_semua = muat()
+_unit_ada = daftar_unit(df_semua["unit"])
+if len(_unit_ada) > 1:  # filter unit hanya muncul bila ada lebih dari satu unit
+    _unit_pilih = st.sidebar.selectbox("Unit", ["Semua unit"] + _unit_ada, key="filter_unit")
+    if _unit_pilih != "Semua unit":
+        df_semua = df_semua[df_semua["unit"] == _unit_pilih]
 if pengguna["peran"] == "admin":
     df = df_semua  # admin melihat semua customer
 else:  # marketing hanya melihat customer miliknya
