@@ -917,8 +917,6 @@ try:
 except Exception:
     tgl_data_hdr = None
 
-if "pesan" in st.session_state:   # judul halaman tidak ditampilkan lagi; nama menu sudah di sidebar
-    st.success(st.session_state.pop("pesan"))
 # ---------------- Keluhan & buku kontak PIC (dipakai di halaman detail pelanggan dan tab Keluhan) ----------------
 def _norm_teks(x):
     return " ".join(str(x).split()).lower()
@@ -1839,6 +1837,9 @@ else:
 if (MENU_PP in nama_tab and st.session_state["nav_menu"] == MENU_PP) != buka_sub:
     st.rerun()
 pilih_menu = st.session_state["nav_menu"]
+st.title("CRM Pelanggan" if pilih_menu == "Beranda" else pilih_menu)   # Beranda: nama aplikasi; menu lain: nama menunya
+if "pesan" in st.session_state:
+    st.success(st.session_state.pop("pesan"))
 # hanya menu yang dipilih yang dijalankan (yang lain bernilai None dan blok kodenya dilewati)
 _tab_menu = {m: (st.container() if m == pilih_menu else None) for m in nama_tab}
 tab_beranda = _tab_menu.get("Beranda")
