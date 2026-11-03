@@ -1685,7 +1685,7 @@ MENU_PP = "Penjualan & Pengiriman"
 SUB_PP = {"Cocokkan": "link-45deg", "Siklus penagihan": "arrow-repeat", "Piutang": "cash-coin", "Cek bukti bayar": "receipt",
           "Rencana vs realisasi": "bar-chart-steps", "Penjualan tunai & kredit": "wallet2", "Stok keluar harian": "box-seam",
           "Per PO": "file-earmark-text", "Semua surat jalan": "list-ul", "Rekap supir & kenek": "person-badge", "Impor": "upload"}
-_AWAL_SUB = "\u00a0\u00a0\u00a0\u21b3 "   # penanda submenu di sidebar
+_AWAL_SUB = "\u00a0\u00a0\u00a0\u00a0- "   # penanda submenu di sidebar
 with menu_slot:
     try:
         from streamlit_option_menu import option_menu
@@ -1709,7 +1709,7 @@ with menu_slot:
     kunci_menu = "menu_utama_sub" if buka_sub else "menu_utama"
     if option_menu is not None:
         pilih_item = option_menu(None, item_menu, icons=ikon_menu, default_index=idx_aktif, key=kunci_menu,
-                                 styles={"icon": {"color": "#E42328", "font-size": "15px"},
+                                 styles={"icon": {"color": "inherit", "font-size": "15px"},   # ikut warna teks: putih saat aktif
                                          "nav-link": {"font-size": "14px", "text-align": "left", "margin": "1px 0"},
                                          "nav-link-selected": {"background-color": "#E42328", "color": "#FFFFFF", "font-weight": "600"}})
     else:
