@@ -850,6 +850,8 @@ if pengguna["peran"] != "admin" and not pengguna.get("marketing", "").strip():
     st.stop()
 
 df_semua = muat()
+if "unit" not in df_semua.columns:  # hasil cache lama (sebelum kolom unit ada)
+    df_semua = df_semua.assign(unit=UNIT_BAWAAN)
 _unit_ada = daftar_unit(df_semua["unit"])
 if len(_unit_ada) > 1:  # filter unit hanya muncul bila ada lebih dari satu unit
     _unit_pilih = st.sidebar.selectbox("Unit", ["Semua unit"] + _unit_ada, key="filter_unit")
