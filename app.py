@@ -4067,6 +4067,10 @@ if tab_beranda is not None:
     with tab_beranda:
         st.subheader(f"Selamat datang, {pengguna['nama'] or pengguna['username']}")
         st.caption(f"{hari_ini():%d-%m-%Y} · pilih menu di samping kiri.")
+        if st.button("🔄 Muat ulang semua data", key="bt_muat_ulang",
+                     help="Memuat ulang semua data (Sheet, data impor DBF, dan file di Drive). Data disimpan sementara 5 menit; klik ini setelah ada perubahan. Angka dan grafik di Beranda ikut diperbarui."):
+            st.cache_data.clear()
+            st.rerun()
         hari_b = pd.Timestamp(hari_ini())
         n_cus_b = int(df["nama_customer"].map(kunci_nama).nunique())
         t_buka = pd.DataFrame()
