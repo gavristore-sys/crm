@@ -4108,7 +4108,17 @@ if tab_beranda is not None:
             g1_, g2_ = st.columns(2)
             with g1_:
                 st.markdown(f"**Volume tunai vs kredit per bulan {th_pil} (ton)**")
-                st.bar_chart(tabel_bulanan("kg", 1000.0), color=warna_tk)
+                _vm = tabel_bulanan("kg", 1000.0)
+                _vm.index.name = "bulan"
+                _vl = _vm.reset_index().melt("bulan", var_name="jenis", value_name="ton")
+                st.altair_chart(
+                    alt.Chart(_vl).mark_bar().encode(
+                        x=alt.X("bulan:N", sort=list(_vm.index), title=None, axis=alt.Axis(labelAngle=-90)),
+                        y=alt.Y("ton:Q", title="Ton", axis=alt.Axis(format=",.0f")),
+                        color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk), title=None),
+                        tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("jenis:N", title="Jenis"),
+                                 alt.Tooltip("ton:Q", title="Ton", format=",.1f")]),
+                    use_container_width=True)
             with g2_:
                 st.markdown(f"**Penjualan tunai vs kredit per bulan {th_pil} (Rp miliar)**")
                 _pm = tabel_bulanan("nilai", 1e9)
@@ -4148,7 +4158,13 @@ if tab_beranda is not None:
                 vol_t = d_th.groupby("bulan")["kg"].sum() / 1000.0
                 vol_t = vol_t.reindex([f"{th_pil}-{m_:02d}" for m_ in range(1, 13)], fill_value=0.0)
                 vol_t.index = label_bln
-                st.bar_chart(vol_t, color="#E42328")
+                _vt = vol_t.rename("ton").rename_axis("bulan").reset_index()
+                st.altair_chart(
+                    alt.Chart(_vt).mark_bar(color="#E42328").encode(
+                        x=alt.X("bulan:N", sort=list(vol_t.index), title=None, axis=alt.Axis(labelAngle=-90)),
+                        y=alt.Y("ton:Q", title="Ton", axis=alt.Axis(format=",.0f")),
+                        tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("ton:Q", title="Ton", format=",.1f")]),
+                    use_container_width=True)
 
 if tab_cepat is not None:
     with tab_cepat:
