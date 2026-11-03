@@ -76,7 +76,8 @@ h2 { border-bottom: 3px solid var(--merah); padding-bottom: .25rem; display: inl
 div[data-testid="stMetric"] { background: rgba(128,128,128,.10); border: 1px solid rgba(128,128,128,.25); border-left: 5px solid var(--merah);
     border-radius: 10px; padding: .7rem 1rem; }
 div[data-testid="stMetricLabel"] p { opacity: .75; font-size: .82rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
-div[data-testid="stMetricValue"] { font-weight: 700; }
+div[data-testid="stMetricValue"] { font-weight: 700; font-size: clamp(1.2rem, 2vw, 1.8rem); }
+div[data-testid="stMetricValue"] > div { overflow: visible !important; text-overflow: clip !important; white-space: nowrap; }
 button[data-baseweb="tab"] { font-weight: 600; }
 button[data-baseweb="tab"][aria-selected="true"] { color: var(--merah); }
 div[data-baseweb="tab-highlight"] { background-color: var(--merah) !important; }
@@ -792,7 +793,7 @@ st.title("CRM Pelanggan")
 if "pesan" in st.session_state:
     st.success(st.session_state.pop("pesan"))
 if "Pelanggan" in menu_ok or "Grup" in menu_ok:
-    a, b, c, d, e = st.columns(5)
+    a, b, c, d, e = st.columns([1, 1, 1, 2, 1.6])
     a.metric("Customer", len(cust))
     b.metric("Jobsite / cabang", len(df))
     c.metric("Grup", len(grup))
@@ -4106,10 +4107,10 @@ if tab_beranda is not None:
             g1_, g2_ = st.columns(2)
             with g1_:
                 st.markdown(f"**Volume tunai vs kredit per bulan {th_pil} (ton)**")
-                st.bar_chart(tabel_bulanan("kg", 1000.0), color=warna_tk, stack=False)
+                st.bar_chart(tabel_bulanan("kg", 1000.0), color=warna_tk)
             with g2_:
                 st.markdown(f"**Penjualan tunai vs kredit per bulan {th_pil} (Rp juta)**")
-                st.bar_chart(tabel_bulanan("nilai", 1e6), color=warna_tk, stack=False)
+                st.bar_chart(tabel_bulanan("nilai", 1e6), color=warna_tk)
             st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi; kredit = selain itu. Rincian per customer ada di menu Surat Jalan, tampilan Penjualan tunai & kredit.")
             h1_, h2_ = st.columns(2)
             with h1_:
