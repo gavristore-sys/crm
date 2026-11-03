@@ -6,7 +6,28 @@ import gspread
 from sheets_io import edit_kolom, pastikan_kolom
 from tugas import sekarang
 
-MENU = ["Catat Cepat Interaksi", "Pelanggan", "Aktivitas", "Grup", "Tambah pelanggan", "Tugas Internal", "Keluhan", "Dokumen", "Penjualan & Pengiriman", "Pipeline", "Surat Keluar", "Kalkulasi Harga"]
+# Kode menu tetap disimpan di Sheet; label tampilan boleh diganti kapan saja tanpa merusak pengaturan hak.
+KODE_MENU = {"catat_cepat": "Catat Cepat Interaksi", "pelanggan": "Pelanggan", "aktivitas": "Aktivitas", "grup": "Grup",
+             "tambah_pelanggan": "Tambah pelanggan", "tugas": "Tugas Internal", "keluhan": "Keluhan", "dokumen": "Dokumen",
+             "penjualan": "Penjualan & Pengiriman", "pipeline": "Pipeline", "surat_keluar": "Surat Keluar", "kalkulasi_harga": "Kalkulasi Harga"}
+MENU = list(KODE_MENU.values())
+# nama menu yang pernah tampil dan tersimpan di Sheet sebelum memakai kode
+_LABEL_LAMA = {"Catat cepat": "catat_cepat", "Tugas": "tugas", "Surat Jalan": "penjualan"}
+_KODE_DARI_LABEL = {v: k for k, v in KODE_MENU.items()}
+
+
+def ke_label(token):
+    """Kode menu, label sekarang, atau label lama -> label sekarang; None bila tidak dikenal."""
+    t = str(token).strip()
+    if t in KODE_MENU:
+        return KODE_MENU[t]
+    if t in _LABEL_LAMA:
+        return KODE_MENU[_LABEL_LAMA[t]]
+    return t if t in MENU else None
+
+
+def ke_kode(label):
+    return _KODE_DARI_LABEL.get(label)
 KOLOM = ["username", "menu", "input", "edit", "hapus", "berlaku", "diubah_oleh", "diubah_pada"]
 _YA = "ya"
 MENU_KHUSUS_ADMIN = {"Kalkulasi Harga"}   # memuat HPP dan margin: hanya admin, atau pengguna yang diberi hak eksplisit
@@ -49,9 +70,7 @@ def hak_efektif(peran, rec=None):
         return {"menu": list(MENU), "input": True, "edit": True, "hapus_semua": True, "hapus_sendiri": True,
                 "eksplisit": False, "admin": True}
     if rec:
-        nama_lama = {"Surat Jalan": "Penjualan & Pengiriman", "Tugas": "Tugas Internal", "Catat cepat": "Catat Cepat Interaksi"}
-        menu = [nama_lama.get(m, m) for m in str(rec.get("menu", "")).split("|")]   # nama lama menu tetap terbaca
-        menu = [m for m in menu if m in MENU]
+        menu = list(dict.fromkeys(m for m in (ke_label(t) for t in str(rec.get("menu", "")).split("|")) if m))
         if "Pelanggan" in menu and "Aktivitas" not in menu:   # menu Aktivitas (tugas, interaksi, keluhan, kontak, peluang) dulu bagian Pelanggan
             menu.insert(menu.index("Pelanggan") + 1, "Aktivitas")
         hapus = _ya(rec.get("hapus", ""))
@@ -83,7 +102,7 @@ def simpan_hak(ws, username, menu, boleh_input, boleh_edit, boleh_hapus, oleh):
     username = str(username).strip()
     if not username:
         raise ValueError("Username kosong.")
-    menu = [m for m in menu if m in MENU]
+    menu = [ke_kode(m) for m in menu if m in MENU]
     nilai = {"menu": "|".join(menu), "input": _YA if boleh_input else "tidak", "edit": _YA if boleh_edit else "tidak",
              "hapus": _YA if boleh_hapus else "tidak", "berlaku": _YA, "diubah_oleh": oleh,
              "diubah_pada": sekarang().isoformat(timespec="seconds")}

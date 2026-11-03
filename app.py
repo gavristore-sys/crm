@@ -805,14 +805,32 @@ def piutang_beranda_data(admin, kunci_boleh, tgl):
     return (sum(p_["sisa"] for p_ in bel_p), sum(p_["sisa"] for p_ in bel_p if p_["umur_kwt"] > 90))
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def tanggal_data_terakhir():
+    """Tanggal terbaru tiap sumber data impor: (surat jalan, kwitansi, pembayaran); None bila belum ada."""
+    if sambung_sj() is None:
+        return None
+    def maks(nilai):
+        t_ = pd.to_datetime(pd.Series(list(nilai)).astype(str).str[:10], errors="coerce")
+        return t_.max().date() if len(t_) and pd.notna(t_.max()) else None
+    return (maks(muat_sj()["tgl_do"]), maks(muat_pen("Kwitansi")["tgl_kwt"]), maks(muat_pen("Pembayaran")["tgl_rk"]))
+
+
+_galat_hdr = []
 try:
     piutang_hdr = piutang_beranda_data(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini())
-except Exception:
+except Exception as e_:
     piutang_hdr = None
+    _galat_hdr.append(f"piutang: {type(e_).__name__}: {e_}")
 try:
     dasar_hdr = rekap_penjualan_data(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))))
-except Exception:
+except Exception as e_:
     dasar_hdr = []
+    _galat_hdr.append(f"penjualan: {type(e_).__name__}: {e_}")
+try:
+    tgl_data_hdr = tanggal_data_terakhir()
+except Exception:
+    tgl_data_hdr = None
 
 st.title("CRM Pelanggan")
 if "pesan" in st.session_state:
@@ -1694,6 +1712,12 @@ SUB_PP = {"Cocokkan": "link-45deg", "Siklus penagihan": "arrow-repeat", "Piutang
           "Rencana vs realisasi": "bar-chart-steps", "Penjualan tunai & kredit": "wallet2", "Stok keluar harian": "box-seam",
           "Per PO": "file-earmark-text", "Semua surat jalan": "list-ul", "Rekap supir & kenek": "person-badge", "Impor": "upload"}
 _AWAL_SUB = "\u00a0\u00a0\u00a0\u00a0- "   # penanda submenu di sidebar
+def buka_piutang(hanya_90):
+    """Pintasan dari Beranda: buka Penjualan & Pengiriman > Piutang (opsional hanya umur > 90 hari)."""
+    st.session_state["nav_menu"], st.session_state["nav_sub"] = MENU_PP, "Piutang"
+    st.session_state["pi_90"] = bool(hanya_90)
+
+
 with menu_slot:
     try:
         from streamlit_option_menu import option_menu
@@ -2224,10 +2248,61 @@ if tab_akt is not None:
         cus_a = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).drop_duplicates("kunci")
                    .sort_values("nama_customer", key=lambda s_: s_.str.upper()))
         nama_a = dict(zip(cus_a["kunci"], cus_a["nama_customer"]))
+        if st.session_state.get("akt_buka") in nama_a:   # dipilih dari daftar lintas customer di bawah
+            st.session_state["akt_cus"] = st.session_state.pop("akt_buka")
+        st.session_state.pop("akt_buka", None)
         kunci_a = st.selectbox("Customer", list(nama_a), format_func=lambda k_: nama_a[k_], index=None,
                                placeholder="Ketik untuk mencari customer...", key="akt_cus")
         if kunci_a is None:
-            st.info("Pilih customer untuk mengelola tugas, interaksi, keluhan, kontak, dan peluang penjualannya.")
+            st.info("Pilih customer untuk mengelola tugas, interaksi, keluhan, kontak, dan peluang penjualannya, atau lihat daftar terbuka lintas customer di bawah (klik satu baris untuk membuka customernya).")
+            kunci_ok_a = set(cus_a["kunci"])
+            hari_a = pd.Timestamp(hari_ini())
+            tab_lt, tab_lk = st.tabs(["Tugas terbuka", "Keluhan terbuka"])
+            with tab_lt:
+                try:
+                    tg_a = muat_tugas() if sambung_tugas() is not None else pd.DataFrame()
+                except Exception as e:
+                    tg_a = pd.DataFrame()
+                    st.warning(f"Tugas gagal dimuat: {e}")
+                if tg_a.empty:
+                    st.caption("Belum ada tugas.")
+                else:
+                    tg_a = tg_a[(tg_a["status"] != "selesai") & tg_a["kunci"].isin(kunci_ok_a)]
+                    saya_a = st.checkbox("Hanya tugas saya", value=True, key="akt_tg_saya")
+                    if saya_a:
+                        tg_a = tg_a[(tg_a["ditugaskan_ke"] == pengguna["username"]) | (tg_a["dibuat_oleh"] == pengguna["username"])]
+                    tg_a = tg_a.sort_values("tempo", na_position="last")
+                    if tg_a.empty:
+                        st.success("Tidak ada tugas customer yang terbuka.")
+                    else:
+                        tt_a = pd.DataFrame({"Customer": tg_a["nama_customer"], "Tugas": tg_a["judul"], "Jatuh tempo": tg_a["jatuh_tempo"],
+                                             "Terlambat (hari)": [max((hari_a - t_).days, 0) if pd.notna(t_) else None for t_ in tg_a["tempo"]],
+                                             "Ditugaskan ke": tg_a["ditugaskan_ke"]})
+                        sel_t = st.dataframe(tt_a, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="akt_tbl_tugas")
+                        if sel_t.selection.rows:
+                            st.session_state["akt_buka"] = tg_a.iloc[sel_t.selection.rows[0]]["kunci"]
+                            st.session_state["akt_sub"] = "Tugas"
+                            st.rerun()
+            with tab_lk:
+                try:
+                    kl_a = muat_keluhan() if sambung_keluhan() is not None else pd.DataFrame()
+                except Exception as e:
+                    kl_a = pd.DataFrame()
+                    st.warning(f"Keluhan gagal dimuat: {e}")
+                if kl_a.empty:
+                    st.caption("Belum ada keluhan.")
+                else:
+                    kl_a = kl_a[(kl_a["status"] != "Selesai") & kl_a["kunci"].isin(kunci_ok_a)].sort_values(["_rank", "tanggal"])
+                    if kl_a.empty:
+                        st.success("Tidak ada keluhan yang terbuka.")
+                    else:
+                        kk_a = pd.DataFrame({"Customer": kl_a["nama_customer"], "Keluhan": kl_a["judul"], "Prioritas": kl_a["prioritas"],
+                                             "Status": kl_a["status"], "Tanggal": kl_a["tanggal"], "Penanggung jawab": kl_a["penanggung_jawab"]})
+                        sel_k = st.dataframe(kk_a, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="akt_tbl_keluhan")
+                        if sel_k.selection.rows:
+                            st.session_state["akt_buka"] = kl_a.iloc[sel_k.selection.rows[0]]["kunci"]
+                            st.session_state["akt_sub"] = "Keluhan"
+                            st.rerun()
         else:
             r_a = cus_a[cus_a["kunci"] == kunci_a].iloc[0]
             serumpun_a = df[df["nama_customer"].map(kunci_nama) == kunci_a]
@@ -2765,14 +2840,19 @@ if tab_sj is not None:
                     if pengguna["peran"] != "admin":
                         piu = [p_ for p_ in piu if kunci_nama(p_["customer"]) in kunci_boleh]
                         um_l = [u_ for u_ in um_l if kunci_nama(u_["customer"]) in kunci_boleh]
-                    q1, q2 = st.columns([3, 3])
+                    q1, q2, q3 = st.columns([3, 3, 2])
                     cari_pi = q1.text_input("Cari customer atau nomor kwitansi", key="pi_cari")
                     mk_pi = q2.multiselect("Marketing", sorted({m_ for m_ in peta_mk_sj.values if m_}), key="pi_mk")
+                    q3.write("")
+                    hanya_90 = q3.checkbox("Hanya umur > 90 hari", key="pi_90", help="Hanya kwitansi belum lunas yang umurnya lebih dari 90 hari sejak tanggal kwitansi. Angka ringkasan di bawah ikut menyesuaikan.")
                     def lolos(nama_, no_=""):
                         if cari_pi and cari_pi.lower() not in f"{nama_} {no_}".lower():
                             return False
                         return not mk_pi or peta_mk_sj.get(kunci_nama(nama_), "") in mk_pi
                     piu = [p_ for p_ in piu if lolos(p_["customer"], p_["no_kwt"])]
+                    if hanya_90:
+                        piu = [p_ for p_ in piu if not p_["lunas"] and p_["umur_kwt"] > 90]
+                        st.warning("Filter aktif: hanya kwitansi belum lunas dengan umur lebih dari 90 hari sejak tanggal kwitansi. Matikan centang \"Hanya umur > 90 hari\" untuk melihat semua piutang.")
                     um_l = [u_ for u_ in um_l if lolos(u_["customer"], u_["no_kwt"])]
                     bel = [p_ for p_ in piu if not p_["lunas"]]
                     um_belum = [u_ for u_ in um_l if u_["status"] != "Penuh"]
@@ -4108,6 +4188,9 @@ if tab_beranda is not None:
             if piutang_hdr:
                 a.metric("Piutang terbaru", rp_ringkas(piutang_hdr[0]), help=rp(piutang_hdr[0]) + f" · posisi per {hari_ini():%d-%m-%Y}, sisa semua kwitansi belum lunas (sama dengan menu Piutang)")
                 b.metric("Piutang > 90 hari", rp_ringkas(piutang_hdr[1]), help=rp(piutang_hdr[1]) + " · sisa kwitansi yang umurnya lebih dari 90 hari sejak tanggal kwitansi")
+                if MENU_PP in menu_ok:
+                    a.button("Lihat rincian piutang ›", key="bt_piu_semua", on_click=buka_piutang, args=(False,))
+                    b.button("Lihat yang > 90 hari ›", key="bt_piu_90", on_click=buka_piutang, args=(True,))
             else:
                 a.metric("Piutang terbaru", "-")
                 b.metric("Piutang > 90 hari", "-")
@@ -4125,6 +4208,12 @@ if tab_beranda is not None:
             else:
                 d.metric("Penjualan", "-")
                 e.metric("Volume", "-")
+        if _galat_hdr:
+            st.warning("Sebagian angka ringkasan gagal dihitung, bukan berarti nol. Coba klik Muat ulang semua data; bila berulang, laporkan pesan ini ke admin: " + " | ".join(_galat_hdr))
+        elif tgl_data_hdr:
+            _n = ("surat jalan", "kwitansi", "pembayaran")
+            st.caption("Data terakhir: " + ", ".join(f"{n_} s.d. {t_:%d-%m-%Y}" for n_, t_ in zip(_n, tgl_data_hdr) if t_)
+                       + ". Data diimpor dari DBF; bila tanggalnya sudah lama, cek unggahan otomatis di komputer kantor.")
         st.subheader(f"Selamat datang, {pengguna['nama'] or pengguna['username']}")
         st.caption(f"{hari_ini():%d-%m-%Y} · pilih menu di samping kiri.")
         if st.button("🔄 Muat ulang semua data", key="bt_muat_ulang",
