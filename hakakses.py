@@ -6,7 +6,7 @@ import gspread
 from sheets_io import edit_kolom, pastikan_kolom
 from tugas import sekarang
 
-MENU = ["Catat cepat", "Pelanggan", "Aktivitas", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Dokumen", "Surat Jalan", "Pipeline", "Surat Keluar", "Kalkulasi Harga"]
+MENU = ["Catat cepat", "Pelanggan", "Aktivitas", "Grup", "Tambah pelanggan", "Tugas", "Keluhan", "Dokumen", "Penjualan & Pengiriman", "Pipeline", "Surat Keluar", "Kalkulasi Harga"]
 KOLOM = ["username", "menu", "input", "edit", "hapus", "berlaku", "diubah_oleh", "diubah_pada"]
 _YA = "ya"
 MENU_KHUSUS_ADMIN = {"Kalkulasi Harga"}   # memuat HPP dan margin: hanya admin, atau pengguna yang diberi hak eksplisit
@@ -49,7 +49,8 @@ def hak_efektif(peran, rec=None):
         return {"menu": list(MENU), "input": True, "edit": True, "hapus_semua": True, "hapus_sendiri": True,
                 "eksplisit": False, "admin": True}
     if rec:
-        menu = [m for m in str(rec.get("menu", "")).split("|") if m in MENU]
+        menu = [("Penjualan & Pengiriman" if m == "Surat Jalan" else m) for m in str(rec.get("menu", "")).split("|")]   # nama lama menu
+        menu = [m for m in menu if m in MENU]
         if "Pelanggan" in menu and "Aktivitas" not in menu:   # menu Aktivitas (tugas, interaksi, keluhan, kontak, peluang) dulu bagian Pelanggan
             menu.insert(menu.index("Pelanggan") + 1, "Aktivitas")
         hapus = _ya(rec.get("hapus", ""))

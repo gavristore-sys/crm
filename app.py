@@ -1679,7 +1679,7 @@ nama_tab = ["Beranda"] + menu_ok + (["Pengguna"] if pengguna["peran"] == "admin"
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
 IKON_MENU = {"Beranda": "house", "Catat cepat": "lightning-charge", "Pelanggan": "people", "Aktivitas": "clipboard-check", "Grup": "diagram-3", "Tambah pelanggan": "person-plus",
-             "Tugas": "check2-square", "Keluhan": "exclamation-triangle", "Dokumen": "folder2-open", "Surat Jalan": "truck", "Pipeline": "funnel",
+             "Tugas": "check2-square", "Keluhan": "exclamation-triangle", "Dokumen": "folder2-open", "Penjualan & Pengiriman": "truck", "Pipeline": "funnel",
              "Surat Keluar": "envelope-paper", "Kalkulasi Harga": "calculator", "Pengguna": "shield-lock"}
 with menu_slot:
     try:
@@ -2558,7 +2558,7 @@ if tab_sj is not None:
     with tab_sj:
         ws_sj = sambung_sj()
         if ws_sj is None:
-            st.info("Mode lokal: menu Surat Jalan aktif setelah aplikasi terhubung ke Google Sheets.")
+            st.info("Mode lokal: menu Penjualan & Pengiriman aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
             sj_df = muat_sj()
             dok_po = muat_dokumen()
@@ -2581,7 +2581,7 @@ if tab_sj is not None:
             n_batal = sum(1 for s in sj_list if sj_batal(s))
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
             if st.button("🔄 Muat ulang semua data", key="sj_muat_ulang",
-                         help="Memuat ulang semua data menu Surat Jalan (Sheet, data impor DBF, dan file rencana di Drive). Data disimpan sementara 5 menit; klik ini setelah ada perubahan."):
+                         help="Memuat ulang semua data menu Penjualan & Pengiriman (Sheet, data impor DBF, dan file rencana di Drive). Data disimpan sementara 5 menit; klik ini setelah ada perubahan."):
                 st.cache_data.clear()
                 st.rerun()
             m1, m2, m3, m4 = st.columns(4)
@@ -4136,7 +4136,7 @@ if tab_beranda is not None:
                         tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("jenis:N", title="Jenis"),
                                  alt.Tooltip("miliar:Q", title="Rp miliar", format=",.2f")]),
                     use_container_width=True)
-            st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi; kredit = selain itu. Rincian per customer ada di menu Surat Jalan, tampilan Penjualan tunai & kredit.")
+            st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi; kredit = selain itu. Rincian per customer ada di menu Penjualan & Pengiriman, tampilan Penjualan tunai & kredit.")
             h1_, h2_ = st.columns(2)
             with h1_:
                 opsi_per = {f"Satu tahun {th_pil}": 99, "3 bulan terakhir": 3, "Bulan terbaru": 1}
