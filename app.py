@@ -4116,7 +4116,11 @@ if tab_beranda is not None:
                 pj_th = [r_ for r_ in dasar_hdr if r_["bulan"][:4] == thn_hdr]
                 nilai_hdr = sum(r_["nilai"] for r_ in pj_th if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT))
                 kg_hdr = sum(r_["kg"] for r_ in pj_th)
-                d.metric(f"Penjualan {thn_hdr}", rp_ringkas(nilai_hdr), help=rp(nilai_hdr) + " (nilai kwitansi, tunai + kredit)")
+                n_tunai = sum(r_["nilai"] for r_ in pj_th if r_["kategori"] == pjl.TUNAI)
+                n_kredit = sum(r_["nilai"] for r_ in pj_th if r_["kategori"] == pjl.KREDIT)
+                d.metric(f"Penjualan {thn_hdr}", rp_ringkas(nilai_hdr), delta=f"Tunai {rp_ringkas(n_tunai).replace('Rp ', '')} · Kredit {rp_ringkas(n_kredit).replace('Rp ', '')}",
+                         delta_color="off", delta_arrow="off",
+                         help=f"{rp(nilai_hdr)} (nilai kwitansi). Tunai {rp(n_tunai)}; kredit {rp(n_kredit)}.")
                 e.metric(f"Volume {thn_hdr}", f"{kg_hdr / 1000:,.0f} ton".replace(",", "."), help=f"{kg_hdr / 1000:,.1f} ton dari surat jalan tidak batal".replace(",", "X").replace(".", ",").replace("X", "."))
             else:
                 d.metric("Penjualan", "-")
