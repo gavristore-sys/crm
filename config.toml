@@ -1,5 +1,0 @@
-# Aksen warna Jaya Trade (merah logo). Warna latar dan tulisan mengikuti tema terang/gelap perangkat.
-# Letakkan di repo pada folder .streamlit/ (nama file: config.toml).
-[theme]
-primaryColor = "#E42328"
-font = "sans serif"
