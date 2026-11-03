@@ -793,22 +793,6 @@ except Exception:
 st.title("CRM Pelanggan")
 if "pesan" in st.session_state:
     st.success(st.session_state.pop("pesan"))
-if "Pelanggan" in menu_ok or "Grup" in menu_ok:
-    a, b, c, d, e = st.columns([1, 1, 1, 2, 1.6])
-    a.metric("Customer", len(cust))
-    b.metric("Jobsite / cabang", len(df))
-    c.metric("Grup", len(grup))
-    if dasar_hdr:
-        thn_hdr = max(r_["bulan"][:4] for r_ in dasar_hdr)
-        pj_th = [r_ for r_ in dasar_hdr if r_["bulan"][:4] == thn_hdr]
-        nilai_hdr = sum(r_["nilai"] for r_ in pj_th if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT))
-        kg_hdr = sum(r_["kg"] for r_ in pj_th)
-        d.metric(f"Penjualan {thn_hdr}", rp_ringkas(nilai_hdr), help=rp(nilai_hdr) + " (nilai kwitansi, tunai + kredit)")
-        e.metric(f"Volume {thn_hdr}", f"{kg_hdr / 1000:,.0f} ton".replace(",", "."), help=f"{kg_hdr / 1000:,.1f} ton dari surat jalan tidak batal".replace(",", "X").replace(".", ",").replace("X", "."))
-    else:
-        d.metric("Penjualan", "-")
-        e.metric("Volume", "-")
-
 # ---------------- Keluhan & buku kontak PIC (dipakai di halaman detail pelanggan dan tab Keluhan) ----------------
 def _norm_teks(x):
     return " ".join(str(x).split()).lower()
@@ -4094,6 +4078,21 @@ def _cepat_sel():  # memilih dari pencarian mengosongkan tombol
 
 if tab_beranda is not None:
     with tab_beranda:
+        if "Pelanggan" in menu_ok or "Grup" in menu_ok:   # kartu ringkasan hanya di Beranda
+            a, b, c, d, e = st.columns([1, 1, 1, 2, 1.6])
+            a.metric("Customer", len(cust))
+            b.metric("Jobsite / cabang", len(df))
+            c.metric("Grup", len(grup))
+            if dasar_hdr:
+                thn_hdr = max(r_["bulan"][:4] for r_ in dasar_hdr)
+                pj_th = [r_ for r_ in dasar_hdr if r_["bulan"][:4] == thn_hdr]
+                nilai_hdr = sum(r_["nilai"] for r_ in pj_th if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT))
+                kg_hdr = sum(r_["kg"] for r_ in pj_th)
+                d.metric(f"Penjualan {thn_hdr}", rp_ringkas(nilai_hdr), help=rp(nilai_hdr) + " (nilai kwitansi, tunai + kredit)")
+                e.metric(f"Volume {thn_hdr}", f"{kg_hdr / 1000:,.0f} ton".replace(",", "."), help=f"{kg_hdr / 1000:,.1f} ton dari surat jalan tidak batal".replace(",", "X").replace(".", ",").replace("X", "."))
+            else:
+                d.metric("Penjualan", "-")
+                e.metric("Volume", "-")
         st.subheader(f"Selamat datang, {pengguna['nama'] or pengguna['username']}")
         st.caption(f"{hari_ini():%d-%m-%Y} · pilih menu di samping kiri.")
         if st.button("🔄 Muat ulang semua data", key="bt_muat_ulang",
@@ -4110,8 +4109,7 @@ if tab_beranda is not None:
                 t_buka = tg_b.assign(selisih=(tg_b["tempo"] - hari_b).dt.days)
         except Exception:
             pass
-        b1_, b2_, b3_, b4_ = st.columns(4)
-        b1_.metric("Customer", n_cus_b)
+        b2_, b3_, b4_ = st.columns(3)
         b2_.metric("Tugas saya terbuka", len(t_buka))
         b3_.metric("Terlambat", int((t_buka["selisih"] < 0).sum()) if not t_buka.empty else 0)
         b4_.metric("Jatuh tempo hari ini", int((t_buka["selisih"] == 0).sum()) if not t_buka.empty else 0)
