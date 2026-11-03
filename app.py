@@ -1686,7 +1686,7 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
 nama_tab = ["Beranda"] + menu_ok + (["Pengguna"] if pengguna["peran"] == "admin" else [])
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
-IKON_MENU = {"Beranda": "house", "Catat cepat": "lightning-charge", "Pelanggan": "people", "Aktivitas": "clipboard-check", "Grup": "diagram-3", "Tambah pelanggan": "person-plus",
+IKON_MENU = {"Beranda": "house", "Catat Cepat Interaksi": "lightning-charge", "Pelanggan": "people", "Aktivitas": "clipboard-check", "Grup": "diagram-3", "Tambah pelanggan": "person-plus",
              "Tugas Internal": "check2-square", "Keluhan": "exclamation-triangle", "Dokumen": "folder2-open", "Penjualan & Pengiriman": "truck", "Pipeline": "funnel",
              "Surat Keluar": "envelope-paper", "Kalkulasi Harga": "calculator", "Pengguna": "shield-lock"}
 MENU_PP = "Penjualan & Pengiriman"
