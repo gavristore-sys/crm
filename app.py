@@ -7,6 +7,7 @@ import shutil
 from datetime import date, timedelta
 
 import pandas as pd
+import altair as alt
 import streamlit as st
 from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
@@ -4109,8 +4110,18 @@ if tab_beranda is not None:
                 st.markdown(f"**Volume tunai vs kredit per bulan {th_pil} (ton)**")
                 st.bar_chart(tabel_bulanan("kg", 1000.0), color=warna_tk)
             with g2_:
-                st.markdown(f"**Penjualan tunai vs kredit per bulan {th_pil} (Rp juta)**")
-                st.bar_chart(tabel_bulanan("nilai", 1e6), color=warna_tk)
+                st.markdown(f"**Penjualan tunai vs kredit per bulan {th_pil} (Rp miliar)**")
+                _pm = tabel_bulanan("nilai", 1e9)
+                _pm.index.name = "bulan"
+                _pl = _pm.reset_index().melt("bulan", var_name="jenis", value_name="miliar")
+                st.altair_chart(
+                    alt.Chart(_pl).mark_bar().encode(
+                        x=alt.X("bulan:N", sort=list(_pm.index), title=None, axis=alt.Axis(labelAngle=-90)),
+                        y=alt.Y("miliar:Q", title="Rp miliar", axis=alt.Axis(format=",.1f")),
+                        color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk), title=None),
+                        tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("jenis:N", title="Jenis"),
+                                 alt.Tooltip("miliar:Q", title="Rp miliar", format=",.2f")]),
+                    use_container_width=True)
             st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi; kredit = selain itu. Rincian per customer ada di menu Surat Jalan, tampilan Penjualan tunai & kredit.")
             h1_, h2_ = st.columns(2)
             with h1_:
@@ -4120,11 +4131,18 @@ if tab_beranda is not None:
                 d_top = d_th[d_th["bulan"].isin(bln_th[-opsi_per[per_pil]:])]
                 top_ = d_top.groupby("customer")["nilai"].sum()
                 top_ = top_[top_ > 0].sort_values(ascending=False).head(10)
-                st.markdown(f"**10 customer penjualan terbesar (Rp juta) · {per_pil.lower()}**")
+                st.markdown(f"**10 customer penjualan terbesar (Rp miliar) · {per_pil.lower()}**")
                 if top_.empty:
                     st.caption("Belum ada penjualan berkwitansi pada periode ini.")
                 else:
-                    st.bar_chart((top_ / 1e6).iloc[::-1], horizontal=True, color="#E42328")
+                    _tp = (top_ / 1e9).rename("miliar").reset_index()
+                    st.altair_chart(
+                        alt.Chart(_tp).mark_bar(color="#E42328").encode(
+                            y=alt.Y("customer:N", sort="-x", title=None, axis=alt.Axis(labelLimit=260)),
+                            x=alt.X("miliar:Q", title="Rp miliar", axis=alt.Axis(format=",.1f")),
+                            tooltip=[alt.Tooltip("customer:N", title="Customer"),
+                                     alt.Tooltip("miliar:Q", title="Rp miliar", format=",.2f")]),
+                        use_container_width=True)
             with h2_:
                 st.markdown(f"**Volume pengiriman per bulan {th_pil} (ton)**")
                 vol_t = d_th.groupby("bulan")["kg"].sum() / 1000.0
