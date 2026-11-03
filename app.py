@@ -917,8 +917,7 @@ try:
 except Exception:
     tgl_data_hdr = None
 
-st.title("CRM Pelanggan")
-if "pesan" in st.session_state:
+if "pesan" in st.session_state:   # judul halaman tidak ditampilkan lagi; nama menu sudah di sidebar
     st.success(st.session_state.pop("pesan"))
 # ---------------- Keluhan & buku kontak PIC (dipakai di halaman detail pelanggan dan tab Keluhan) ----------------
 def _norm_teks(x):
