@@ -1687,7 +1687,7 @@ nama_tab = ["Beranda"] + menu_ok + (["Pengguna"] if pengguna["peran"] == "admin"
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
 IKON_MENU = {"Beranda": "house", "Catat cepat": "lightning-charge", "Pelanggan": "people", "Aktivitas": "clipboard-check", "Grup": "diagram-3", "Tambah pelanggan": "person-plus",
-             "Tugas": "check2-square", "Keluhan": "exclamation-triangle", "Dokumen": "folder2-open", "Penjualan & Pengiriman": "truck", "Pipeline": "funnel",
+             "Tugas Internal": "check2-square", "Keluhan": "exclamation-triangle", "Dokumen": "folder2-open", "Penjualan & Pengiriman": "truck", "Pipeline": "funnel",
              "Surat Keluar": "envelope-paper", "Kalkulasi Harga": "calculator", "Pengguna": "shield-lock"}
 MENU_PP = "Penjualan & Pengiriman"
 SUB_PP = {"Cocokkan": "link-45deg", "Siklus penagihan": "arrow-repeat", "Piutang": "cash-coin", "Cek bukti bayar": "receipt",
@@ -1739,6 +1739,7 @@ tab_pengguna = _tab_menu.get("Pengguna")
 
 def bagian_interaksi(r, kunci_r, inter, riwayat):
     """Riwayat, catat, dan ubah interaksi satu customer."""
+    serumpun_df = df[df["nama_customer"].map(kunci_nama) == kunci_r]   # semua jobsite customer ini
     st.markdown("**Riwayat interaksi**")
     # saran isian: hanya dari catatan customer yang boleh dilihat akun ini; milik customer ini ditaruh di atas
     inter_ok = inter[inter["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
