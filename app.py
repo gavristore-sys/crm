@@ -1838,6 +1838,27 @@ with menu_slot:
                                          "nav-link-selected": {"background-color": "#E42328", "color": "#FFFFFF", "font-weight": "600"}})
     else:
         pilih_item = st.radio("Menu", item_menu, index=idx_aktif, key=kunci_menu + "_radio")
+    try:   # geser ikon+teks submenu ke kanan (menjorok) lewat skrip kecil pada iframe menu
+        import streamlit.components.v1 as _cmp
+        _cmp.html("""<script>
+        (function(){
+          function atur(){
+            try{
+              var fr=window.parent.document.querySelectorAll('iframe');
+              fr.forEach(function(f){
+                var d=f.contentDocument; if(!d) return;
+                d.querySelectorAll('a.nav-link').forEach(function(a){
+                  var t=(a.textContent||'').replace(/\u00a0/g,' ').trim();
+                  if(t.indexOf('- ')===0){ a.style.paddingLeft='34px'; }
+                });
+              });
+            }catch(e){}
+          }
+          atur(); setInterval(atur,400);
+        })();
+        </script>""", height=0)
+    except Exception:
+        pass
     st.divider()
 # terjemahkan pilihan sidebar menjadi menu + submenu; susun ulang sidebar bila submenu perlu dibuka/ditutup
 if pilih_item.startswith(_AWAL_SUB):
