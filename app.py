@@ -785,6 +785,30 @@ def rekap_penjualan_data(admin, kunci_boleh):
     return pjl.rekap(bangun_siklus(sj_bl, muat_pen("Permohonan").to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def piutang_beranda_data(admin, kunci_boleh, tgl):
+    """(total piutang, piutang umur kwitansi > 90 hari) per tanggal laporan; None bila data kwitansi belum ada. Sama dengan menu Piutang (dasar tanggal kwitansi)."""
+    if sambung_sj() is None:
+        return None
+    kwt_p, byr_p, ttk_p = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+    if not kwt_p:
+        return None
+    sj_p = muat_sj()
+    nama_p = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_p.to_dict("records") if r_["k_cus"]},
+              **dict(zip(df["id"].astype(str), df["nama_customer"]))}
+    jt_p = pd.to_numeric(df["jt_tempo"], errors="coerce")
+    jt_kc = {str(i_): int(j_) for i_, j_ in zip(df["id"], jt_p) if pd.notna(j_) and j_ > 0}
+    piu_p, _ = bangun_piutang(kwt_p, byr_p, ttk_p, nama_p, jt_kc, tgl)
+    if not admin:
+        piu_p = [p_ for p_ in piu_p if kunci_nama(p_["customer"]) in set(kunci_boleh)]
+    bel_p = [p_ for p_ in piu_p if not p_["lunas"]]
+    return (sum(p_["sisa"] for p_ in bel_p), sum(p_["sisa"] for p_ in bel_p if p_["umur_kwt"] > 90))
+
+
+try:
+    piutang_hdr = piutang_beranda_data(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini())
+except Exception:
+    piutang_hdr = None
 try:
     dasar_hdr = rekap_penjualan_data(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))))
 except Exception:
@@ -4079,10 +4103,13 @@ def _cepat_sel():  # memilih dari pencarian mengosongkan tombol
 if tab_beranda is not None:
     with tab_beranda:
         if "Pelanggan" in menu_ok or "Grup" in menu_ok:   # kartu ringkasan hanya di Beranda
-            a, b, c, d, e = st.columns([1, 1, 1, 2, 1.6])
-            a.metric("Customer", len(cust))
-            b.metric("Jobsite / cabang", len(df))
-            c.metric("Grup", len(grup))
+            a, b, d, e = st.columns([1.6, 1.6, 1.6, 1.3])
+            if piutang_hdr:
+                a.metric("Piutang terbaru", rp_ringkas(piutang_hdr[0]), help=rp(piutang_hdr[0]) + f" · posisi per {hari_ini():%d-%m-%Y}, sisa semua kwitansi belum lunas (sama dengan menu Piutang)")
+                b.metric("Piutang > 90 hari", rp_ringkas(piutang_hdr[1]), help=rp(piutang_hdr[1]) + " · sisa kwitansi yang umurnya lebih dari 90 hari sejak tanggal kwitansi")
+            else:
+                a.metric("Piutang terbaru", "-")
+                b.metric("Piutang > 90 hari", "-")
             if dasar_hdr:
                 thn_hdr = max(r_["bulan"][:4] for r_ in dasar_hdr)
                 pj_th = [r_ for r_ in dasar_hdr if r_["bulan"][:4] == thn_hdr]
