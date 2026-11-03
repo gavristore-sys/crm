@@ -2259,7 +2259,7 @@ if tab1 is not None:
 
         st.caption(f"{len(f)} dari {len(df)} baris. Klik satu baris untuk melihat detail.")
         sel = st.dataframe(
-            f[["id", "nama_customer", "nama_jobsite", "kota", "marketing", "cara_bayar", "plafon", "jt_tempo",
+            f[["id", "nama_customer", "nama_jobsite", "kota", "unit", "marketing", "cara_bayar", "plafon", "jt_tempo",
                "terakhir_dihubungi", "kd_group"]],
             hide_index=True, width="stretch", on_select="rerun",
             selection_mode="single-row", column_config=PLAFON)
