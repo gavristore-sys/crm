@@ -4070,6 +4070,7 @@ if tab_beranda is not None:
                 if dasar_b:
                     d_b = pd.DataFrame(dasar_b)
                     d_b["kategori"] = d_b["kategori"].replace({pjl.BELUM_KWT: "Belum dikwitansi", pjl.TANPA_KWT: "Belum dikwitansi"})
+                    d_all = d_b.copy()
                     urut_kat = ["Tunai", "Kredit", "Belum dikwitansi"]
                     warna_kat = ["#E42328", "#8E8A8B", "#F2A900"]
                     bulan_b = sorted(d_b["bulan"].unique())[-6:]
@@ -4088,6 +4089,23 @@ if tab_beranda is not None:
                         pj_b = tabel_bulanan("nilai", 1e6)[["Tunai", "Kredit"]]
                         st.bar_chart(pj_b, color=warna_kat[:2], stack=True)
                     st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi. Rincian per customer ada di menu Surat Jalan, tampilan Penjualan tunai & kredit.")
+                    h1_, h2_ = st.columns(2)
+                    with h1_:
+                        opsi_per = {"6 bulan terakhir": 6, "3 bulan terakhir": 3, "Bulan terbaru": 1, "Semua bulan": 999}
+                        per_pil = st.selectbox("Periode 10 customer terbesar", list(opsi_per), key="bt_periode")
+                        bln_all = sorted(d_all["bulan"].unique())
+                        d_top = d_all[d_all["bulan"].isin(bln_all[-opsi_per[per_pil]:])]
+                        top_ = d_top.groupby("customer")["nilai"].sum()
+                        top_ = top_[top_ > 0].sort_values(ascending=False).head(10)
+                        st.markdown(f"**10 customer penjualan terbesar (Rp juta) · {per_pil.lower()}**")
+                        if top_.empty:
+                            st.caption("Belum ada penjualan berkwitansi pada periode ini.")
+                        else:
+                            st.bar_chart((top_ / 1e6).iloc[::-1], horizontal=True, color="#E42328")
+                    with h2_:
+                        st.markdown("**Volume pengiriman per bulan (ton)**")
+                        vol_t = (d_all.groupby("bulan")["kg"].sum() / 1000.0).sort_index().tail(12)
+                        st.bar_chart(vol_t, color="#E42328")
         except Exception as e:
             st.caption(f"Grafik penjualan belum bisa ditampilkan: {e}")
 
