@@ -423,6 +423,91 @@ def sesi_drive_data():
 
 
 @st.cache_resource
+def _jejak_impor_drive():
+    """{id file Drive: modifiedTime yang sudah diimpor} selama server berjalan; berkas yang sama tidak diunduh ulang."""
+    return {}
+
+
+def perbarui_dari_drive(lapor=lambda t_: None, jumlah_bulan=2):
+    """Baca berkas DBF yang BARU dari folder 2 bulan terakhir di Drive (arsip besar seperti jtc.7z tidak dibaca), lalu impor ke Sheet.
+    Mengembalikan (ringkasan, galat) berupa daftar teks. Cara gabung sama dengan menu Impor (data lama tidak dihapus)."""
+    if not _rahasia("drive_folder_data"):
+        return [], ["drive_folder_data belum diisi di Secrets."]
+    ws_sj_ = sambung_sj()
+    if ws_sj_ is None:
+        return [], ["Google Sheet belum terhubung."]
+    sesi_ = sesi_drive_data()
+    induk_ = drive_io.id_folder(_rahasia("drive_folder_data"))
+    lapor("Membaca daftar folder bulan di Drive...")
+    bulan_ = sorted((f_ for f_ in drive_io.daftar_anak(sesi_, induk_) if f_["mimeType"] == drive_io.FOLDER and re.fullmatch(r"\d{6}", f_["name"])),
+                    key=lambda f_: f_["name"])[-jumlah_bulan:]
+    if not bulan_:
+        return [], ["Tidak ada folder bulan (mis. 202611) di folder data Drive."]
+    jejak_ = _jejak_impor_drive()
+    berkas_, baru_ = [], []
+    for fb_ in bulan_:
+        for f_ in drive_io.daftar_anak(sesi_, fb_["id"]):
+            if f_["mimeType"] != drive_io.FOLDER and nama_dbt(f_["name"]):
+                berkas_.append((fb_["name"], f_))
+                if jejak_.get(f_["id"]) != f_["modifiedTime"]:
+                    baru_.append((fb_["name"], f_))
+    lapor(f"Folder {', '.join(f_['name'] for f_ in bulan_)}: {len(berkas_)} berkas DBT, {len(baru_)} baru atau berubah.")
+    if not baru_:
+        return ["Tidak ada berkas baru di Drive sejak pembaruan terakhir."], []
+    galat_, hasil_ = [], []
+    for jalur_, f_ in baru_:
+        lapor(f"Mengunduh {jalur_}/{f_['name']}...")
+        try:
+            raw_ = drive_io.unduh_file(sesi_, f_["id"])
+            jn_, rc_, _jml, _lw = baca_berkas(raw_, TAHUN_AWAL, jalur_)
+        except Exception as e_:
+            galat_.append(f"{jalur_}/{f_['name']}: gagal dibaca ({e_})")
+            continue
+        hasil_.append((jalur_, f_["name"], jn_, rc_, f_))
+    paket_ = gabung_folder([(j_, n_, jn_, rc_) for j_, n_, jn_, rc_, _f in sorted(hasil_, key=lambda x_: (x_[0], x_[1].lower()))])
+    ringkas_, jenis_gagal_ = [], set()
+    for jn_, rc_ in paket_.items():
+        if not rc_:
+            continue
+        lapor(f"Menyimpan {jn_} ({len(rc_)} baris) ke Sheet...")
+        try:
+            if jn_ == "SuratJalan":
+                h_ = impor_sj(ws_sj_, rc_)
+                ringkas_.append(f"surat jalan {h_[0]} baru, {h_[1]} diperbarui")
+            else:
+                b_, u_, s_, t_ = gabung_isi(sambung_pen(jn_), jn_, rc_)
+                ringkas_.append(f"{jn_}: {b_} baru, {u_} diperbarui")
+        except Exception as e_:
+            jenis_gagal_.add(jn_)
+            galat_.append(f"{jn_}: gagal disimpan ({e_})")
+    for _j, _n, jn_, _rc, f_ in hasil_:
+        if jn_ not in jenis_gagal_:
+            jejak_[f_["id"]] = f_["modifiedTime"]
+    return ringkas_, galat_
+
+
+def tombol_muat_ulang(kunci):
+    """Satu tombol: ambil berkas DBF baru dari Drive (2 bulan terakhir) ke Sheet bila akun boleh input, lalu muat ulang semua tampilan."""
+    if not st.button("\U0001f504 Muat ulang semua data", key=kunci,
+                     help="Mengambil berkas DBF baru dari Google Drive (folder 2 bulan terakhir, arsip besar tidak dibaca) lalu menyimpannya ke Sheet, kemudian memuat ulang semua tampilan. "
+                          "Akun tanpa hak input hanya memuat ulang tampilan."):
+        return
+    pesan_ = []
+    boleh_ = pengguna["peran"] == "admin" or bisa_input
+    if boleh_ and _rahasia("drive_folder_data") and sambung_sj() is not None:
+        with st.status("Memperbarui data dari Google Drive...", expanded=True) as stt_:
+            try:
+                ringkas_, galat_ = perbarui_dari_drive(stt_.write)
+            except Exception as e_:
+                ringkas_, galat_ = [], [f"{type(e_).__name__}: {e_}"]
+            stt_.update(label="Selesai" if not galat_ else "Selesai dengan catatan", state="complete" if not galat_ else "error")
+        pesan_ = ringkas_ + [f"Perhatian: {g_}" for g_ in galat_]
+    st.cache_data.clear()
+    st.session_state["pesan"] = "Data dimuat ulang. " + "; ".join(pesan_) if pesan_ else "Data dimuat ulang."
+    st.rerun()
+
+
+@st.cache_resource
 def sesi_drive_rencana():
     """Sesi Drive untuk membaca spreadsheet rencana (folder drive_folder_rencana)."""
     if not _rahasia("drive_folder_rencana"):
@@ -2693,10 +2778,7 @@ if tab_sj is not None:
 
             n_batal = sum(1 for s in sj_list if sj_batal(s))
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
-            if st.button("🔄 Muat ulang semua data", key="sj_muat_ulang",
-                         help="Memuat ulang semua data menu Penjualan & Pengiriman (Sheet, data impor DBF, dan file rencana di Drive). Data disimpan sementara 5 menit; klik ini setelah ada perubahan."):
-                st.cache_data.clear()
-                st.rerun()
+            tombol_muat_ulang("sj_muat_ulang")
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Surat jalan", len(sj_list) - n_batal)
             m2.metric("Belum dicocokkan", n_belum)
@@ -4216,10 +4298,7 @@ if tab_beranda is not None:
                        + ". Data diimpor dari DBF; bila tanggalnya sudah lama, cek unggahan otomatis di komputer kantor.")
         st.subheader(f"Selamat datang, {pengguna['nama'] or pengguna['username']}")
         st.caption(f"{hari_ini():%d-%m-%Y} · pilih menu di samping kiri.")
-        if st.button("🔄 Muat ulang semua data", key="bt_muat_ulang",
-                     help="Memuat ulang semua data (Sheet, data impor DBF, dan file di Drive). Data disimpan sementara 5 menit; klik ini setelah ada perubahan. Angka dan grafik di Beranda ikut diperbarui."):
-            st.cache_data.clear()
-            st.rerun()
+        tombol_muat_ulang("bt_muat_ulang")
         hari_b = pd.Timestamp(hari_ini())
         n_cus_b = int(df["nama_customer"].map(kunci_nama).nunique())
         t_buka = pd.DataFrame()
