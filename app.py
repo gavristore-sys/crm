@@ -1818,12 +1818,13 @@ with menu_slot:
         st.session_state.setdefault(_k, _v)
     if st.session_state["nav_menu"] not in nama_tab:
         st.session_state["nav_menu"] = "Beranda"
-    buka_sub = MENU_PP in nama_tab and st.session_state["nav_menu"] == MENU_PP
+    ada_pp = MENU_PP in nama_tab   # submenu Penjualan & Pengiriman selalu ditampilkan
+    buka_sub = ada_pp and st.session_state["nav_menu"] == MENU_PP   # True bila yang aktif salah satu submenu
     item_menu, ikon_menu = [], []
     for m_ in nama_tab:
         item_menu.append(m_)
         ikon_menu.append(IKON_MENU.get(m_, "circle"))
-        if m_ == MENU_PP and buka_sub:
+        if m_ == MENU_PP:
             for sub_, ik_ in SUB_PP.items():
                 item_menu.append(_AWAL_SUB + sub_)
                 ikon_menu.append(ik_)
