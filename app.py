@@ -770,15 +770,42 @@ cust = ringkas_customer(df)
 grup = ringkas_grup(cust)
 PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="Rp %d")}
 
+@st.cache_data(ttl=300, show_spinner=False)
+def rekap_penjualan_data(admin, kunci_boleh):
+    """Baris dasar volume dan penjualan (tunai/kredit) per surat jalan dan kwitansi; [] bila data belum ada."""
+    if sambung_sj() is None:
+        return []
+    sj_b = muat_sj()
+    if not admin:
+        sj_b = sj_b[sj_b["n_cus"].map(kunci_nama).isin(set(kunci_boleh))]
+    sj_bl = sj_b.to_dict("records")
+    kwt_b, byr_b, ttk_b = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+    return pjl.rekap(bangun_siklus(sj_bl, muat_pen("Permohonan").to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
+
+
+try:
+    dasar_hdr = rekap_penjualan_data(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))))
+except Exception:
+    dasar_hdr = []
+
 st.title("CRM Pelanggan")
 if "pesan" in st.session_state:
     st.success(st.session_state.pop("pesan"))
 if "Pelanggan" in menu_ok or "Grup" in menu_ok:
-    a, b, c, d = st.columns(4)
+    a, b, c, d, e = st.columns(5)
     a.metric("Customer", len(cust))
     b.metric("Jobsite / cabang", len(df))
     c.metric("Grup", len(grup))
-    d.metric("Total plafon", rp_ringkas(cust["plafon"].sum()), help=rp(cust["plafon"].sum()))
+    if dasar_hdr:
+        thn_hdr = max(r_["bulan"][:4] for r_ in dasar_hdr)
+        pj_th = [r_ for r_ in dasar_hdr if r_["bulan"][:4] == thn_hdr]
+        nilai_hdr = sum(r_["nilai"] for r_ in pj_th if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT))
+        kg_hdr = sum(r_["kg"] for r_ in pj_th)
+        d.metric(f"Penjualan {thn_hdr}", rp_ringkas(nilai_hdr), help=rp(nilai_hdr) + " (nilai kwitansi, tunai + kredit)")
+        e.metric(f"Volume {thn_hdr}", f"{kg_hdr / 1000:,.0f} ton".replace(",", "."), help=f"{kg_hdr / 1000:,.1f} ton dari surat jalan tidak batal".replace(",", "X").replace(".", ",").replace("X", "."))
+    else:
+        d.metric("Penjualan", "-")
+        e.metric("Volume", "-")
 
 # ---------------- Keluhan & buku kontak PIC (dipakai di halaman detail pelanggan dan tab Keluhan) ----------------
 def _norm_teks(x):
@@ -4059,55 +4086,50 @@ if tab_beranda is not None:
                 st.markdown("**Perlu perhatian**")
                 for _, t_ in urgen_.head(8).iterrows():
                     st.markdown(f"- {'🔴' if t_['selisih'] < 0 else '🟠'} {t_['judul']} · **{t_['nama_customer'] or 'Internal · ' + (t_['kategori'] or 'Umum')}** · {t_['jatuh_tempo']}")
-        try:
-            if sambung_sj() is not None:
-                sj_b = muat_sj()
-                if pengguna["peran"] != "admin":
-                    sj_b = sj_b[sj_b["n_cus"].map(kunci_nama).isin(set(df["nama_customer"].map(kunci_nama)))]
-                sj_bl = sj_b.to_dict("records")
-                kwt_b, byr_b, ttk_b = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
-                dasar_b = pjl.rekap(bangun_siklus(sj_bl, muat_pen("Permohonan").to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
-                if dasar_b:
-                    d_b = pd.DataFrame(dasar_b)
-                    d_b["kategori"] = d_b["kategori"].replace({pjl.BELUM_KWT: "Belum dikwitansi", pjl.TANPA_KWT: "Belum dikwitansi"})
-                    d_all = d_b.copy()
-                    urut_kat = ["Tunai", "Kredit", "Belum dikwitansi"]
-                    warna_kat = ["#E42328", "#8E8A8B", "#F2A900"]
-                    bulan_b = sorted(d_b["bulan"].unique())[-6:]
-                    d_b = d_b[d_b["bulan"].isin(bulan_b)]
+        if dasar_hdr:
+            d_all = pd.DataFrame(dasar_hdr)
+            d_all["kategori"] = d_all["kategori"].replace({pjl.BELUM_KWT: "Belum dikwitansi", pjl.TANPA_KWT: "Belum dikwitansi"})
+            tahun_l = sorted({b_[:4] for b_ in d_all["bulan"].unique()}, reverse=True)
+            th_pil = st.selectbox("Tahun grafik", tahun_l, index=0, key="bt_tahun")
+            d_th = d_all[d_all["bulan"].str[:4] == th_pil]
+            nama_bln = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+            label_bln = [f"{i_ + 1:02d} {n_}" for i_, n_ in enumerate(nama_bln)]
+            warna_tk = ["#E42328", "#8E8A8B"]
 
-                    def tabel_bulanan(kolom, bagi):
-                        pv = d_b.pivot_table(index="bulan", columns="kategori", values=kolom, aggfunc="sum", fill_value=0.0) / bagi
-                        return pv.reindex(columns=urut_kat, fill_value=0.0).reindex(bulan_b, fill_value=0.0)
+            def tabel_bulanan(kolom, bagi):
+                pv = d_th.pivot_table(index="bulan", columns="kategori", values=kolom, aggfunc="sum", fill_value=0.0) / bagi
+                pv = pv.reindex(columns=["Tunai", "Kredit"], fill_value=0.0)
+                pv = pv.reindex([f"{th_pil}-{m_:02d}" for m_ in range(1, 13)], fill_value=0.0)
+                pv.index = label_bln
+                return pv
 
-                    g1_, g2_ = st.columns(2)
-                    with g1_:
-                        st.markdown("**Volume tunai vs kredit per bulan (ton)**")
-                        st.bar_chart(tabel_bulanan("kg", 1000.0), color=warna_kat, stack=True)
-                    with g2_:
-                        st.markdown("**Penjualan tunai vs kredit per bulan (Rp juta)**")
-                        pj_b = tabel_bulanan("nilai", 1e6)[["Tunai", "Kredit"]]
-                        st.bar_chart(pj_b, color=warna_kat[:2], stack=True)
-                    st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi. Rincian per customer ada di menu Surat Jalan, tampilan Penjualan tunai & kredit.")
-                    h1_, h2_ = st.columns(2)
-                    with h1_:
-                        opsi_per = {"6 bulan terakhir": 6, "3 bulan terakhir": 3, "Bulan terbaru": 1, "Semua bulan": 999}
-                        per_pil = st.selectbox("Periode 10 customer terbesar", list(opsi_per), key="bt_periode")
-                        bln_all = sorted(d_all["bulan"].unique())
-                        d_top = d_all[d_all["bulan"].isin(bln_all[-opsi_per[per_pil]:])]
-                        top_ = d_top.groupby("customer")["nilai"].sum()
-                        top_ = top_[top_ > 0].sort_values(ascending=False).head(10)
-                        st.markdown(f"**10 customer penjualan terbesar (Rp juta) · {per_pil.lower()}**")
-                        if top_.empty:
-                            st.caption("Belum ada penjualan berkwitansi pada periode ini.")
-                        else:
-                            st.bar_chart((top_ / 1e6).iloc[::-1], horizontal=True, color="#E42328")
-                    with h2_:
-                        st.markdown("**Volume pengiriman per bulan (ton)**")
-                        vol_t = (d_all.groupby("bulan")["kg"].sum() / 1000.0).sort_index().tail(12)
-                        st.bar_chart(vol_t, color="#E42328")
-        except Exception as e:
-            st.caption(f"Grafik penjualan belum bisa ditampilkan: {e}")
+            g1_, g2_ = st.columns(2)
+            with g1_:
+                st.markdown(f"**Volume tunai vs kredit per bulan {th_pil} (ton)**")
+                st.bar_chart(tabel_bulanan("kg", 1000.0), color=warna_tk, stack=False)
+            with g2_:
+                st.markdown(f"**Penjualan tunai vs kredit per bulan {th_pil} (Rp juta)**")
+                st.bar_chart(tabel_bulanan("nilai", 1e6), color=warna_tk, stack=False)
+            st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi; kredit = selain itu. Rincian per customer ada di menu Surat Jalan, tampilan Penjualan tunai & kredit.")
+            h1_, h2_ = st.columns(2)
+            with h1_:
+                opsi_per = {f"Satu tahun {th_pil}": 99, "3 bulan terakhir": 3, "Bulan terbaru": 1}
+                per_pil = st.selectbox("Periode 10 customer terbesar", list(opsi_per), key="bt_periode")
+                bln_th = sorted(d_th["bulan"].unique())
+                d_top = d_th[d_th["bulan"].isin(bln_th[-opsi_per[per_pil]:])]
+                top_ = d_top.groupby("customer")["nilai"].sum()
+                top_ = top_[top_ > 0].sort_values(ascending=False).head(10)
+                st.markdown(f"**10 customer penjualan terbesar (Rp juta) · {per_pil.lower()}**")
+                if top_.empty:
+                    st.caption("Belum ada penjualan berkwitansi pada periode ini.")
+                else:
+                    st.bar_chart((top_ / 1e6).iloc[::-1], horizontal=True, color="#E42328")
+            with h2_:
+                st.markdown(f"**Volume pengiriman per bulan {th_pil} (ton)**")
+                vol_t = d_th.groupby("bulan")["kg"].sum() / 1000.0
+                vol_t = vol_t.reindex([f"{th_pil}-{m_:02d}" for m_ in range(1, 13)], fill_value=0.0)
+                vol_t.index = label_bln
+                st.bar_chart(vol_t, color="#E42328")
 
 if tab_cepat is not None:
     with tab_cepat:
