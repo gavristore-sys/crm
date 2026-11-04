@@ -1841,11 +1841,15 @@ def buka_piutang(hanya_90):
     st.session_state["pi_90"] = bool(hanya_90)
 
 
+def _klik_menu(item):
+    """Tombol menu sidebar: simpan pilihan sebelum halaman digambar ulang."""
+    if item.startswith(_AWAL_SUB):
+        st.session_state["nav_menu"], st.session_state["nav_sub"] = MENU_PP, item[len(_AWAL_SUB):]
+    else:
+        st.session_state["nav_menu"] = item
+
+
 with menu_slot:
-    try:
-        from streamlit_option_menu import option_menu
-    except ImportError:
-        option_menu = None
     for _k, _v in (("nav_menu", "Beranda"), ("nav_sub", "Cocokkan")):
         st.session_state.setdefault(_k, _v)
     if st.session_state["nav_menu"] not in nama_tab:
@@ -1862,14 +1866,13 @@ with menu_slot:
                 ikon_menu.append(ik_)
     aktif = _AWAL_SUB + st.session_state["nav_sub"] if buka_sub else st.session_state["nav_menu"]
     idx_aktif = item_menu.index(aktif) if aktif in item_menu else 0
-    kunci_menu = "menu_utama_sub" if buka_sub else "menu_utama"
-    if option_menu is not None:
-        pilih_item = option_menu(None, item_menu, icons=ikon_menu, default_index=idx_aktif, key=kunci_menu,
-                                 styles={"icon": {"color": "inherit", "font-size": "15px"},   # ikut warna teks: putih saat aktif
-                                         "nav-link": {"font-size": "14px", "text-align": "left", "margin": "1px 0"},
-                                         "nav-link-selected": {"background-color": "#E42328", "color": "#FFFFFF", "font-weight": "600"}})
-    else:
-        pilih_item = st.radio("Menu", item_menu, index=idx_aktif, key=kunci_menu + "_radio")
+    # tombol bawaan Streamlit: tidak bergantung pada komponen luar yang bisa gagal dimuat di browser
+    st.markdown('<style>section[data-testid="stSidebar"] .stButton button{justify-content:flex-start;text-align:left}'
+                'section[data-testid="stSidebar"] .stButton button p{text-align:left}</style>', unsafe_allow_html=True)
+    pilih_item = item_menu[idx_aktif]
+    for i_, item_ in enumerate(item_menu):
+        st.button(item_, key=f"menu_{i_}", type="primary" if i_ == idx_aktif else "secondary", width="stretch",
+                  on_click=_klik_menu, args=(item_,))
     st.divider()
 # terjemahkan pilihan sidebar menjadi menu + submenu; susun ulang sidebar bila submenu perlu dibuka/ditutup
 if pilih_item.startswith(_AWAL_SUB):
