@@ -9,7 +9,7 @@ from datetime import date, timedelta
 import pandas as pd
 import altair as alt
 import streamlit as st
-from unit import UNIT_BAWAAN, daftar_unit, unit_dari
+from unit import UNIT_BAWAAN, daftar_unit, kunci_folder_data, unit_dari
 from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
@@ -291,26 +291,51 @@ def muat_dokumen():
     return d.sort_values("_n", ascending=False).drop(columns=["_n"])
 
 
+def unit_aktif():
+    """Unit yang sedang dipilih di sidebar; JTC bila pilihan unit belum tampil (baru ada satu unit)."""
+    return unit_dari(st.session_state.get("filter_unit"))
+
+
+def folder_data_unit():
+    """Isi Secrets folder data Drive unit aktif: drive_folder_data (JTC), drive_folder_data_JTI, drive_folder_data_GBU."""
+    return _rahasia(kunci_folder_data(unit_aktif()))
+
+
 @st.cache_resource
-def sambung_sj():
-    """Tab 'SuratJalan' (dibuat otomatis jika belum ada), atau None (mode lokal)."""
+def _sambung_sj(unit):
+    """Tab surat jalan sebuah unit (dibuat otomatis jika belum ada), atau None (mode lokal)."""
     sh = buka_sheet()
-    return None if sh is None else ws_suratjalan(sh)
+    return None if sh is None else ws_suratjalan(sh, unit)
+
+
+def sambung_sj():
+    return _sambung_sj(unit_aktif())
 
 
 @st.cache_data(ttl=300)
-def muat_sj():
-    ws = sambung_sj()
+def _muat_sj(unit):
+    ws = _sambung_sj(unit)
     d = pd.DataFrame(baca_sj(ws)) if ws is not None else pd.DataFrame()
     d = d.reindex(columns=KOLOM_SJ).fillna("").astype(str)
     return d[d["no_do"].str.strip() != ""]  # baris kosong sisa penghapusan manual di Sheet diabaikan
 
 
+def muat_sj():
+    return _muat_sj(unit_aktif())
+
+
+muat_sj.clear = _muat_sj.clear
+
+
 @st.cache_resource
-def sambung_pen(jenis):
+def _sambung_pen(jenis, unit):
     """Tab salinan tabel internal (Permohonan, Kwitansi, Pembayaran, TandaTerima), atau None (mode lokal)."""
     sh = buka_sheet()
-    return None if sh is None else ws_tabel(sh, jenis)
+    return None if sh is None else ws_tabel(sh, jenis, unit)
+
+
+def sambung_pen(jenis):
+    return _sambung_pen(jenis, unit_aktif())
 
 
 @st.cache_resource
@@ -410,10 +435,17 @@ def intip_nomor(file_id, tahun):
 
 
 @st.cache_data(ttl=300)
-def muat_pen(jenis):
-    ws = sambung_pen(jenis)
+def _muat_pen(jenis, unit):
+    ws = _sambung_pen(jenis, unit)
     d = pd.DataFrame(baca_pen(ws)) if ws is not None else pd.DataFrame()
     return d.reindex(columns=TABEL_PEN[jenis]["kolom"]).fillna("").astype(str)
+
+
+def muat_pen(jenis):
+    return _muat_pen(jenis, unit_aktif())
+
+
+muat_pen.clear = _muat_pen.clear
 
 
 @st.cache_resource
@@ -433,13 +465,13 @@ def _jejak_impor_drive():
 def perbarui_dari_drive(lapor=lambda t_: None, jumlah_bulan=2):
     """Baca berkas DBF yang BARU dari folder 2 bulan terakhir di Drive (arsip besar seperti jtc.7z tidak dibaca), lalu impor ke Sheet.
     Mengembalikan (ringkasan, galat) berupa daftar teks. Cara gabung sama dengan menu Impor (data lama tidak dihapus)."""
-    if not _rahasia("drive_folder_data"):
-        return [], ["drive_folder_data belum diisi di Secrets."]
+    if not folder_data_unit():
+        return [], [f"{kunci_folder_data(unit_aktif())} belum diisi di Secrets."]
     ws_sj_ = sambung_sj()
     if ws_sj_ is None:
         return [], ["Google Sheet belum terhubung."]
     sesi_ = sesi_drive_data()
-    induk_ = drive_io.id_folder(_rahasia("drive_folder_data"))
+    induk_ = drive_io.id_folder(folder_data_unit())
     lapor("Membaca daftar folder bulan di Drive...")
     bulan_ = sorted((f_ for f_ in drive_io.daftar_anak(sesi_, induk_) if f_["mimeType"] == drive_io.FOLDER and re.fullmatch(r"\d{6}", f_["name"])),
                     key=lambda f_: f_["name"])[-jumlah_bulan:]
@@ -496,7 +528,7 @@ def tombol_muat_ulang(kunci):
         return
     pesan_ = []
     boleh_ = pengguna["peran"] == "admin" or bisa_input
-    if boleh_ and _rahasia("drive_folder_data") and sambung_sj() is not None:
+    if boleh_ and folder_data_unit() and sambung_sj() is not None:
         with st.status("Memperbarui data dari Google Drive...", expanded=True) as stt_:
             try:
                 ringkas_, galat_ = perbarui_dari_drive(stt_.write)
@@ -854,9 +886,9 @@ if "unit" not in df_semua.columns:  # hasil cache lama (sebelum kolom unit ada)
     df_semua = df_semua.assign(unit=UNIT_BAWAAN)
 _unit_ada = daftar_unit(df_semua["unit"])
 if len(_unit_ada) > 1:  # filter unit hanya muncul bila ada lebih dari satu unit
-    _unit_pilih = st.sidebar.selectbox("Unit", ["Semua unit"] + _unit_ada, key="filter_unit")
-    if _unit_pilih != "Semua unit":
-        df_semua = df_semua[df_semua["unit"] == _unit_pilih]
+    # satu unit per tampilan: surat jalan, kwitansi, dan pembayaran tiap unit ada di tab sendiri
+    _unit_pilih = st.sidebar.selectbox("Unit", _unit_ada, key="filter_unit")
+    df_semua = df_semua[df_semua["unit"] == _unit_pilih]
 if pengguna["peran"] == "admin":
     df = df_semua  # admin melihat semua customer
 else:  # marketing hanya melihat customer miliknya
@@ -867,7 +899,7 @@ grup = ringkas_grup(cust)
 PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="Rp %d")}
 
 @st.cache_data(ttl=300, show_spinner=False)
-def rekap_penjualan_data(admin, kunci_boleh):
+def rekap_penjualan_data(unit, admin, kunci_boleh):
     """Baris dasar volume dan penjualan (tunai/kredit) per surat jalan dan kwitansi; [] bila data belum ada."""
     if sambung_sj() is None:
         return []
@@ -880,7 +912,7 @@ def rekap_penjualan_data(admin, kunci_boleh):
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def piutang_beranda_data(admin, kunci_boleh, tgl):
+def piutang_beranda_data(unit, admin, kunci_boleh, tgl):
     """(total piutang, piutang umur kwitansi > 90 hari) per tanggal laporan; None bila data kwitansi belum ada. Sama dengan menu Piutang (dasar tanggal kwitansi)."""
     if sambung_sj() is None:
         return None
@@ -900,7 +932,7 @@ def piutang_beranda_data(admin, kunci_boleh, tgl):
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def tanggal_data_terakhir():
+def tanggal_data_terakhir(unit):
     """Tanggal terbaru tiap sumber data impor: (surat jalan, kwitansi, pembayaran); None bila belum ada."""
     if sambung_sj() is None:
         return None
@@ -912,17 +944,17 @@ def tanggal_data_terakhir():
 
 _galat_hdr = []
 try:
-    piutang_hdr = piutang_beranda_data(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini())
+    piutang_hdr = piutang_beranda_data(unit_aktif(), pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini())
 except Exception as e_:
     piutang_hdr = None
     _galat_hdr.append(f"piutang: {type(e_).__name__}: {e_}")
 try:
-    dasar_hdr = rekap_penjualan_data(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))))
+    dasar_hdr = rekap_penjualan_data(unit_aktif(), pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))))
 except Exception as e_:
     dasar_hdr = []
     _galat_hdr.append(f"penjualan: {type(e_).__name__}: {e_}")
 try:
-    tgl_data_hdr = tanggal_data_terakhir()
+    tgl_data_hdr = tanggal_data_terakhir(unit_aktif())
 except Exception:
     tgl_data_hdr = None
 
@@ -3500,7 +3532,7 @@ if tab_sj is not None:
                                "Surat jalan: nomor yang sudah ada diperbarui, yang baru ditambahkan, tautan PO tidak berubah. "
                                "Keempat tabel lain: baris dengan nomor yang sama diperbarui, yang baru ditambahkan, data bulan lain tidak dihapus (pembayaran: semua pembayaran sebuah kwitansi diganti oleh yang ada di berkas). Data yang ditandai terhapus di DBF dilewati.")
                     st.markdown("**Baca otomatis dari Google Drive**")
-                    if not _rahasia("drive_folder_data"):
+                    if not folder_data_unit():
                         st.caption("Belum diatur. Letakkan folder tiap bulan (berisi dbt002, dbt002_mhn, dbt003, dbt004, dbt005) di satu folder "
                                    "'data' di Google Drive, lalu isi `drive_folder_data` di Secrets dengan ID atau alamat folder itu "
                                    "(akun yang dipakai aplikasi harus bisa membukanya).")
@@ -3510,7 +3542,7 @@ if tab_sj is not None:
                             try:
                                 with st.status("Membaca folder data di Google Drive...", expanded=True) as stt:
                                     sesi_dd = sesi_drive_data()
-                                    induk_dd = drive_io.id_folder(_rahasia("drive_folder_data"))
+                                    induk_dd = drive_io.id_folder(folder_data_unit())
                                     nama_induk = drive_io.cek_folder(sesi_dd, induk_dd)
                                     berkas_dd = drive_io.cari_berkas(sesi_dd, induk_dd, lambda n_: nama_dbt(n_) or nama_arsip(n_))
                                     if not berkas_dd:

@@ -9,6 +9,7 @@ import gspread
 from crm_data import kunci_nama
 from sheets_io import _huruf, pastikan_kolom
 from tugas import sekarang
+from unit import UNIT_BAWAAN, nama_tab
 
 # Kolom DBT002 yang dipakai (nama huruf kecil). Di DBF, kolom nama kenek bernama N_KERNET -> disimpan sebagai n_kenek.
 KOLOM_DBF = ["no_do", "tgl_do", "k_cus", "n_cus", "no_mobil", "n_brg", "k_sales", "k_kenek", "kas_jalan", "fee_sales",
@@ -23,12 +24,13 @@ ANGKA = {"kas_jalan", "fee_sales", "fee_kenek", "qkotor_b", "qtera_b", "qbersih_
          "qbersih_m", "jml_km", "temperatur", "harga_po", "flagkirim"}
 
 
-def ws_suratjalan(sh):
-    """Tab 'SuratJalan'; dibuat otomatis jika belum ada."""
+def ws_suratjalan(sh, unit=UNIT_BAWAAN):
+    """Tab surat jalan sebuah unit ('SuratJalan' untuk unit bawaan); dibuat otomatis jika belum ada."""
+    tab = nama_tab("SuratJalan", unit)
     try:
-        ws = sh.worksheet("SuratJalan")
+        ws = sh.worksheet(tab)
     except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet("SuratJalan", rows=2000, cols=len(KOLOM))
+        ws = sh.add_worksheet(tab, rows=2000, cols=len(KOLOM))
         ws.update(range_name="A1", values=[KOLOM], value_input_option="RAW")
         return ws
     pastikan_kolom(ws, KOLOM)

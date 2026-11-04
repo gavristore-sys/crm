@@ -156,6 +156,16 @@ def test_menu_aplikasi_cocok_dengan_blok_halaman():
     assert len(cocok.group(1).split(", ")) == len(kode)
 
 
+def test_unit_bawaan_tetap_memakai_tab_dan_folder_lama():
+    sys.path.insert(0, str(AKAR))
+    from unit import kunci_folder_data, nama_tab
+    assert nama_tab("SuratJalan", "JTC") == "SuratJalan"
+    assert nama_tab("Kwitansi", "") == "Kwitansi"
+    assert nama_tab("SuratJalan", "jti") == "SuratJalan_JTI"
+    assert kunci_folder_data("JTC") == "drive_folder_data"
+    assert kunci_folder_data("GBU") == "drive_folder_data_GBU"
+
+
 if __name__ == "__main__":
     import traceback
     gagal = 0
