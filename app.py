@@ -1827,13 +1827,25 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
 nama_tab = ["Beranda"] + menu_ok + (["Pengguna"] if pengguna["peran"] == "admin" else [])
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
-IKON_MENU = {"Beranda": "house", "Catat Cepat Interaksi": "lightning-charge", "Pelanggan": "people", "Aktivitas": "clipboard-check", "Grup": "diagram-3", "Tambah pelanggan": "person-plus",
-             "Tugas Internal": "check2-square", "Keluhan": "exclamation-triangle", "Dokumen": "folder2-open", "Penjualan & Pengiriman": "truck", "Pipeline": "funnel",
-             "Surat Keluar": "envelope-paper", "Kalkulasi Harga": "calculator", "Pengguna": "shield-lock"}
+IKON_MENU = {"Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
+             "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
+             "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
+             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Pengguna": ":material/admin_panel_settings:"}
 MENU_PP = "Penjualan & Pengiriman"
-SUB_PP = {"Cocokkan": "link-45deg", "Siklus penagihan": "arrow-repeat", "Piutang": "cash-coin", "Cek bukti bayar": "receipt",
-          "Rencana vs realisasi": "bar-chart-steps", "Penjualan tunai & kredit": "wallet2", "Stok keluar harian": "box-seam",
-          "Per PO": "file-earmark-text", "Semua surat jalan": "list-ul", "Rekap supir & kenek": "person-badge", "Impor": "upload"}
+SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Piutang": ":material/payments:", "Cek bukti bayar": ":material/receipt_long:",
+          "Rencana vs realisasi": ":material/bar_chart:", "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
+          "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
+CSS_MENU = """<style>
+.st-key-menu_nav{gap:2px}
+.st-key-menu_nav button{justify-content:flex-start;min-height:36px;padding:4px 12px;border-radius:8px;border:none;box-shadow:none}
+.st-key-menu_nav button>div{justify-content:flex-start}
+.st-key-menu_nav button p{text-align:left;font-size:14px}
+.st-key-menu_nav button[kind="secondary"]{background:transparent}
+.st-key-menu_nav button[kind="secondary"]:hover{background:rgba(228,35,40,.10);color:inherit}
+.st-key-menu_nav button[kind="primary"] p{font-weight:600}
+.st-key-menu_nav [class*="st-key-menusub_"] button{min-height:30px;padding:2px 12px 2px 34px}
+.st-key-menu_nav [class*="st-key-menusub_"] button p{font-size:13px}
+</style>"""
 _AWAL_SUB = "\u00a0\u00a0\u00a0\u00a0- "   # penanda submenu di sidebar
 def buka_piutang(hanya_90):
     """Pintasan dari Beranda: buka Penjualan & Pengiriman > Piutang (opsional hanya umur > 90 hari)."""
@@ -1859,7 +1871,7 @@ with menu_slot:
     item_menu, ikon_menu = [], []
     for m_ in nama_tab:
         item_menu.append(m_)
-        ikon_menu.append(IKON_MENU.get(m_, "circle"))
+        ikon_menu.append(IKON_MENU.get(m_, ":material/circle:"))
         if m_ == MENU_PP:
             for sub_, ik_ in SUB_PP.items():
                 item_menu.append(_AWAL_SUB + sub_)
@@ -1867,12 +1879,13 @@ with menu_slot:
     aktif = _AWAL_SUB + st.session_state["nav_sub"] if buka_sub else st.session_state["nav_menu"]
     idx_aktif = item_menu.index(aktif) if aktif in item_menu else 0
     # tombol bawaan Streamlit: tidak bergantung pada komponen luar yang bisa gagal dimuat di browser
-    st.markdown('<style>section[data-testid="stSidebar"] .stButton button{justify-content:flex-start;text-align:left}'
-                'section[data-testid="stSidebar"] .stButton button p{text-align:left}</style>', unsafe_allow_html=True)
+    st.markdown(CSS_MENU, unsafe_allow_html=True)
     pilih_item = item_menu[idx_aktif]
-    for i_, item_ in enumerate(item_menu):
-        st.button(item_, key=f"menu_{i_}", type="primary" if i_ == idx_aktif else "secondary", width="stretch",
-                  on_click=_klik_menu, args=(item_,))
+    with st.container(key="menu_nav"):
+        for i_, item_ in enumerate(item_menu):
+            sub_ = item_.startswith(_AWAL_SUB)
+            st.button(item_[len(_AWAL_SUB):] if sub_ else item_, key=f"menu{'sub' if sub_ else ''}_{i_}", icon=ikon_menu[i_],
+                      type="primary" if i_ == idx_aktif else "secondary", width="stretch", on_click=_klik_menu, args=(item_,))
     st.divider()
 # terjemahkan pilihan sidebar menjadi menu + submenu; susun ulang sidebar bila submenu perlu dibuka/ditutup
 if pilih_item.startswith(_AWAL_SUB):
