@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import contextlib
 import re
+import threading
+import time
 import unicodedata
 from decimal import Decimal, InvalidOperation
 
@@ -108,6 +110,11 @@ class Cell:
         return f"<Cell R{self.row}C{self.col} {self.value!r}>"
 
 
+_TTL_META = 120  # detik; batas atas basi bila skema diubah proses lain
+_CACHE: dict = {}
+_KUNCI = threading.Lock()
+
+
 class PgSheet:
     """Pengganti objek Spreadsheet gspread."""
 
@@ -123,6 +130,8 @@ class PgSheet:
                              "postgresql://postgres.<ref>:<sandi>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require. "
                              "Ciri nilai yang tersimpan: " + diagnosa_dsn(dsn)) from None
         self._siap = False
+        self._kotor = False
+        self._ck = (self.dsn, self.schema)
         with self._tx() as cur:
             self._pastikan_skema(cur)
 
@@ -138,6 +147,9 @@ class PgSheet:
                 try:
                     yield cur
                     conn.commit()
+                    if self._kotor:
+                        self._kotor = False
+                        self._buang_cache()
                 except (psycopg2.OperationalError, psycopg2.InterfaceError):
                     self._pool.putconn(conn, close=True)
                     conn = None
@@ -146,11 +158,32 @@ class PgSheet:
                     continue
                 except Exception:
                     conn.rollback()
+                    if self._kotor:
+                        self._kotor = False
+                        self._buang_cache()
                     raise
                 return
             finally:
                 if conn is not None:
                     self._pool.putconn(conn)
+
+    # ---------- cache metadata (tab & kolom) di memori ----------
+    def _cache(self):
+        with _KUNCI:
+            return _CACHE.setdefault(self._ck, {"tab": {}, "kol": {}})
+
+    def _buang_cache(self):
+        with _KUNCI:
+            _CACHE.pop(self._ck, None)
+
+    def _ambil(self, jenis, kunci):
+        c = self._cache()[jenis].get(kunci)
+        if c and time.time() - c[0] < _TTL_META:
+            return c[1]
+        return None
+
+    def _simpan(self, jenis, kunci, nilai):
+        self._cache()[jenis][kunci] = (time.time(), nilai)
 
     def _t(self, nama):  # identifier ber-schema
         return sql.Identifier(self.schema, nama)
@@ -163,11 +196,15 @@ class PgSheet:
 
     # ---------- antarmuka Spreadsheet ----------
     def worksheet(self, judul: str) -> "PgWorksheet":
+        t = self._ambil("tab", judul)
+        if t:
+            return PgWorksheet(self, t, judul)
         with self._tx() as cur:
             cur.execute(sql.SQL("SELECT tabel FROM {} WHERE judul = %s").format(self._t("_tab")), (judul,))
             r = cur.fetchone()
         if not r:
             raise WorksheetNotFound(judul)
+        self._simpan("tab", judul, r[0])
         return PgWorksheet(self, r[0], judul)
 
     def worksheets(self):
@@ -187,6 +224,7 @@ class PgSheet:
                 if not cur.fetchone():
                     break
                 n += 1
+            self._kotor = True
             cur.execute(sql.SQL("CREATE TABLE {} (_baris bigserial PRIMARY KEY)").format(self._t(tabel)))
             cur.execute(sql.SQL("INSERT INTO {} (tabel, judul) VALUES (%s, %s)").format(self._t("_tab")), (tabel, title))
         return PgWorksheet(self, tabel, title)
@@ -197,6 +235,7 @@ class PgSheet:
             cur.execute(sql.SQL("SELECT tabel FROM {} WHERE judul = %s").format(self._t("_tab")), (judul,))
             r = cur.fetchone()
             if r:
+                self._kotor = True
                 cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(self._t(r[0])))
                 cur.execute(sql.SQL("DELETE FROM {} WHERE tabel = %s").format(self._t("_kolom")), (r[0],))
                 cur.execute(sql.SQL("DELETE FROM {} WHERE tabel = %s").format(self._t("_tab")), (r[0],))
@@ -231,6 +270,7 @@ class PgWorksheet:
 
     def _set_kolom(self, cur, header, tipe=None):
         """Awal: definisikan semua kolom (tabel masih tanpa kolom). Satu ALTER dan satu INSERT metadata."""
+        self.sh._kotor = True
         tipe = tipe or ["text"] * len(header)
         pakai, rows, add = {"_baris"}, [], []
         for i, (h, tp) in enumerate(zip(header, tipe), start=1):
@@ -248,6 +288,7 @@ class PgWorksheet:
 
     def _tambah_kolom(self, cur, sampai: int, kols):
         """Pastikan ada minimal `sampai` kolom."""
+        self.sh._kotor = True
         pakai = {k[1] for k in kols} | {"_baris"}
         for i in range(len(kols) + 1, sampai + 1):
             nama = f"kolom_{i}"
@@ -261,6 +302,7 @@ class PgWorksheet:
         return kols
 
     def _jadikan_teks(self, cur, kolom):
+        self.sh._kotor = True
         cur.execute(sql.SQL("ALTER TABLE {t} ALTER COLUMN {c} TYPE text USING trim_scale({c})::text").format(
             t=self.sh._t(self.tabel), c=sql.Identifier(kolom)))
         cur.execute(sql.SQL("UPDATE {} SET tipe='text' WHERE tabel=%s AND kolom=%s").format(self.sh._t("_kolom")), (self.tabel, kolom))
@@ -278,6 +320,7 @@ class PgWorksheet:
                 cur.execute(sql.SQL("SELECT NOT EXISTS (SELECT 1 FROM {t} WHERE {c} IS NOT NULL AND {c} !~ %s)").format(t=t, c=c),
                             (r"^\s*-?[0-9]+(\.[0-9]+)?\s*$",))
                 if cur.fetchone()[0]:
+                    self.sh._kotor = True
                     cur.execute(sql.SQL("ALTER TABLE {t} ALTER COLUMN {c} TYPE numeric USING NULLIF(trim({c}), '')::numeric").format(t=t, c=c))
                     cur.execute(sql.SQL("UPDATE {} SET tipe='numeric' WHERE tabel=%s AND kolom=%s").format(self.sh._t("_kolom")),
                                 (self.tabel, kols[i][1]))
@@ -316,7 +359,10 @@ class PgWorksheet:
         return v
 
     def _semua(self, cur, mentah=False):
-        kols = self._kolom(cur)
+        kols = self.sh._ambil("kol", self.tabel)
+        if kols is None:
+            kols = self._kolom(cur)
+            self.sh._simpan("kol", self.tabel, kols)
         if not kols:
             return kols, []
         cur.execute(sql.SQL("SELECT {} FROM {} ORDER BY _baris").format(
@@ -336,8 +382,13 @@ class PgWorksheet:
 
     # ---------- membaca ----------
     def get_all_values(self, value_render_option=None, **_):
-        with self.sh._tx() as cur:
-            kols, rows = self._semua(cur, self._mentah(value_render_option))
+        try:
+            with self.sh._tx() as cur:
+                kols, rows = self._semua(cur, self._mentah(value_render_option))
+        except (psycopg2.errors.UndefinedColumn, psycopg2.errors.UndefinedTable):
+            self.sh._buang_cache()   # skema diubah proses lain -> muat ulang
+            with self.sh._tx() as cur:
+                kols, rows = self._semua(cur, self._mentah(value_render_option))
         if not kols:
             return []
         return [[k[0] for k in kols]] + rows
@@ -468,6 +519,8 @@ class PgWorksheet:
                 raise ValueError("tab belum punya header")
             kols = self._tambah_kolom(cur, maks_c, kols)
         # 1) header (baris 1)
+        if any(t[0] == 1 for t in triples):
+            self.sh._kotor = True
         for r, c, h in [t for t in triples if t[0] == 1]:
             k = kols[c - 1]
             h = "" if h is None else str(h)
@@ -549,6 +602,7 @@ class PgWorksheet:
 
     def clear(self):
         with self.sh._tx() as cur:
+            self.sh._kotor = True
             for h, k, t in self._kolom(cur):
                 cur.execute(sql.SQL("ALTER TABLE {} DROP COLUMN {}").format(self.sh._t(self.tabel), sql.Identifier(k)))
             cur.execute(sql.SQL("DELETE FROM {} WHERE tabel=%s").format(self.sh._t("_kolom")), (self.tabel,))
