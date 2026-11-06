@@ -855,24 +855,30 @@ def _cek_token(ws_p, t):
 
 def _pulihkan_login(ws_p):
     """Ingat login: token bertanda tangan disimpan di localStorage browser (30 hari). Saat halaman dibuka ulang,
-    skrip kecil menaruhnya sebentar di URL (?t=), server memeriksanya lalu langsung menghapusnya dari URL."""
+    skrip kecil mengisikan token ke kotak teks tersembunyi; server memeriksanya dan memulihkan sesi."""
     import streamlit.components.v1 as komponen
     hapus = "<script>try{parent.localStorage.removeItem('crm_login');}catch(e){}</script>"
     if st.session_state.get("_keluar"):
         komponen.html(hapus, height=0)
         return None
-    t = st.query_params.get("t", "")
+    t = st.session_state.get("_tok_masuk", "")
     if t:
         pg = _cek_token(ws_p, t)
-        st.query_params.clear()
         if pg:
             st.session_state["pengguna"] = pg
             return pg
         komponen.html(hapus, height=0)
         return None
-    komponen.html("<script>try{var t=parent.localStorage.getItem('crm_login');"
-                  "if(t&&parent.location.search.indexOf('t=')<0){parent.location.search='?t='+encodeURIComponent(t);}}"
-                  "catch(e){}</script>", height=0)
+    st.markdown('<style>div[data-testid="stTextInput"]:has(input[aria-label="tok"]){display:none}</style>',
+                unsafe_allow_html=True)
+    st.text_input("tok", key="_tok_masuk", label_visibility="collapsed")
+    komponen.html("<script>(function(){try{var t=parent.localStorage.getItem('crm_login');if(!t)return;var n=0;"
+                  "(function go(){var i=parent.document.querySelector('input[aria-label=tok]');"
+                  "if(!i){if(n++<40)setTimeout(go,150);return;}"
+                  "var s=Object.getOwnPropertyDescriptor(parent.HTMLInputElement.prototype,'value').set;"
+                  "s.call(i,t);i.dispatchEvent(new Event('input',{bubbles:true}));"
+                  "i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));"
+                  "})();}catch(e){}})();</script>", height=0)
     return None
 
 
