@@ -1,5 +1,7 @@
 """Harga aspal, biaya per ton, dan kas jalan otomatis di database CRM (dipakai lewat kalkulasi.py, mis. klk.harga_dari_db)."""
+import copy
 import re
+import time
 
 from kalkulasi import _tanggal, _ws, baca, sekarang
 
@@ -48,6 +50,7 @@ def biaya_dari_db(sh):
 
 def simpan_tabel(ws, kolom, baris):
     """Ganti seluruh isi tab kecil (header tetap) dengan baris (list of dict)."""
+    _C.clear()
     isi = [["" if r.get(k) is None else r.get(k) for k in kolom] for r in baris]
     if hasattr(ws, "ganti_isi"):   # PostgreSQL: satu transaksi
         ws.ganti_isi(isi)
@@ -142,3 +145,25 @@ def ongkos_dari_db(sh, bulan=None):
     ongkos = [{k: x[k] for k in ("customer", "amp", "jarak_km", "rit_1516", "rit_1718", "rit_1920")} for x in hs]
     judul = f"RINCIAN KAS JALAN KE AMP (dihitung otomatis; Dexlite Rp {int(dex['harga']):,} berlaku sejak {dex['bulan']})".replace(",", ".")
     return ongkos, judul
+
+
+# ---------- tembolok singkat (60 dtk): tab Kalkulasi Harga membaca banyak tabel di setiap klik; simpan_tabel membersihkannya ----------
+_C = {}
+
+
+def _tembolok(fn):
+    def bungkus(sh, *a, **kw):
+        k = (fn.__name__, a, tuple(sorted(kw.items())))
+        t = _C.get(k)
+        if t and time.time() - t[0] < 60:
+            return copy.deepcopy(t[1])
+        v = fn(sh, *a, **kw)
+        _C[k] = (time.time(), copy.deepcopy(v))
+        return v
+    bungkus.__name__ = fn.__name__
+    bungkus.__doc__ = fn.__doc__
+    return bungkus
+
+
+for _n in ("harga_dari_db", "biaya_dari_db", "dexlite_dari_db", "kasparam_dari_db", "rute_dari_db", "ongkos_dari_db"):
+    globals()[_n] = _tembolok(globals()[_n])
