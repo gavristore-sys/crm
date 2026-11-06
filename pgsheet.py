@@ -230,18 +230,21 @@ class PgWorksheet:
         return cur.fetchall()
 
     def _set_kolom(self, cur, header, tipe=None):
-        """Awal: definisikan semua kolom (tabel masih tanpa kolom)."""
+        """Awal: definisikan semua kolom (tabel masih tanpa kolom). Satu ALTER dan satu INSERT metadata."""
         tipe = tipe or ["text"] * len(header)
-        pakai = {"_baris"}
+        pakai, rows, add = {"_baris"}, [], []
         for i, (h, tp) in enumerate(zip(header, tipe), start=1):
             nama = _slug(h, f"kolom_{i}")
             while nama in pakai:
                 nama += "_"
             pakai.add(nama)
-            cur.execute(sql.SQL("ALTER TABLE {} ADD COLUMN {} {}").format(
-                self.sh._t(self.tabel), sql.Identifier(nama), sql.SQL("numeric" if tp == "numeric" else "text")))
-            cur.execute(sql.SQL("INSERT INTO {} (tabel, urut, header, kolom, tipe) VALUES (%s,%s,%s,%s,%s)").format(self.sh._t("_kolom")),
-                        (self.tabel, i, str(h), nama, tp))
+            tp = "numeric" if tp == "numeric" else "text"
+            add.append(sql.SQL("ADD COLUMN {} {}").format(sql.Identifier(nama), sql.SQL(tp)))
+            rows.append((self.tabel, i, str(h), nama, tp))
+        if add:
+            cur.execute(sql.SQL("ALTER TABLE {} {}").format(self.sh._t(self.tabel), sql.SQL(", ").join(add)))
+            extras.execute_values(cur, sql.SQL("INSERT INTO {} (tabel, urut, header, kolom, tipe) VALUES %s").format(
+                self.sh._t("_kolom")).as_string(cur), rows)
 
     def _tambah_kolom(self, cur, sampai: int, kols):
         """Pastikan ada minimal `sampai` kolom."""
@@ -263,18 +266,19 @@ class PgWorksheet:
         cur.execute(sql.SQL("UPDATE {} SET tipe='text' WHERE tabel=%s AND kolom=%s").format(self.sh._t("_kolom")), (self.tabel, kolom))
 
     def _selaraskan(self, cur, kols, pasangan):
-        """pasangan: [(indeks_kolom, [nilai...])]. Kolom text yang MASIH KOSONG dan hanya menerima angka sungguhan
-        (int/float) dijadikan numeric, seperti sel angka di Google Sheet; kolom yang sudah berisi teks tidak diubah."""
+        """pasangan: [(indeks_kolom, [nilai...])]. Kolom text yang hanya menerima angka sungguhan (int/float) dijadikan
+        numeric bila kolom itu masih kosong ATAU seluruh isinya teks angka (seperti sel yang ditulis ulang sebagai angka
+        di Google Sheet). Kolom yang berisi teks bukan angka tidak diubah."""
         for i, nilai in pasangan:
             isi = [v for v in nilai if v not in (None, "")]
             if not isi or kols[i][2] != "text":
                 continue
             if all(isinstance(v, (int, float, Decimal)) and not isinstance(v, bool) for v in isi):
-                cur.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {} WHERE {} IS NOT NULL)").format(
-                    self.sh._t(self.tabel), sql.Identifier(kols[i][1])))
-                if not cur.fetchone()[0]:
-                    cur.execute(sql.SQL("ALTER TABLE {} ALTER COLUMN {} TYPE numeric USING NULL").format(
-                        self.sh._t(self.tabel), sql.Identifier(kols[i][1])))
+                t, c = self.sh._t(self.tabel), sql.Identifier(kols[i][1])
+                cur.execute(sql.SQL("SELECT NOT EXISTS (SELECT 1 FROM {t} WHERE {c} IS NOT NULL AND {c} !~ %s)").format(t=t, c=c),
+                            (r"^\s*-?[0-9]+(\.[0-9]+)?\s*$",))
+                if cur.fetchone()[0]:
+                    cur.execute(sql.SQL("ALTER TABLE {t} ALTER COLUMN {c} TYPE numeric USING NULLIF(trim({c}), '')::numeric").format(t=t, c=c))
                     cur.execute(sql.SQL("UPDATE {} SET tipe='numeric' WHERE tabel=%s AND kolom=%s").format(self.sh._t("_kolom")),
                                 (self.tabel, kols[i][1]))
                     kols[i] = (kols[i][0], kols[i][1], "numeric")
