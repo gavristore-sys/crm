@@ -828,7 +828,7 @@ def _tanda_tangan(username, exp, hash_sandi):
     return hmac.new(_rahasia_cookie(), f"{username}|{exp}|{hash_sandi}".encode(), "sha256").hexdigest()
 
 
-def _buat_token(p, hari=30):
+def _buat_token(p, hari=14):
     import base64
     u = str(p["username"]).strip().lower()
     exp = int(time.time()) + hari * 86400
@@ -854,7 +854,7 @@ def _cek_token(ws_p, t):
 
 
 def _pulihkan_login(ws_p):
-    """Ingat login + menu terakhir: token bertanda tangan (30 hari) dan menu terakhir disimpan di localStorage browser.
+    """Ingat login + menu terakhir: token bertanda tangan (14 hari) dan menu terakhir disimpan di localStorage browser.
     Saat halaman dibuka ulang, skrip kecil mengisikannya ke kotak teks tersembunyi; server memeriksa tanda tangannya.
     Selama pemeriksaan ini hanya tampil 'Memuat', jadi halaman login tidak berkedip."""
     import json as _json
