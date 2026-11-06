@@ -153,6 +153,9 @@ def rapikan(df):
 @st.cache_resource
 def buka_sheet():
     """File Google Sheet, atau None (mode lokal)."""
+    if "database_url" in st.secrets:
+        from pgsheet import PgSheet
+        return PgSheet(st.secrets["database_url"])
     if "gcp_service_account" not in st.secrets:
         return None
     import gspread
