@@ -19,11 +19,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install gspread requests
+      - run: pip install gspread requests psycopg2-binary
       - name: Kirim pengingat
         env:
           FONNTE_TOKEN: ${{ secrets.FONNTE_TOKEN }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           APP_URL: ${{ secrets.APP_URL }}
           MODE_UJI: ${{ inputs.uji }}
