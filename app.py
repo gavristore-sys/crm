@@ -694,6 +694,31 @@ def sambung_staf_wa():
     return None if sh is None else ws_staf(sh)
 
 
+def panel_koneksi_wa():
+    """Cek status perangkat WhatsApp di Fonnte (khusus admin)."""
+    token = _rahasia("fonnte_token")
+    if not token:
+        st.caption("Token Fonnte belum diisi di Secrets (fonnte_token), jadi koneksi belum bisa dicek.")
+        return
+    st.caption("Pengingat tugas dikirim lewat Fonnte. Tombol ini memeriksa apakah perangkat WhatsApp-nya masih terhubung.")
+    if st.button("Cek koneksi WhatsApp", key="cek_wa"):
+        import requests
+        try:
+            d = requests.post("https://api.fonnte.com/device", headers={"Authorization": token}, timeout=20).json()
+        except Exception as e:
+            st.error(f"Gagal menghubungi Fonnte: {e}")
+            return
+        status = str(d.get("device_status", "")).lower()
+        if not status:
+            st.error(f"Fonnte tidak mengembalikan status perangkat: {str(d.get('reason') or d)[:200]}")
+        elif status == "connect":
+            st.success("WhatsApp terhubung.")
+        else:
+            st.error(f"WhatsApp TERPUTUS (status: {status}). Buka dashboard Fonnte untuk menyambungkan ulang.")
+        if status:
+            st.caption(f"Nomor: {samarkan(str(d.get('device') or '-'))} · paket: {d.get('package', '-')} · sisa kuota: {d.get('quota', '-')}")
+
+
 def panel_staf_wa():
     """Kelola daftar staf penerima WhatsApp (khusus admin). Akun pengguna yang punya nomor WhatsApp otomatis ikut
     menjadi pilihan; di sini admin menambahkan staf yang tidak punya akun."""
@@ -872,6 +897,8 @@ with st.sidebar:
                 panel_hak_akses()
             with st.expander("📇 Staf penerima WhatsApp"):
                 panel_staf_wa()
+            with st.expander("📱 Koneksi WhatsApp"):
+                panel_koneksi_wa()
         if st.button("Keluar"):
             st.session_state.clear()
             st.rerun()
@@ -1825,7 +1852,8 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
 
 
 # Tugas Internal dipindah jadi bagian di menu Aktivitas (tidak lagi jadi menu sendiri)
-nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m != "Tugas Internal") or (m == "Aktivitas" and "Tugas Internal" in menu_ok)]
+_MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi")   # tidak lagi menu sendiri; jadi bagian di menu Aktivitas
+nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
             + (["Pengguna"] if pengguna["peran"] == "admin" else []))
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
@@ -1958,6 +1986,7 @@ def bagian_interaksi(r, kunci_r, inter, riwayat):
                 lokasi_i = st.text_input("Lokasi interaksi")
                 ringkasan = st.text_area("Ringkasan")
                 hasil = st.text_input("Hasil / tindak lanjut (opsional)")
+                ingat_i = st.date_input("Ingatkan pada (bila ada tindak lanjut)", value=hari_ini() + timedelta(days=3), help="Jika Hasil / tindak lanjut diisi, aplikasi membuat tugas dan pengingat WhatsApp dikirim pada tanggal ini.")
                 lamp_i = st.file_uploader(f"Lampiran bukti (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN} file", type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"lamp_i_{n_i}")
                 if st.form_submit_button("Simpan interaksi"):
                     try:
@@ -1987,6 +2016,18 @@ def bagian_interaksi(r, kunci_r, inter, riwayat):
                         st.error(f"Gagal menyimpan: {e}")
                     else:
                         pesan = "Interaksi tersimpan."
+                        if hasil.strip():   # tindak lanjut jadi tugas, supaya pengingat WhatsApp harian ikut mengirimnya
+                            try:
+                                ws_tl = sambung_tugas()
+                                if ws_tl is None:
+                                    raise RuntimeError("tugas belum terhubung ke Google Sheets")
+                                tambah_tugas(ws_tl, {"id_pelanggan": site, "nama_customer": r["nama_customer"],
+                                                     "judul": "Tindak lanjut: " + hasil.strip(), "jatuh_tempo": ingat_i.isoformat(),
+                                                     "ditugaskan_ke": pengguna["username"], "dibuat_oleh": pengguna["username"]})
+                                muat_tugas.clear()
+                                pesan = f"Interaksi tersimpan. Pengingat WhatsApp tindak lanjut dijadwalkan {ingat_i.strftime('%d-%m-%Y')}."
+                            except Exception as e:
+                                pesan = f"Interaksi tersimpan, tetapi pengingat tindak lanjut gagal dibuat: {e}"
                         try:  # perbarui 'terakhir dihubungi' di semua jobsite customer ini bila lebih baru
                             terbaru = max([x for x in serumpun_df["terakhir_dihubungi"] if x] + [""])
                             if tgl_i.isoformat() > terbaru:
@@ -2390,7 +2431,7 @@ if tab1 is not None:
 
 _akt_utama = "Per customer"
 if tab_akt is not None:
-    _opsi_akt = (["Per customer"] if "Aktivitas" in menu_ok else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else [])
+    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else [])
     with tab_akt:
         if len(_opsi_akt) > 1:
             _akt_utama = st.radio("Bagian aktivitas", _opsi_akt, horizontal=True, label_visibility="collapsed", key="akt_utama")
@@ -2465,6 +2506,7 @@ if tab_akt is not None and _akt_utama == "Per customer":
             inter_a = muat_interaksi()
             riwayat_a = inter_a[inter_a["kunci"] == kunci_a]
             st.caption(f"{r_a['nama_customer']} · marketing {r_a['marketing'] or '-'} · {len(serumpun_a)} jobsite")
+            st.session_state.setdefault("akt_sub", "Interaksi")   # bagian yang dibuka pertama kali
             sub_a = st.radio("Bagian", ["Tugas", "Interaksi", "Keluhan", "Kontak", "Peluang"], horizontal=True,
                              label_visibility="collapsed", key="akt_sub")
             if sub_a == "Tugas":
