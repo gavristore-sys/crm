@@ -289,3 +289,6 @@ def hapus_riwayat(ws, nomor):
             ws.delete_rows(i)
             return True
     return False
+
+
+from kalkulasi_db import *  # noqa: E402,F401,F403  (harga aspal, biaya, kas jalan otomatis di database CRM)
