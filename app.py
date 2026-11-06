@@ -863,11 +863,19 @@ def _pulihkan_login(ws_p):
     return pg
 
 
-def _pasang_cookie_login():
+def _pasang_cookie_login(ws_p, pengguna):
+    """Pasang/segarkan cookie ingat-login pada setiap run selama pengguna masuk (juga untuk sesi yang sudah berjalan)."""
     import streamlit.components.v1 as komponen
-    t = st.session_state.pop("_pasang_cookie", None)
+    t = st.session_state.pop("_pasang_cookie", None) or st.session_state.get("_tok_cookie")
+    if not t:
+        try:
+            p = next((x for x in baca(ws_p) if str(x["username"]).strip().lower() == str(pengguna["username"]).strip().lower()), None)
+            t = _buat_token(p) if p else None
+        except Exception:
+            t = None
     if t:
-        komponen.html(f"<script>parent.document.cookie='crm_login={t}; path=/; max-age={30 * 86400}; SameSite=Lax; Secure';</script>", height=0)
+        st.session_state["_tok_cookie"] = t
+        komponen.html(f"<script>try{{parent.document.cookie='crm_login={t}; path=/; max-age={30 * 86400}; SameSite=Lax; Secure';}}catch(e){{}}</script>", height=0)
 
 
 def halaman_masuk(ws_p):
@@ -908,7 +916,8 @@ else:
         pengguna = _pulihkan_login(ws_p)
     if pengguna is None:
         halaman_masuk(ws_p)
-    _pasang_cookie_login()
+    if ws_p is not None:
+        _pasang_cookie_login(ws_p, pengguna)
 hak = hak_efektif(pengguna["peran"], muat_hak().get(pengguna["username"].strip().lower()))
 menu_ok = [m for m in MENU_APLIKASI if m in hak["menu"]]  # menu yang boleh ditampilkan
 bisa_input, bisa_edit = hak["input"], hak["edit"]
