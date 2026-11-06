@@ -46,6 +46,7 @@ import rencana as rcn
 import penjualan as pjl
 import ketrencana as ktr
 import kalkulasi as klk
+import kalk_ui
 import kalkulasi_pdf
 import stok_keluar as stk
 import nomor_surat as nsr
@@ -363,9 +364,30 @@ def klk_pdf_dari_isi(isi, hs=None, P=None):
         "dibuat": {"nama": isi.get("d_nama", ""), "jabatan": isi.get("d_jabatan", ""), "gambar": gambar_ttd(ttd.get(str(isi.get("d_ttd", ""))))}})
 
 
-@st.cache_data(ttl=300, show_spinner="Membaca sheet kalkulasi...")
+@st.cache_data(ttl=300, show_spinner="Membaca data kalkulasi...")
 def muat_sumber_kalk(file_id):
-    return klk.baca_sumber(sesi_drive(), file_id)
+    """Harga aspal, biaya per ton, dan kas jalan: dari database CRM bila sudah ada; sisanya dari Google Sheet 'Kalkulasi CILACAP'."""
+    sh = buka_sheet()
+    db_harga, db_biaya, db_ongkos, db_judul = [], {}, [], ""
+    if sh is not None:
+        try:
+            db_harga, db_biaya = klk.harga_dari_db(sh), klk.biaya_dari_db(sh)
+        except Exception:
+            pass
+        try:
+            db_ongkos, db_judul = klk.ongkos_dari_db(sh)
+        except Exception:
+            pass
+    if db_harga and db_biaya and db_ongkos:   # semuanya sudah di database: tidak perlu Google Sheets
+        return {"harga": db_harga, "param": db_biaya, "ongkos": db_ongkos, "judul_kas": db_judul}
+    src = klk.baca_sumber(sesi_drive(), file_id)
+    if db_harga:
+        src["harga"] = db_harga
+    if db_biaya:
+        src["param"] = {**src["param"], **db_biaya}
+    if db_ongkos:
+        src["ongkos"], src["judul_kas"] = db_ongkos, db_judul
+    return src
 
 
 def sambung_kalk(nama):
@@ -4144,7 +4166,9 @@ if tab_kalk is not None:
                 st.error(str(e))
             except Exception as e:
                 st.error(f"Sheet kalkulasi tidak bisa dibaca: {e}")
-            tk1, tk2, tk3 = st.tabs(["Kalkulasi", "Data dari sheet", "Riwayat"])
+            tk1, tk2, tk2b, tk3 = st.tabs(["Kalkulasi", "Harga aspal", "Kas jalan", "Riwayat"])
+            with tk2b:
+                kalk_ui.panel_kas_jalan(buka_sheet(), klk, muat_sumber_kalk.clear, pengguna["peran"] == "admin")
             if src:
                 try:
                     param_app = muat_param_kalk()
@@ -4324,7 +4348,8 @@ if tab_kalk is not None:
                         (st.success if jenis_ == "ok" else st.error)(pesan_)
 
                 with tk2:
-                    st.markdown("**Stok masuk (sheet harga aspal)**")
+                    kalk_ui.panel_harga_aspal(buka_sheet(), klk, muat_sumber_kalk.clear, src, pengguna["peran"] == "admin")
+                    st.markdown("**Stok masuk (harga aspal)**")
                     st.dataframe(pd.DataFrame([{"Tanggal masuk": r_["tgl_masuk"], "USD per ton": r_["usd"], "Kurs": r_["kurs"],
                                                 "Harga rupiah per ton": r_["usd"] * r_["kurs"], "Dipakai": r_.get("dipakai", ""), "Stok cabang": r_["stok_cabang"], "Keterangan": r_["keterangan"]}
                                                for r_ in harga_l]), hide_index=True, width="stretch",
