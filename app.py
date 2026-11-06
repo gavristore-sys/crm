@@ -836,17 +836,9 @@ def _buat_token(p, hari=30):
     return base64.urlsafe_b64encode(mentah.encode()).decode().rstrip("=")
 
 
-def _pulihkan_login(ws_p):
-    """Ingat login: pulihkan sesi dari cookie bertanda tangan (berlaku 30 hari, batal bila kata sandi diganti/akun nonaktif)."""
+def _cek_token(ws_p, t):
     import base64
-    import streamlit.components.v1 as komponen
-    if st.session_state.get("_keluar"):
-        komponen.html("<script>parent.document.cookie='crm_login=; path=/; max-age=0; SameSite=Lax';</script>", height=0)
-        return None
     try:
-        t = st.context.cookies.get("crm_login", "")
-        if not t:
-            return None
         u, exp, tt = base64.urlsafe_b64decode(t + "=" * (-len(t) % 4)).decode().split("|")
         if int(exp) < time.time():
             return None
@@ -857,14 +849,35 @@ def _pulihkan_login(ws_p):
             return None
     except Exception:
         return None
-    pg = {"username": p["username"], "nama": p["nama"] or p["username"], "peran": p["peran"],
-          "marketing": p.get("marketing", "")}
-    st.session_state["pengguna"] = pg
-    return pg
+    return {"username": p["username"], "nama": p["nama"] or p["username"], "peran": p["peran"],
+            "marketing": p.get("marketing", "")}
+
+
+def _pulihkan_login(ws_p):
+    """Ingat login: token bertanda tangan disimpan di localStorage browser (30 hari). Saat halaman dibuka ulang,
+    skrip kecil menaruhnya sebentar di URL (?t=), server memeriksanya lalu langsung menghapusnya dari URL."""
+    import streamlit.components.v1 as komponen
+    hapus = "<script>try{parent.localStorage.removeItem('crm_login');}catch(e){}</script>"
+    if st.session_state.get("_keluar"):
+        komponen.html(hapus, height=0)
+        return None
+    t = st.query_params.get("t", "")
+    if t:
+        pg = _cek_token(ws_p, t)
+        st.query_params.clear()
+        if pg:
+            st.session_state["pengguna"] = pg
+            return pg
+        komponen.html(hapus, height=0)
+        return None
+    komponen.html("<script>try{var t=parent.localStorage.getItem('crm_login');"
+                  "if(t&&parent.location.search.indexOf('t=')<0){parent.location.search='?t='+encodeURIComponent(t);}}"
+                  "catch(e){}</script>", height=0)
+    return None
 
 
 def _pasang_cookie_login(ws_p, pengguna):
-    """Pasang/segarkan cookie ingat-login pada setiap run selama pengguna masuk (juga untuk sesi yang sudah berjalan)."""
+    """Simpan/segarkan token ingat-login di browser selama pengguna masuk."""
     import streamlit.components.v1 as komponen
     t = st.session_state.pop("_pasang_cookie", None) or st.session_state.get("_tok_cookie")
     if not t:
@@ -873,14 +886,9 @@ def _pasang_cookie_login(ws_p, pengguna):
             t = _buat_token(p) if p else None
         except Exception:
             t = None
-    try:  # DIAGNOSA sementara
-        _ck = dict(st.context.cookies)
-        st.sidebar.caption(f"Diagnosa login: cookie crm_login diterima server = {'ya' if 'crm_login' in _ck else 'TIDAK'}; nama cookie: {sorted(_ck)}; token dibuat = {'ya' if t else 'tidak'}")
-    except Exception as e:
-        st.sidebar.caption(f"Diagnosa login error: {e}")
     if t:
         st.session_state["_tok_cookie"] = t
-        komponen.html(f"<script>try{{parent.document.cookie='crm_login={t}; path=/; max-age={30 * 86400}; SameSite=Lax; Secure';}}catch(e){{}}</script>", height=0)
+        komponen.html(f"<script>try{{parent.localStorage.setItem('crm_login','{t}');}}catch(e){{}}</script>", height=0)
 
 
 def halaman_masuk(ws_p):
