@@ -1,0 +1,38 @@
+# Dijalankan MANUAL (Actions > "Migrasi Sheet ke PostgreSQL" > Run workflow). Hanya MEMBACA Google Sheet.
+name: Migrasi Sheet ke PostgreSQL
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "cek = hanya bandingkan | migrasi = salin tab yang belum ada | ulang = hapus & salin ulang"
+        type: choice
+        options: [cek, migrasi, ulang]
+        default: cek
+      tab:
+        description: "Nama tab tertentu (kosongkan = semua)"
+        type: string
+        default: ""
+
+jobs:
+  migrasi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install gspread psycopg2-binary
+      - name: Jalankan migrasi
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          MODE: ${{ inputs.mode }}
+          TAB: ${{ inputs.tab }}
+        run: |
+          ARGS=""
+          [ "$MODE" = "cek" ] && ARGS="--cek"
+          [ "$MODE" = "ulang" ] && ARGS="--ulang"
+          [ -n "$TAB" ] && ARGS="$ARGS --tab \"$TAB\""
+          eval python migrasi_sheet_ke_pg.py $ARGS
