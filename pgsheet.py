@@ -413,7 +413,17 @@ class PgWorksheet:
             out.append(d)
         return out
 
+    def _header(self):
+        kols = self.sh._ambil("kol", self.tabel)
+        if kols is None:
+            with self.sh._tx() as cur:
+                kols = self._kolom(cur)
+            self.sh._simpan("kol", self.tabel, kols)
+        return [k[0] for k in kols]
+
     def row_values(self, row, value_render_option=None, **_):
+        if row == 1:   # jalur cepat: hanya header (dipakai pastikan_kolom di setiap akses tab), tanpa membaca isi tabel
+            return self._potong(self._header())
         v = self.get_all_values(value_render_option)
         return self._potong(v[row - 1]) if 0 < row <= len(v) else []
 
