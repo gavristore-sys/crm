@@ -48,6 +48,10 @@ def biaya_dari_db(sh):
 
 def simpan_tabel(ws, kolom, baris):
     """Ganti seluruh isi tab kecil (header tetap) dengan baris (list of dict)."""
+    isi = [["" if r.get(k) is None else r.get(k) for k in kolom] for r in baris]
+    if hasattr(ws, "ganti_isi"):   # PostgreSQL: satu transaksi
+        ws.ganti_isi(isi)
+        return
     n = len(ws.get_all_values())
     if n > 1:
         ws.delete_rows(2, n)

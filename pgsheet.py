@@ -490,6 +490,22 @@ class PgWorksheet:
                 self._tulis_baris(cur, kols, [list(b) for b in values])
         return {}
 
+    def ganti_isi(self, values):
+        """Hapus semua baris data (header tetap) lalu isi `values` dalam SATU transaksi (lebih cepat dari delete_rows + append_rows)."""
+        with self.sh._tx() as cur:
+            kols = self._kolom(cur)
+            if not kols:
+                if not values:
+                    return {}
+                self._set_kolom(cur, [str(x) for x in values[0]])
+                values = values[1:]
+                kols = self._kolom(cur)
+            else:
+                cur.execute(sql.SQL("DELETE FROM {}").format(self.sh._t(self.tabel)))
+            if values:
+                self._tulis_baris(cur, kols, [list(b) for b in values])
+        return {}
+
     def _id_baris(self, cur):
         cur.execute(sql.SQL("SELECT _baris FROM {} ORDER BY _baris").format(self.sh._t(self.tabel)))
         return [r[0] for r in cur.fetchall()]
