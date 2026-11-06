@@ -30,6 +30,25 @@ except Exception:  # pragma: no cover
 UNFORMATTED = "UNFORMATTED_VALUE"
 
 
+def bersihkan_dsn(dsn) -> str:
+    """Buang spasi/kutip/awalan 'DATABASE_URL=' yang sering ikut tersalin saat membuat secret."""
+    d = str(dsn).strip().strip("\"'").strip()
+    if d.upper().startswith("DATABASE_URL="):
+        d = d.split("=", 1)[1].strip().strip("\"'").strip()
+    return d
+
+
+def diagnosa_dsn(dsn) -> str:
+    """Ciri-ciri DSN tanpa membuka isinya (aman dicetak di log): hanya ya/tidak dan panjang."""
+    d = str(dsn)
+    yt = lambda b: "ya" if b else "TIDAK"
+    return (f"panjang={len(d)}; diawali postgresql:// atau postgres://={yt(d.strip().lower().startswith(('postgresql://', 'postgres://')))}; "
+            f"ada '@'={yt('@' in d)}; ada 'supabase.com'={yt('supabase.com' in d)}; ada ':5432'={yt(':5432' in d)}; "
+            f"ada 'sslmode'={yt('sslmode' in d)}; ada spasi/baris baru={yt(any(c.isspace() for c in d.strip()))}; "
+            f"ada kutip={yt(chr(34) in d or chr(39) in d)}; masih ada placeholder [YOUR-PASSWORD]/SANDI="
+            f"{yt('[YOUR-PASSWORD]' in d or 'SANDI' in d or 'YOUR-PASSWORD' in d)}")
+
+
 def _slug(teks: str, cadangan: str = "kolom") -> str:
     s = unicodedata.normalize("NFKD", str(teks)).encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[^a-z0-9_]+", "_", s).strip("_")
@@ -95,8 +114,14 @@ class PgSheet:
     title = "CRM (PostgreSQL)"
 
     def __init__(self, dsn: str, schema: str = "crm", minconn: int = 1, maxconn: int = 5):
+        dsn = bersihkan_dsn(dsn)
         self.dsn, self.schema = dsn, schema
-        self._pool = pool.ThreadedConnectionPool(minconn, maxconn, dsn)
+        try:
+            self._pool = pool.ThreadedConnectionPool(minconn, maxconn, dsn)
+        except psycopg2.ProgrammingError as e:   # format DSN salah (pesan asli bisa memuat sandi, jadi tidak dicetak)
+            raise ValueError("DATABASE_URL tidak valid. Seharusnya berbentuk "
+                             "postgresql://postgres.<ref>:<sandi>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require. "
+                             "Ciri nilai yang tersimpan: " + diagnosa_dsn(dsn)) from None
         self._siap = False
         with self._tx() as cur:
             self._pastikan_skema(cur)
