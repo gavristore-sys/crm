@@ -9,6 +9,7 @@ import re
 import gspread
 from crm_data import kunci_nama
 from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
+from unit import UNIT_BAWAAN, nama_tab
 
 TAHUN_AWAL = 2019   # data yang diimpor ke Sheet: tahun ini dan sesudahnya
 TAHUN_PIUTANG = TAHUN_AWAL   # kwitansi lama yang masih terbuka tetap dihitung (seperti laporan sistem); yang sudah lunas tidak tampil
@@ -98,13 +99,14 @@ def limit_pada(baris, sd):
     return hasil, pakai
 
 
-def ws_tabel(sh, jenis):
-    """Tab untuk salah satu tabel TABEL; dibuat otomatis jika belum ada."""
+def ws_tabel(sh, jenis, unit=UNIT_BAWAAN):
+    """Tab salah satu tabel TABEL untuk sebuah unit (nama tab = jenis untuk unit bawaan); dibuat otomatis jika belum ada."""
     kolom = TABEL[jenis]["kolom"]
+    tab = nama_tab(jenis, unit)
     try:
-        return sh.worksheet(jenis)
+        return sh.worksheet(tab)
     except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(jenis, rows=500, cols=len(kolom))
+        ws = sh.add_worksheet(tab, rows=500, cols=len(kolom))
         ws.update(range_name="A1", values=[kolom], value_input_option="RAW")
         return ws
 
