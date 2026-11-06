@@ -873,6 +873,11 @@ def _pasang_cookie_login(ws_p, pengguna):
             t = _buat_token(p) if p else None
         except Exception:
             t = None
+    try:  # DIAGNOSA sementara
+        _ck = dict(st.context.cookies)
+        st.sidebar.caption(f"Diagnosa login: cookie crm_login diterima server = {'ya' if 'crm_login' in _ck else 'TIDAK'}; nama cookie: {sorted(_ck)}; token dibuat = {'ya' if t else 'tidak'}")
+    except Exception as e:
+        st.sidebar.caption(f"Diagnosa login error: {e}")
     if t:
         st.session_state["_tok_cookie"] = t
         komponen.html(f"<script>try{{parent.document.cookie='crm_login={t}; path=/; max-age={30 * 86400}; SameSite=Lax; Secure';}}catch(e){{}}</script>", height=0)
