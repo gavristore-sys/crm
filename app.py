@@ -2507,7 +2507,7 @@ if tab_akt is not None and _akt_utama == "Per customer":
             riwayat_a = inter_a[inter_a["kunci"] == kunci_a]
             st.caption(f"{r_a['nama_customer']} · marketing {r_a['marketing'] or '-'} · {len(serumpun_a)} jobsite")
             st.session_state.setdefault("akt_sub", "Interaksi")   # bagian yang dibuka pertama kali
-            sub_a = st.radio("Bagian", ["Tugas", "Interaksi", "Keluhan", "Kontak", "Peluang"], horizontal=True,
+            sub_a = st.radio("Bagian", ["Interaksi", "Tugas", "Keluhan", "Kontak", "Peluang"], horizontal=True,
                              label_visibility="collapsed", key="akt_sub")
             if sub_a == "Tugas":
                 bagian_tugas(r_a, kunci_a)
