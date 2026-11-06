@@ -72,8 +72,12 @@ def main():
     token = os.environ.get("FONNTE_TOKEN", "")
     if not token and not a.uji:
         sys.exit("FONNTE_TOKEN belum diisi (GitHub > Settings > Secrets and variables > Actions).")
-    gc = gspread.service_account_from_dict(json.loads(os.environ["GCP_SERVICE_ACCOUNT"]))
-    sh = gc.open_by_key(os.environ["SHEET_ID"])
+    if os.environ.get("DATABASE_URL"):
+        from pgsheet import PgSheet
+        sh = PgSheet(os.environ["DATABASE_URL"])
+    else:
+        gc = gspread.service_account_from_dict(json.loads(os.environ["GCP_SERVICE_ACCOUNT"]))
+        sh = gc.open_by_key(os.environ["SHEET_ID"])
     hasil = jalankan(sh, lambda nomor, pesan: kirim_fonnte(token, nomor, pesan), hari_ini(),
                      os.environ.get("APP_URL", ""), a.uji, a.paksa)
     print(f"Selesai: {hasil['terkirim']} terkirim, {hasil['gagal']} gagal, {hasil['dilewati']} dilewati.")
