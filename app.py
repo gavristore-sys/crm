@@ -854,32 +854,57 @@ def _cek_token(ws_p, t):
 
 
 def _pulihkan_login(ws_p):
-    """Ingat login: token bertanda tangan disimpan di localStorage browser (30 hari). Saat halaman dibuka ulang,
-    skrip kecil mengisikan token ke kotak teks tersembunyi; server memeriksanya dan memulihkan sesi."""
+    """Ingat login + menu terakhir: token bertanda tangan (30 hari) dan menu terakhir disimpan di localStorage browser.
+    Saat halaman dibuka ulang, skrip kecil mengisikannya ke kotak teks tersembunyi; server memeriksa tanda tangannya.
+    Selama pemeriksaan ini hanya tampil 'Memuat', jadi halaman login tidak berkedip."""
+    import json as _json
     import streamlit.components.v1 as komponen
+    from urllib.parse import unquote
     hapus = "<script>try{parent.localStorage.removeItem('crm_login');}catch(e){}</script>"
     if st.session_state.get("_keluar"):
         komponen.html(hapus, height=0)
         return None
-    t = st.session_state.get("_tok_masuk", "")
-    if t:
-        pg = _cek_token(ws_p, t)
+    if st.session_state.get("_tok_selesai"):   # pemeriksaan token sudah dilakukan; tampilkan form login biasa
+        return None
+    raw = st.session_state.get("_tok_masuk", "")
+    if raw:
+        st.session_state["_tok_selesai"] = True
+        tok, _, menu = raw.partition("~")
+        if tok == "-":
+            return None
+        pg = _cek_token(ws_p, tok)
         if pg:
             st.session_state["pengguna"] = pg
+            try:
+                nav = _json.loads(unquote(menu)) if menu else None
+                if isinstance(nav, list) and len(nav) == 2 and all(isinstance(x, str) for x in nav):
+                    st.session_state["nav_menu"], st.session_state["nav_sub"] = nav
+            except Exception:
+                pass
             return pg
         komponen.html(hapus, height=0)
         return None
     st.markdown('<style>div[data-testid="stTextInput"]:has(input[aria-label="tok"]){display:none}</style>',
                 unsafe_allow_html=True)
     st.text_input("tok", key="_tok_masuk", label_visibility="collapsed")
-    komponen.html("<script>(function(){try{var t=parent.localStorage.getItem('crm_login');if(!t)return;var n=0;"
+    st.caption("Memuat...")
+    st.button("Tampilkan halaman login", key="_tok_lewati", on_click=lambda: st.session_state.update(_tok_masuk="-"))
+    komponen.html("<script>(function(){try{var t=parent.localStorage.getItem('crm_login')||'-';"
+                  "var m=parent.localStorage.getItem('crm_menu')||'';var n=0;"
                   "(function go(){var i=parent.document.querySelector('input[aria-label=tok]');"
                   "if(!i){if(n++<40)setTimeout(go,150);return;}"
                   "var s=Object.getOwnPropertyDescriptor(parent.HTMLInputElement.prototype,'value').set;"
-                  "s.call(i,t);i.dispatchEvent(new Event('input',{bubbles:true}));"
+                  "s.call(i,t+'~'+encodeURIComponent(m));i.dispatchEvent(new Event('input',{bubbles:true}));"
                   "i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));"
                   "})();}catch(e){}})();</script>", height=0)
-    return None
+    st.stop()
+
+
+def _simpan_menu(menu, sub):
+    import json as _json
+    import streamlit.components.v1 as komponen
+    j = _json.dumps([str(menu), str(sub)]).replace("</", "<\\/")
+    komponen.html("<script>try{parent.localStorage.setItem('crm_menu'," + _json.dumps(j) + ");}catch(e){}</script>", height=0)
 
 
 def _pasang_cookie_login(ws_p, pengguna):
@@ -1986,6 +2011,7 @@ with menu_slot:
         st.session_state.setdefault(_k, _v)
     if st.session_state["nav_menu"] not in nama_tab:
         st.session_state["nav_menu"] = "Beranda"
+    _simpan_menu(st.session_state["nav_menu"], st.session_state["nav_sub"])
     ada_pp = MENU_PP in nama_tab   # submenu Penjualan & Pengiriman selalu ditampilkan
     buka_sub = ada_pp and st.session_state["nav_menu"] == MENU_PP   # True bila yang aktif salah satu submenu
     item_menu, ikon_menu = [], []
