@@ -817,6 +817,59 @@ def pengaturan_awal(ws_p):
                     st.rerun()
 
 
+def _rahasia_cookie():
+    for k in ("cookie_secret", "database_url", "sheet_id"):
+        if k in st.secrets:
+            return str(st.secrets[k]).encode()
+    return b"crm-cilacap"
+
+
+def _tanda_tangan(username, exp, hash_sandi):
+    return hmac.new(_rahasia_cookie(), f"{username}|{exp}|{hash_sandi}".encode(), "sha256").hexdigest()
+
+
+def _buat_token(p, hari=30):
+    import base64
+    u = str(p["username"]).strip().lower()
+    exp = int(time.time()) + hari * 86400
+    mentah = f"{u}|{exp}|{_tanda_tangan(u, exp, p['password_hash'])}"
+    return base64.urlsafe_b64encode(mentah.encode()).decode().rstrip("=")
+
+
+def _pulihkan_login(ws_p):
+    """Ingat login: pulihkan sesi dari cookie bertanda tangan (berlaku 30 hari, batal bila kata sandi diganti/akun nonaktif)."""
+    import base64
+    import streamlit.components.v1 as komponen
+    if st.session_state.get("_keluar"):
+        komponen.html("<script>parent.document.cookie='crm_login=; path=/; max-age=0; SameSite=Lax';</script>", height=0)
+        return None
+    try:
+        t = st.context.cookies.get("crm_login", "")
+        if not t:
+            return None
+        u, exp, tt = base64.urlsafe_b64decode(t + "=" * (-len(t) % 4)).decode().split("|")
+        if int(exp) < time.time():
+            return None
+        p = next((x for x in baca(ws_p) if str(x["username"]).strip().lower() == u), None)
+        if p is None or str(p["aktif"]).strip().lower() != "ya":
+            return None
+        if not hmac.compare_digest(tt, _tanda_tangan(u, exp, p["password_hash"])):
+            return None
+    except Exception:
+        return None
+    pg = {"username": p["username"], "nama": p["nama"] or p["username"], "peran": p["peran"],
+          "marketing": p.get("marketing", "")}
+    st.session_state["pengguna"] = pg
+    return pg
+
+
+def _pasang_cookie_login():
+    import streamlit.components.v1 as komponen
+    t = st.session_state.pop("_pasang_cookie", None)
+    if t:
+        komponen.html(f"<script>parent.document.cookie='crm_login={t}; path=/; max-age={30 * 86400}; SameSite=Lax; Secure';</script>", height=0)
+
+
 def halaman_masuk(ws_p):
     st.title("CRM Pelanggan")
     if "pesan" in st.session_state:
@@ -838,6 +891,8 @@ def halaman_masuk(ws_p):
                 st.session_state["pengguna"] = {"username": p["username"],
                                                 "nama": p["nama"] or p["username"], "peran": p["peran"],
                                                 "marketing": p.get("marketing", "")}
+                st.session_state.pop("_keluar", None)
+                st.session_state["_pasang_cookie"] = _buat_token(p)
                 st.rerun()
             st.error(pesan)
     st.stop()
@@ -850,7 +905,10 @@ if ws_p is None:  # mode lokal (tanpa Google Sheets): tanpa login
 else:
     pengguna = st.session_state.get("pengguna")
     if pengguna is None:
+        pengguna = _pulihkan_login(ws_p)
+    if pengguna is None:
         halaman_masuk(ws_p)
+    _pasang_cookie_login()
 hak = hak_efektif(pengguna["peran"], muat_hak().get(pengguna["username"].strip().lower()))
 menu_ok = [m for m in MENU_APLIKASI if m in hak["menu"]]  # menu yang boleh ditampilkan
 bisa_input, bisa_edit = hak["input"], hak["edit"]
@@ -904,6 +962,7 @@ with st.sidebar:
                 panel_koneksi_wa()
         if st.button("Keluar"):
             st.session_state.clear()
+            st.session_state["_keluar"] = True
             st.rerun()
 
 if pengguna["peran"] != "admin" and not pengguna.get("marketing", "").strip():
