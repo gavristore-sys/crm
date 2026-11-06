@@ -12,3 +12,4 @@ pytesseract
 py7zr
 reportlab
 streamlit-option-menu
+psycopg2-binary
