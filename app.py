@@ -1824,7 +1824,9 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
                         st.rerun()
 
 
-nama_tab = ["Beranda"] + menu_ok + (["Pengguna"] if pengguna["peran"] == "admin" else [])
+# Tugas Internal dipindah jadi bagian di menu Aktivitas (tidak lagi jadi menu sendiri)
+nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m != "Tugas Internal") or (m == "Aktivitas" and "Tugas Internal" in menu_ok)]
+            + (["Pengguna"] if pengguna["peran"] == "admin" else []))
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
 IKON_MENU = {"Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
@@ -2386,7 +2388,18 @@ if tab1 is not None:
                                 st.session_state["pesan"] = f"Tersimpan untuk {len(ids)} baris." + pesan_mk
                                 st.rerun()
 
+_akt_utama = "Per customer"
 if tab_akt is not None:
+    _opsi_akt = (["Per customer"] if "Aktivitas" in menu_ok else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else [])
+    with tab_akt:
+        if len(_opsi_akt) > 1:
+            _akt_utama = st.radio("Bagian aktivitas", _opsi_akt, horizontal=True, label_visibility="collapsed", key="akt_utama")
+        else:
+            _akt_utama = _opsi_akt[0]
+        if _akt_utama == "Tugas Internal":
+            tab_tugas = st.container()   # isi halaman Tugas Internal (blok di bawah) tampil di sini
+
+if tab_akt is not None and _akt_utama == "Per customer":
     with tab_akt:
         cus_a = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).drop_duplicates("kunci")
                    .sort_values("nama_customer", key=lambda s_: s_.str.upper()))
