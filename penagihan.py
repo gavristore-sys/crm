@@ -9,7 +9,6 @@ import re
 import gspread
 from crm_data import kunci_nama
 from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
-from unit import UNIT_BAWAAN, nama_tab
 
 TAHUN_AWAL = 2019   # data yang diimpor ke Sheet: tahun ini dan sesudahnya
 TAHUN_PIUTANG = TAHUN_AWAL   # kwitansi lama yang masih terbuka tetap dihitung (seperti laporan sistem); yang sudah lunas tidak tampil
@@ -99,14 +98,13 @@ def limit_pada(baris, sd):
     return hasil, pakai
 
 
-def ws_tabel(sh, jenis, unit=UNIT_BAWAAN):
-    """Tab salah satu tabel TABEL untuk sebuah unit (nama tab = jenis untuk unit bawaan); dibuat otomatis jika belum ada."""
+def ws_tabel(sh, jenis):
+    """Tab untuk salah satu tabel TABEL; dibuat otomatis jika belum ada."""
     kolom = TABEL[jenis]["kolom"]
-    tab = nama_tab(jenis, unit)
     try:
-        return sh.worksheet(tab)
+        return sh.worksheet(jenis)
     except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(tab, rows=500, cols=len(kolom))
+        ws = sh.add_worksheet(jenis, rows=500, cols=len(kolom))
         ws.update(range_name="A1", values=[kolom], value_input_option="RAW")
         return ws
 
@@ -386,6 +384,41 @@ BUCKET = ["0-30 hari", "31-60 hari", "61-90 hari", "91-180 hari", "181-270 hari"
 DASAR_KWITANSI, DASAR_TTK = "Tanggal kwitansi", "Tanggal tanda terima"
 
 
+# Kwitansi yang dianggap sudah lunas oleh keuangan walau pembayarannya tidak ada/tidak cocok di data impor
+# (mis. pembayaran utamanya tercatat di nomor kwitansi lain di sumber). {no_kwt: alasan}. Tidak ikut piutang.
+LUNAS_MANUAL = {
+    "KKJC2111036": "Pembayaran utama Rp128.505.000 tidak tercatat di nomor ini (tercatat di KKJC2111035); dinyatakan lunas oleh keuangan 06-11-2026",
+}
+
+
+def kwitansi_diabaikan(kwt, toleransi_rp=1000.0):
+    """No kwitansi 'P' yang tidak dihitung sebagai piutang karena induk uang mukanya bermasalah:
+      - uang muka induknya dibatalkan, atau
+      - realisasi itu membuat jumlah realisasi melebihi nilai uang muka (realisasi urut nomor; yang melampaui diabaikan).
+    Hanya yang menyangkut uang muka; kwitansi normal tidak disentuh."""
+    um = {_s(k.get("no_kwt")): k for k in kwt if _s(k.get("type_kwt")).upper() == "U"}
+    per_um = {}
+    for k in kwt:
+        n, induk = _s(k.get("no_kwt")), _s(k.get("nokwt_um"))
+        if _s(k.get("type_kwt")).upper() == "U" or n == induk or _s(k.get("id_batal")) or induk not in um:
+            continue
+        per_um.setdefault(induk, []).append(k)
+    hasil = set()
+    for induk, daftar in per_um.items():
+        u = um[induk]
+        if _s(u.get("id_batal")):
+            hasil.update(_s(k.get("no_kwt")) for k in daftar)
+            continue
+        batas, kum = angka(u.get("nil_kwt")), 0.0
+        for k in sorted(daftar, key=lambda x: _s(x.get("no_kwt"))):
+            nil = angka(k.get("nil_kwt"))
+            if kum + nil > batas + toleransi_rp:
+                hasil.add(_s(k.get("no_kwt")))
+            else:
+                kum += nil
+    return hasil
+
+
 def _bucket(umur):
     """Bucket umur piutang seperti laporan sistem internal. None = belum ada tanggal acuan (belum ada tanda terima)."""
     if umur is None:
@@ -422,7 +455,8 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
         n = _s(t.get("no_kwt"))
         if d and d <= sd and (n not in tgl_tt or d > tgl_tt[n]):
             tgl_tt[n] = d
-    aktif = [k for k in kwt if not _s(k.get("id_batal"))]
+    abaikan = kwitansi_diabaikan(kwt) | set(LUNAS_MANUAL)
+    aktif = [k for k in kwt if not _s(k.get("id_batal")) and _s(k.get("no_kwt")) not in abaikan]
     # Kelebihan bayar (saldo awal negatif) pada sebuah kwitansi dikompensasikan ke kwitansi customer yang sama bernomor berurutan
     # (mis. dibayar Rp200 juta untuk dua kwitansi yang nilainya Rp160 juta: lebihnya mengurangi kwitansi di sebelahnya).
     mentah = {}
