@@ -4655,6 +4655,7 @@ if tab_beranda is not None:
         st.markdown("""<style>
         div[data-testid="stColumn"]:has([class*="st-key-nav_"]), div[data-testid="stColumn"]:has(.st-key-bt_piu_semua), div[data-testid="stColumn"]:has(.st-key-bt_piu_90) {position: relative;}
         [class*="st-key-nav_"], .st-key-bt_piu_semua, .st-key-bt_piu_90 {position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 5;}
+        [class*="st-key-nav_"] > div, [class*="st-key-nav_"] [data-testid="stButton"], .st-key-bt_piu_semua > div, .st-key-bt_piu_semua [data-testid="stButton"], .st-key-bt_piu_90 > div, .st-key-bt_piu_90 [data-testid="stButton"] {width: 100%; height: 100%;}
         [class*="st-key-nav_"] button, .st-key-bt_piu_semua button, .st-key-bt_piu_90 button {width: 100%; height: 100%; opacity: 0; cursor: pointer;}
         div[data-testid="stColumn"]:has([class*="st-key-nav_"]:hover) [data-testid="stMetric"], div[data-testid="stColumn"]:has(.st-key-bt_piu_semua:hover) [data-testid="stMetric"], div[data-testid="stColumn"]:has(.st-key-bt_piu_90:hover) [data-testid="stMetric"] {box-shadow: 0 0 0 2px #c0392b inset;}
         </style>""", unsafe_allow_html=True)
