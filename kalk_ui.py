@@ -226,6 +226,74 @@ def _panel_kas_jalan(sh, klk, hapus_cache, admin):
                 st.rerun()
 
 
+def _klien_ai():
+    """Klien Claude bila anthropic_api_key ada di Secrets, selain itu None."""
+    try:
+        kunci = st.secrets.get("anthropic_api_key")
+    except Exception:
+        kunci = None
+    if not kunci:
+        return None
+    import anthropic
+    return anthropic.Anthropic(api_key=kunci)
+
+
+def _unggah_surat(sh, P, baris):
+    """Admin: unggah surat PDF Pertamina, dibaca otomatis, tampil sebagai pratinjau yang bisa diedit, lalu disimpan setelah dikonfirmasi."""
+    from kalkulasi_db import simpan_tabel
+    n = st.session_state.get("pert_up_n", 0)
+    with st.expander("📄 Unggah surat PDF Pertamina (dibaca otomatis)", expanded=False):
+        st.caption("Unggah surat harga bulan berikutnya (boleh beberapa file sekaligus). Surat PDF berisi teks dibaca langsung; "
+                   "surat hasil scan dibaca dengan Claude bila anthropic_api_key terisi. Hasilnya tampil dulu di bawah untuk dicek, "
+                   "baru disimpan setelah Anda klik Simpan.")
+        files = st.file_uploader("Surat harga Pertamina (PDF)", type=["pdf", "png", "jpg", "jpeg"], accept_multiple_files=True,
+                                 key=f"pert_upload_{n}")
+        if not files:
+            return
+        klien = _klien_ai()
+        rows, catatan = [], []
+        for f in files:
+            data = f.getvalue()
+            kunci = f"pert_baca_{f.name}_{len(data)}"
+            if kunci not in st.session_state:
+                with st.spinner(f"Membaca {f.name}..."):
+                    st.session_state[kunci] = P.baca_surat(data, f.name, klien)
+            hasil, metode, galat = st.session_state[kunci]
+            if galat:
+                st.error(f"{f.name}: {galat}")
+                continue
+            for p, h in hasil["harga"].items():
+                if h:
+                    rows.append({"berlaku": hasil["berlaku"], "jenis": hasil["jenis"], "produk": p, "harga": h})
+            catatan += [f"{f.name}: {c}" for c in hasil["catatan"]]
+            st.caption(f"✔ {f.name}: {hasil['jenis']}, berlaku {hasil['berlaku']} ({metode})")
+        for c in catatan:
+            st.caption("ℹ " + c)
+        if not rows:
+            return
+        ada = {(r["berlaku"], r["jenis"], r["produk"]): r["harga"] for r in baris}
+        for r in rows:
+            k = (r["berlaku"], r["jenis"], r["produk"])
+            r["status"] = "Baru" if k not in ada else ("Sama" if ada[k] == r["harga"] else f"Mengubah {P.rp(ada[k])}")
+        st.markdown("**Pratinjau hasil bacaan** (cek angkanya, bisa diedit sebelum disimpan)")
+        ed = st.data_editor(pd.DataFrame(rows), hide_index=True, width="stretch", disabled=["status"], key=f"pert_pratinjau_{n}",
+                            column_config={"berlaku": st.column_config.TextColumn("Berlaku"),
+                                           "jenis": st.column_config.SelectboxColumn("Jenis", options=list(P.JENIS)),
+                                           "produk": st.column_config.TextColumn("Produk"),
+                                           "harga": st.column_config.NumberColumn("Harga (Rp/MT)", format="%.0f"),
+                                           "status": st.column_config.TextColumn("Status")})
+        if st.button("Simpan hasil bacaan ke riwayat", key=f"pert_simpan_baca_{n}", type="primary"):
+            baru, salah = P.rapikan(ed[["berlaku", "jenis", "produk", "harga"]].to_dict("records"))
+            if salah:
+                st.error(f"Baris {salah} belum benar (tanggal TTTT-BB-HH, jenis, produk, harga). Tidak ada yang disimpan.")
+            else:
+                gab, n_baru, n_ubah = P.gabung(baris, baru)
+                simpan_tabel(P.ws_pertamina(sh), P.KOLOM, gab)
+                st.session_state["pesan_pert"] = f"Disimpan: {n_baru} harga baru, {n_ubah} harga diubah."
+                st.session_state["pert_up_n"] = n + 1
+                st.rerun()
+
+
 def _panel_harga_pertamina(sh, klk, admin):
     """Riwayat harga publish Pertamina per periode + naik/turun terhadap periode sebelumnya (acuan analisa harga jual)."""
     import pertamina_harga as P
@@ -242,6 +310,8 @@ def _panel_harga_pertamina(sh, klk, admin):
             simpan_tabel(P.ws_pertamina(sh), P.KOLOM, P.data_awal())
             st.session_state["pesan_pert"] = "Data awal harga publish Pertamina disimpan."
             st.rerun()
+        if admin:
+            _unggah_surat(sh, P, baris)
         return
     jenis = st.radio("Jenis harga", list(P.JENIS), horizontal=True, key="pert_jenis",
                      help="Distributor = surat untuk distributor aspal. Satker = surat untuk satuan kerja/dinas (tank truck, drum).")
@@ -270,6 +340,7 @@ def _panel_harga_pertamina(sh, klk, admin):
             grafik = pd.DataFrame({p: [h[t].get(p) for t in periode] for p in produk}, index=[P.label(t) for t in periode])
             st.line_chart(grafik)
     if admin:
+        _unggah_surat(sh, P, baris)
         with st.expander("Ubah / tambah harga publish (admin)"):
             st.caption("Satu baris per periode, jenis, dan produk. Berlaku = tanggal mulai (TTTT-BB-HH, contoh 2026-12-01). "
                        "Produk Distributor: " + ", ".join(P.PRODUK_DIST) + ". Produk Satker: " + ", ".join(P.PRODUK_SATKER) + ".")

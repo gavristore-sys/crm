@@ -124,3 +124,127 @@ def teks_selisih(d, persen):
     if d < 0:
         return f"▼ −{rp(-d)} (−{-persen:.1f}%)"
     return "● 0 (0,0%)"
+
+
+# ---------- baca otomatis surat PDF Pertamina ----------
+_BULAN = {"januari": 1, "februari": 2, "maret": 3, "april": 4, "mei": 5, "juni": 6, "juli": 7, "agustus": 8,
+          "september": 9, "oktober": 10, "november": 11, "desember": 12}
+
+
+def teks_pdf(data):
+    """Teks dari PDF berisi teks (pypdf). '' bila PDF berupa gambar hasil scan."""
+    import io
+    from pypdf import PdfReader
+    try:
+        return "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages)
+    except Exception:
+        return ""
+
+
+def _produk_dari(seg):
+    s = " ".join(seg.split()).lower()
+    if "fob" in s:
+        return "Kapal FOB Gresik" if "gresik" in s else "Kapal FOB Cilacap"
+    if "jos amu" in s:
+        return "JOS AMU Cilacap"
+    if "jos aks" in s:
+        return "JOS AKS Cilacap"
+    if "tank truck" in s:
+        return "Tank Truck Cilacap"
+    if "truck" in s:
+        return "Truck Cilacap"
+    if "drum" in s:
+        return "Drum Gresik"
+    return None
+
+
+def parse_surat(teks):
+    """Dari teks surat -> {'jenis','berlaku','harga': {produk: angka}, 'catatan': [..]}; nilai yang tak terbaca = None."""
+    import re
+    t = " ".join(teks.split())
+    jenis = None
+    if re.search(r"bagi\s+Distributor|Distributor\s+Aspal\s+Pertamina", t, re.I):
+        jenis = "Distributor"
+    elif re.search(r"Satuan\s+Kerja|Satker|Dinas\s+Pekerjaan\s+Umum", t, re.I):
+        jenis = "Satker"
+    berlaku = None
+    m = re.search(r"TMT\s+(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})", t, re.I)
+    if m and m.group(2).lower() in _BULAN:
+        berlaku = f"{int(m.group(3)):04d}-{_BULAN[m.group(2).lower()]:02d}-{int(m.group(1)):02d}"
+    harga, catatan = {}, []
+    awal = re.search(r"Produk\s+Harga", t)
+    isi = t[awal.end():] if awal else t
+    isi = re.split(r"Keterangan\s*:", isi)[0]
+    for m in re.finditer(r"(.*?)(?:(\d{1,3}(?:\.\d{3}){2})\s*IDR\s*/\s*MT|(Menunggu\s+Informasi\s+Lebih\s+Lanjut))", isi, re.S):
+        p = _produk_dari(m.group(1))
+        if not p:
+            continue
+        if m.group(2):
+            harga[p] = float(m.group(2).replace(".", ""))
+        else:
+            harga[p] = None
+            catatan.append(f"{p}: harga belum diumumkan Pertamina, dilewati.")
+    return {"jenis": jenis, "berlaku": berlaku, "harga": harga, "catatan": catatan}
+
+
+_PROMPT = """Ini surat informasi harga jual Aspal Pertamina. Balas HANYA JSON:
+{"jenis": "Distributor" atau "Satker" (Distributor jika surat untuk Distributor Aspal Pertamina; Satker jika untuk Satuan Kerja/Dinas),
+ "berlaku": "TTTT-BB-HH" (tanggal TMT/mulai berlaku),
+ "harga": [{"produk": "...", "harga": angka rupiah per MT tanpa titik}]}
+Nama produk harus salah satu dari: Kapal FOB Cilacap, Kapal FOB Gresik, JOS AMU Cilacap, JOS AKS Cilacap, Truck Cilacap, Tank Truck Cilacap, Drum Gresik.
+(Bitumen Curah Kapal FOB Eks Refinery Unit IV Cilacap = Kapal FOB Cilacap; Kapal FOB Eks Bitumen Plant Gresik = Kapal FOB Gresik;
+Curah JOS AMU = JOS AMU Cilacap; Curah JOS AKS = JOS AKS Cilacap; Curah Truck = Truck Cilacap; Curah Tank Truck = Tank Truck Cilacap; Bitumen Drum = Drum Gresik.)
+Produk yang harganya belum diumumkan (misal 'Menunggu Informasi Lebih Lanjut') jangan dimasukkan. Jangan menebak angka."""
+
+
+def baca_surat_ai(klien, data, nama, model="claude-sonnet-5-5"):
+    """Baca surat hasil scan dengan Claude (cadangan bila PDF tak berisi teks)."""
+    from baca_dokumen import ambil_json, siapkan_berkas
+    resp = klien.messages.create(model=model, max_tokens=800, messages=[
+        {"role": "user", "content": [siapkan_berkas(data, nama), {"type": "text", "text": _PROMPT}]}])
+    teks = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
+    d = ambil_json(teks)
+    harga = {}
+    for r in d.get("harga") or []:
+        p, h = str(r.get("produk", "")).strip(), _angka(r.get("harga"))
+        if p and h:
+            harga[p] = h
+    j = d.get("jenis")
+    return {"jenis": j if j in JENIS else None, "berlaku": str(d.get("berlaku") or "")[:10] or None, "harga": harga, "catatan": []}
+
+
+def baca_surat(data, nama, klien=None):
+    """Baca satu surat: pypdf dulu (akurat untuk PDF teks); bila tak ada teks/harga, pakai Claude jika klien ada.
+    Kembalikan (hasil, metode, galat). Hasil selalu perlu dicek manusia."""
+    hasil, metode = None, ""
+    if str(nama).lower().endswith(".pdf"):
+        teks = teks_pdf(data)
+        if teks.strip():
+            hasil, metode = parse_surat(teks), "teks PDF"
+            if not hasil["harga"] or not hasil["jenis"] or not hasil["berlaku"]:
+                hasil = None
+    if hasil is None:
+        if klien is None:
+            return None, "", "PDF ini berupa gambar (hasil scan) atau formatnya tak dikenali, dan kunci Claude (anthropic_api_key) belum diisi. Isi manual."
+        try:
+            hasil, metode = baca_surat_ai(klien, data, nama), "dibaca Claude"
+        except Exception as e:
+            return None, "", f"Gagal dibaca: {e}"
+    if not (hasil["jenis"] and hasil["berlaku"] and hasil["harga"]):
+        return None, metode, "Jenis surat, tanggal berlaku, atau harga tidak terbaca. Isi manual."
+    return hasil, metode, ""
+
+
+def gabung(lama, baru):
+    """Gabungkan baris baru ke yang lama; kunci (berlaku, jenis, produk) yang sama ditimpa. Kembalikan (hasil, n_baru, n_ubah)."""
+    peta = {(r["berlaku"], r["jenis"], r["produk"]): r for r in lama}
+    n_baru = n_ubah = 0
+    for r in baru:
+        k = (r["berlaku"], r["jenis"], r["produk"])
+        if k in peta:
+            if peta[k]["harga"] != r["harga"]:
+                n_ubah += 1
+        else:
+            n_baru += 1
+        peta[k] = r
+    return sorted(peta.values(), key=lambda x: (x["berlaku"], x["jenis"], x["produk"])), n_baru, n_ubah
