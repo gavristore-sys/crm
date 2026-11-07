@@ -4359,10 +4359,7 @@ if tab_kalk is not None:
                                                 "Harga rupiah per ton": st.column_config.NumberColumn(format="Rp %d")})
                 with tk_biaya:
                     st.markdown("**Biaya per ton**")
-                    nama_param = {"sewa_terminal": "Sewa terminal", "retribusi": "Retribusi keamanan", "kendaraan": "Kendaraan", "bongkar_kapal": "Bongkar kapal",
-                                  "karyawan": "Biaya karyawan", "operasional": "Biaya operasional"}
-                    st.dataframe(pd.DataFrame([{"Biaya": n_, "Rp per ton": P[k_]} for k_, n_ in nama_param.items()]), hide_index=True, width="stretch",
-                                 column_config={"Rp per ton": st.column_config.NumberColumn(format="Rp %d")})
+                    kalk_ui.panel_biaya_ton(buka_sheet(), klk, muat_sumber_kalk.clear, P, pengguna["peran"] == "admin")
                 with tk_ong:
                     st.markdown("**Ongkos angkut per rit**")
                     st.caption(src["judul_kas"])
