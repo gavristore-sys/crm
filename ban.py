@@ -55,17 +55,17 @@ def dari_kendaraan(rows):
         else:
             continue
         out.append({"tgl": r["tgl"], "no_pol": r.get("no_pol", ""), "jenis": jenis, "jml_ban": str(qty or BAN_PER_TRANSAKSI), "total": str(tot),
-                    "keterangan": r["nama"], "bukti": r.get("bukti_kas") or r.get("trx", "")})
+                    "keterangan": r["nama"], "bukti": r.get("bukti_kas") or r.get("trx", ""), "tertaut": bool(r.get("bukti_kas"))})
     return out
 
 
 def sinkron(lama, excel, maks_hari=7):
     """Samakan jumlah ban baris yang sudah ada dengan Qty dari Excel kendaraan (nopol, jenis, total sama, tanggal terdekat);
-    baris Excel yang belum ada ditambahkan. Mengembalikan (daftar, jumlah_diubah, jumlah_ditambah)."""
+    hanya baris Excel yang tertaut ke kas yang dipakai (kas kecil adalah acuan, tidak ada baris ditambahkan). Mengembalikan (daftar, jumlah_diubah, jumlah_ditambah)."""
     import datetime
     hasil = [dict(r) for r in lama]
     pakai, diubah, tambah = set(), 0, 0
-    for e in sorted(excel, key=lambda r: r["tgl"]):
+    for e in sorted((x for x in excel if x.get("tertaut")), key=lambda r: r["tgl"]):
         d = datetime.date.fromisoformat(e["tgl"][:10])
         best = None
         for i, r in enumerate(hasil):
@@ -79,10 +79,6 @@ def sinkron(lama, excel, maks_hari=7):
             if hasil[best[1]]["jml_ban"] != e["jml_ban"]:
                 hasil[best[1]]["jml_ban"] = e["jml_ban"]
                 diubah += 1
-        else:
-            hasil.append({c: e.get(c, "") for c in KOLOM})
-            pakai.add(len(hasil) - 1)
-            tambah += 1
     hasil.sort(key=lambda r: (str(r["tgl"]), str(r.get("no_pol", ""))))
     for i, r in enumerate(hasil, 1):
         r["id"] = str(i)
@@ -256,7 +252,7 @@ def panel_ban(sh, admin=False, sj_df=None):
         ex = []
     if ex:
         sk, n_ub, n_tb = sinkron(baris, ex)
-        if (n_ub or n_tb) and st.button(f"Samakan dengan Biaya kendaraan (Excel): {n_ub} jumlah ban diubah, {n_tb} pembelian ditambah", key="ban_sinkron"):
+        if n_ub and st.button(f"Samakan jumlah ban dengan Qty di Biaya kendaraan (Excel): {n_ub} baris diubah (hanya yang sudah tertaut ke kas)", key="ban_sinkron"):
             simpan(sh, sk)
             st.rerun()
     tambah = gabung(baris, baru)

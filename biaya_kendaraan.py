@@ -110,7 +110,7 @@ def hubungkan(baris, kas, maks_hari=7):
 
 
 def untuk_laporan(baris):
-    """Baris yang belum ada di kas kecil, dalam format Data Biaya, supaya laporan armada tidak menghitung dua kali."""
+    """Tidak dipakai laporan: yang diakui hanya data kas kecil. Fungsi ini hanya untuk pemeriksaan baris Excel yang belum ada di kas."""
     out = []
     for r in baris:
         if r.get("bukti_kas"):
@@ -198,9 +198,9 @@ def panel_biaya_kendaraan(sh, admin=False):
     c1.metric("Total", "Rp " + _rp(d["total"].sum()))
     c2.metric("Administrasi (A)", "Rp " + _rp(d.loc[d["jenis"] == "A", "total"].sum()))
     c3.metric("Pemeliharaan (P)", "Rp " + _rp(d.loc[d["jenis"] == "P", "total"].sum()))
-    c4.metric("Belum ada di kas", "Rp " + _rp(d.loc[d["bukti_kas"] == "", "total"].sum()))
+    c4.metric("Belum ada di kas (tidak diakui)", "Rp " + _rp(d.loc[d["bukti_kas"] == "", "total"].sum()))
     st.caption("Nomor transaksi berakhiran A = administrasi (PKB, STNK, KEUR); P = pemeliharaan. Tertaut kas = ada baris kas kecil dengan nopol, jumlah "
-               "dan kategori sama (tanggal selisih paling banyak 7 hari); nomor buktinya ditampilkan. Baris yang belum ada di kas ikut dihitung di Laporan armada.")
+               "dan kategori sama (tanggal selisih paling banyak 7 hari); nomor buktinya ditampilkan. Yang diakui adalah data kas kecil: baris yang belum ada di kas tidak dihitung di Laporan armada dan Pembelian ban (bisa jadi sudah dibatalkan di kas tetapi lupa dibatalkan di program kendaraan).")
     if len(d):
         pv = d.pivot_table(index="kategori", columns="bulan", values="total", aggfunc="sum", fill_value=0, margins=True, margins_name="Total")
         st.dataframe(pv.map(_rp) if hasattr(pv, "map") else pv.applymap(_rp), use_container_width=True)

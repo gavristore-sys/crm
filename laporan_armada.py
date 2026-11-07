@@ -103,13 +103,7 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
     import streamlit as st
     import biaya_kas as B
     import kendaraan as KD
-    import biaya_kendaraan as BK
-    biaya = B.baca(sh)
-    try:
-        tambahan = BK.untuk_laporan(BK.baca(sh))   # perizinan (STNK/KEUR) dan biaya Excel kendaraan yang belum ada di kas
-    except Exception:   # noqa: BLE001
-        tambahan = []
-    biaya = biaya + tambahan
+    biaya = B.baca(sh)   # data kas kecil adalah acuan; Biaya kendaraan (Excel) hanya pembanding dan tidak dihitung
     if not biaya:
         st.info("Data biaya masih kosong. Isi dulu lewat tab Data biaya.")
         return
@@ -133,9 +127,6 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
     c3.metric("Rata-rata per ritase", "Rp " + _rp(t["Rp/rit"]))
     c4.metric("Rata-rata per km", "Rp " + _rp(t["Rp/km"]))
     i = h["info"]
-    if tambahan:
-        st.caption(f"Biaya dari tab Biaya kendaraan yang belum ada di kas ikut dihitung: {len(tambahan)} baris, Rp {_rp(sum(float(x['jumlah']) for x in tambahan))} "
-                   "(terutama perizinan: PKB, STNK, KEUR).")
     st.caption(f"Surat jalan{(' unit ' + unit) if unit else ''} pada periode: {i['sj_periode']}; cocok dengan kendaraan: {i['sj_cocok']}; "
                f"terisi tonase (qbersih_m): {i['sj_kg']}; terisi km: {i['sj_km']}. Ritase = jumlah surat jalan tidak batal; "
                f"volume = qbersih_m; km = jml_km. Overhead tanpa nopol (Rp {_rp(h['overhead'])}: retribusi pelabuhan, bongkar kapal, dll.) "
