@@ -1996,18 +1996,23 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
 _MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi", "Keluhan")   # tidak lagi menu sendiri; jadi bagian di menu Aktivitas
 nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
             + (["Pengguna"] if pengguna["peran"] == "admin" else []))
-if "Aktivitas" in nama_tab:   # Aktivitas di urutan paling atas (setelah Beranda)
-    nama_tab.remove("Aktivitas")
-    nama_tab.insert(1, "Aktivitas")
+# Piutang dan Rencana vs realisasi: menu sendiri (hak aksesnya ikut menu Penjualan & Pengiriman); isinya tetap dari blok Penjualan & Pengiriman
+MENU_PISAH = ("Piutang", "Rencana vs realisasi")
+if "Penjualan & Pengiriman" in nama_tab:
+    _ip = nama_tab.index("Penjualan & Pengiriman") + 1
+    nama_tab[_ip:_ip] = list(MENU_PISAH)
+# urutan sidebar: bagian atas tetap, sisanya di bawahnya menurut urutan semula
+_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Data Biaya"]
+nama_tab = [m for m in _MENU_ATAS if m in nama_tab] + [m for m in nama_tab if m not in _MENU_ATAS]
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
 IKON_MENU = {"Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
              "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
-             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Pengguna": ":material/admin_panel_settings:"}
+             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Pengguna": ":material/admin_panel_settings:"}
 MENU_PP = "Penjualan & Pengiriman"
-SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Piutang": ":material/payments:", "Cek bukti bayar": ":material/receipt_long:",
-          "Rencana vs realisasi": ":material/bar_chart:", "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
+SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Cek bukti bayar": ":material/receipt_long:",
+          "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
           "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
 CSS_MENU = """<style>
 .st-key-menu_nav{gap:2px}
@@ -2038,6 +2043,8 @@ def _klik_menu(item):
 with menu_slot:
     for _k, _v in (("nav_menu", "Beranda"), ("nav_sub", "Cocokkan")):
         st.session_state.setdefault(_k, _v)
+    if st.session_state["nav_sub"] not in SUB_PP:   # submenu lama (mis. Piutang) sudah jadi menu sendiri
+        st.session_state["nav_sub"] = "Cocokkan"
     if st.session_state["nav_menu"] not in nama_tab:
         st.session_state["nav_menu"] = "Beranda"
     _simpan_menu(st.session_state["nav_menu"], st.session_state["nav_sub"])
@@ -2077,6 +2084,8 @@ if "pesan" in st.session_state:
 _tab_menu = {m: (st.container() if m == pilih_menu else None) for m in nama_tab}
 tab_beranda = _tab_menu.get("Beranda")
 tab_cepat, _tab_pg, tab_akt, tab_tugas, tab_keluhan, tab_dokumen, tab_sj, tab_pipeline, tab_surat, tab_kalk, _tab_kend, *_tab_sisa = (_tab_menu.get(m) for m in MENU_APLIKASI)
+if pilih_menu in MENU_PISAH and tab_sj is None:   # Piutang / Rencana vs realisasi memakai blok Penjualan & Pengiriman
+    tab_sj = _tab_menu.get(pilih_menu)
 tab1 = tab2 = tab3 = None   # menu "Pelanggan dan Grup": tiga sub-tab di dalam satu menu
 if _tab_pg is not None:
     with _tab_pg:
@@ -3048,7 +3057,7 @@ if tab_sj is not None:
             m2.metric("Belum dicocokkan", n_belum)
             m3.metric("PO tercatat", len(pos))
             m4.metric("Batal", n_batal)
-            tampil = st.session_state["nav_sub"]   # dipilih lewat submenu di sidebar
+            tampil = pilih_menu if pilih_menu in MENU_PISAH else st.session_state["nav_sub"]   # dipilih lewat submenu di sidebar
             st.subheader(tampil)
 
             if tampil == "Cocokkan":
