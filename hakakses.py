@@ -7,13 +7,14 @@ from sheets_io import edit_kolom, pastikan_kolom
 from tugas import sekarang
 
 # Kode menu tetap disimpan di Sheet; label tampilan boleh diganti kapan saja tanpa merusak pengaturan hak.
-KODE_MENU = {"catat_cepat": "Catat Cepat Interaksi", "pelanggan": "Pelanggan", "aktivitas": "Aktivitas", "grup": "Grup",
-             "tambah_pelanggan": "Tambah pelanggan", "tugas": "Tugas Internal", "keluhan": "Keluhan", "dokumen": "Dokumen",
+KODE_MENU = {"catat_cepat": "Catat Cepat Interaksi", "pelanggan": "Pelanggan dan Grup", "aktivitas": "Aktivitas",
+             "tugas": "Tugas Internal", "keluhan": "Keluhan", "dokumen": "Dokumen",
              "penjualan": "Penjualan & Pengiriman", "pipeline": "Pipeline", "surat_keluar": "Surat Keluar", "kalkulasi_harga": "Kalkulasi Harga",
              "kendaraan": "Kendaraan"}
 MENU = list(KODE_MENU.values())
 # nama menu yang pernah tampil dan tersimpan di Sheet sebelum memakai kode
-_LABEL_LAMA = {"Catat cepat": "catat_cepat", "Tugas": "tugas", "Surat Jalan": "penjualan"}
+_LABEL_LAMA = {"Catat cepat": "catat_cepat", "Tugas": "tugas", "Surat Jalan": "penjualan", "Pelanggan": "pelanggan", "Grup": "pelanggan", "grup": "pelanggan",
+                "Tambah pelanggan": "pelanggan", "tambah_pelanggan": "pelanggan"}
 _KODE_DARI_LABEL = {v: k for k, v in KODE_MENU.items()}
 
 
@@ -72,8 +73,8 @@ def hak_efektif(peran, rec=None):
                 "eksplisit": False, "admin": True}
     if rec:
         menu = list(dict.fromkeys(m for m in (ke_label(t) for t in str(rec.get("menu", "")).split("|")) if m))
-        if "Pelanggan" in menu and "Aktivitas" not in menu:   # menu Aktivitas (tugas, interaksi, keluhan, kontak, peluang) dulu bagian Pelanggan
-            menu.insert(menu.index("Pelanggan") + 1, "Aktivitas")
+        if "Pelanggan dan Grup" in menu and "Aktivitas" not in menu:   # menu Aktivitas (tugas, interaksi, keluhan, kontak, peluang) dulu bagian Pelanggan
+            menu.insert(menu.index("Pelanggan dan Grup") + 1, "Aktivitas")
         hapus = _ya(rec.get("hapus", ""))
         return {"menu": menu, "input": _ya(rec.get("input", "")), "edit": _ya(rec.get("edit", "")),
                 "hapus_semua": hapus, "hapus_sendiri": hapus, "eksplisit": True, "admin": False}
