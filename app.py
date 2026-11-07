@@ -2588,6 +2588,56 @@ if tab1 is not None:
                                 st.session_state["pesan"] = f"Tersimpan untuk {len(ids)} baris." + pesan_mk
                                 st.rerun()
 
+def _tugas_terbuka_customer():
+    """Tabel tugas terbuka yang berkaitan dengan customer (tugas internal ada di Aktivitas > Tugas Internal)."""
+    ws_t = sambung_tugas()
+    if ws_t is None:
+        st.info("Mode lokal: tugas aktif setelah aplikasi terhubung ke Google Sheets.")
+        return
+    hari = pd.Timestamp(hari_ini())
+    tg = muat_tugas()
+    tg = tg[tg["nama_customer"].astype(str).str.strip() != ""]
+    if pengguna["peran"] != "admin":
+        tg = tg[tg["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+    saya = st.checkbox("Hanya tugas saya", value=True, key="tugas_cust_saya")
+    buka = tg[tg["status"] != "selesai"]
+    if saya:
+        buka = buka[buka["ditugaskan_ke"] == pengguna["username"]]
+    buka = buka.assign(selisih=(buka["tempo"] - hari).dt.days).sort_values(["tempo", "id"])
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Terlambat", int((buka["selisih"] < 0).sum()))
+    m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
+    m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
+    if buka.empty:
+        st.caption("Tidak ada tugas customer yang terbuka. Tugas customer dibuat dari halaman customer di bawah.")
+        return
+    kelompok = [("Terlambat", buka["selisih"] < 0), ("Hari ini", buka["selisih"] == 0),
+                ("7 hari ke depan", (buka["selisih"] > 0) & (buka["selisih"] <= 7)),
+                ("Lebih dari 7 hari / tanpa tanggal", ~(buka["selisih"] <= 7))]
+    for nama_k, mask in kelompok:
+        g = buka[mask]
+        if g.empty:
+            continue
+        st.markdown(f":red[**{nama_k}**] ({len(g)})" if nama_k == "Terlambat" else f"**{nama_k}** ({len(g)})")
+        for _, t in g.iterrows():
+            c1, c2 = st.columns([6, 1])
+            c1.markdown(f"{t['judul']} · **{t['nama_customer']}**  \n"
+                        f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}"
+                        + (f" · 📎 {len(daftar_lampiran(t))}" if daftar_lampiran(t) else ""))
+            if daftar_lampiran(t):
+                with c1.expander("Lampiran"):
+                    tombol_unduh_dokumen({"id": t["id"], "berkas": t["lampiran"]}, "tugas_cust")
+            if bisa_edit and c2.button("Selesai", key=f"selesai_c_{t['id']}"):
+                try:
+                    selesaikan(ws_t, t["id"])
+                except Exception as e:
+                    st.error(f"Gagal menyimpan: {e}")
+                else:
+                    muat_tugas.clear()
+                    st.session_state["pesan"] = "Tugas ditandai selesai."
+                    st.rerun()
+
+
 _akt_utama = "Per customer"
 if tab_akt is not None:
     _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else []) + (["Keluhan"] if "Keluhan" in menu_ok else [])
@@ -2603,6 +2653,8 @@ if tab_akt is not None:
 
 if tab_akt is not None and _akt_utama == "Per customer":
     with tab_akt:
+        with st.expander("Tugas terbuka dengan customer", expanded=True):
+            _tugas_terbuka_customer()
         cus_a = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).drop_duplicates("kunci")
                    .sort_values("nama_customer", key=lambda s_: s_.str.upper()))
         nama_a = dict(zip(cus_a["kunci"], cus_a["nama_customer"]))
@@ -2852,6 +2904,7 @@ if tab_tugas is not None:
             tg_semua_t = tg
             saya = st.checkbox("Hanya tugas saya", value=True)
             buka = tg[tg["status"] != "selesai"]
+            buka = buka[buka["nama_customer"].astype(str).str.strip() == ""]   # tugas customer ada di Aktivitas > Per customer
             if saya:
                 buka = buka[buka["ditugaskan_ke"] == pengguna["username"]]
             buka = buka.assign(selisih=(buka["tempo"] - hari).dt.days).sort_values(["tempo", "id"])
@@ -2861,7 +2914,7 @@ if tab_tugas is not None:
             m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
             m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
             if buka.empty:
-                st.caption("Tidak ada tugas terbuka. Tugas customer dibuat dari menu Aktivitas; tugas internal dibuat di bawah.")
+                st.caption("Tidak ada tugas internal yang terbuka. Tugas internal dibuat di bawah; tugas customer ada di Aktivitas > Per customer.")
 
             kelompok = [("Terlambat", buka["selisih"] < 0), ("Hari ini", buka["selisih"] == 0),
                         ("7 hari ke depan", (buka["selisih"] > 0) & (buka["selisih"] <= 7)),
