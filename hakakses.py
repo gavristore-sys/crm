@@ -10,7 +10,7 @@ from tugas import sekarang
 KODE_MENU = {"catat_cepat": "Catat Cepat Interaksi", "pelanggan": "Pelanggan dan Grup", "aktivitas": "Aktivitas",
              "tugas": "Tugas Internal", "keluhan": "Keluhan", "dokumen": "Dokumen",
              "penjualan": "Penjualan & Pengiriman", "pipeline": "Pipeline", "surat_keluar": "Surat Keluar", "kalkulasi_harga": "Kalkulasi Harga",
-             "kendaraan": "Kendaraan"}
+             "kendaraan": "Kendaraan & Supir - Kernet"}
 MENU = list(KODE_MENU.values())
 # nama menu yang pernah tampil dan tersimpan di Sheet sebelum memakai kode
 _LABEL_LAMA = {"Catat cepat": "catat_cepat", "Tugas": "tugas", "Surat Jalan": "penjualan", "Pelanggan": "pelanggan", "Grup": "pelanggan", "grup": "pelanggan",
@@ -32,7 +32,7 @@ def ke_kode(label):
     return _KODE_DARI_LABEL.get(label)
 KOLOM = ["username", "menu", "input", "edit", "hapus", "berlaku", "diubah_oleh", "diubah_pada"]
 _YA = "ya"
-MENU_KHUSUS_ADMIN = {"Kalkulasi Harga", "Kendaraan"}   # memuat HPP dan margin: hanya admin, atau pengguna yang diberi hak eksplisit
+MENU_KHUSUS_ADMIN = {"Kalkulasi Harga", "Kendaraan & Supir - Kernet"}   # memuat HPP dan margin: hanya admin, atau pengguna yang diberi hak eksplisit
 _MENU_UMUM = [m for m in MENU if m not in MENU_KHUSUS_ADMIN]
 
 
