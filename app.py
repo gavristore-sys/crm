@@ -2617,34 +2617,7 @@ def _tugas_terbuka_customer():
     m1.metric("Terlambat", int((buka["selisih"] < 0).sum()))
     m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
     m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
-    if buka.empty:
-        st.caption("Tidak ada tugas customer yang terbuka. Tugas customer dibuat dari halaman customer di bawah.")
-        return
-    kelompok = [("Terlambat", buka["selisih"] < 0), ("Hari ini", buka["selisih"] == 0),
-                ("7 hari ke depan", (buka["selisih"] > 0) & (buka["selisih"] <= 7)),
-                ("Lebih dari 7 hari / tanpa tanggal", ~(buka["selisih"] <= 7))]
-    for nama_k, mask in kelompok:
-        g = buka[mask]
-        if g.empty:
-            continue
-        st.markdown(f":red[**{nama_k}**] ({len(g)})" if nama_k == "Terlambat" else f"**{nama_k}** ({len(g)})")
-        for _, t in g.iterrows():
-            c1, c2 = st.columns([6, 1])
-            c1.markdown(f"{t['judul']} · **{t['nama_customer']}**  \n"
-                        f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}"
-                        + (f" · 📎 {len(daftar_lampiran(t))}" if daftar_lampiran(t) else ""))
-            if daftar_lampiran(t):
-                with c1.expander("Lampiran"):
-                    tombol_unduh_dokumen({"id": t["id"], "berkas": t["lampiran"]}, "tugas_cust")
-            if bisa_edit and c2.button("Selesai", key=f"selesai_c_{t['id']}"):
-                try:
-                    selesaikan(ws_t, t["id"])
-                except Exception as e:
-                    st.error(f"Gagal menyimpan: {e}")
-                else:
-                    muat_tugas.clear()
-                    st.session_state["pesan"] = "Tugas ditandai selesai."
-                    st.rerun()
+
 
 
 _akt_utama = "Per customer"
@@ -2699,9 +2672,22 @@ if tab_akt is not None and _akt_utama == "Per customer":
                                              "Ditugaskan ke": tg_a["ditugaskan_ke"]})
                         sel_t = st.dataframe(tt_a, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="akt_tbl_tugas")
                         if sel_t.selection.rows:
-                            st.session_state["akt_buka"] = tg_a.iloc[sel_t.selection.rows[0]]["kunci"]
-                            st.session_state["akt_sub"] = "Tugas"
-                            st.rerun()
+                            _t_pilih = tg_a.iloc[sel_t.selection.rows[0]]
+                            st.caption(f"Terpilih: {_t_pilih['judul']} · {_t_pilih['nama_customer']}")
+                            bt_a, bt_b, _ = st.columns([1, 1, 4])
+                            if bt_a.button("Buka customer", key="akt_tg_buka"):
+                                st.session_state["akt_buka"] = _t_pilih["kunci"]
+                                st.session_state["akt_sub"] = "Tugas"
+                                st.rerun()
+                            if bisa_edit and bt_b.button("Selesai", key="akt_tg_selesai", type="primary"):
+                                try:
+                                    selesaikan(sambung_tugas(), _t_pilih["id"])
+                                except Exception as e_:
+                                    st.error(f"Gagal menyimpan: {e_}")
+                                else:
+                                    muat_tugas.clear()
+                                    st.session_state["pesan"] = "Tugas ditandai selesai."
+                                    st.rerun()
             with tab_lk:
                 try:
                     kl_a = muat_keluhan() if sambung_keluhan() is not None else pd.DataFrame()
