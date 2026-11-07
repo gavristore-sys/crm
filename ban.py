@@ -218,6 +218,9 @@ def panel_ban(sh, admin=False, sj_df=None):
     from laporan_armada import siapkan_sj
     sj = siapkan_sj(sj_df) if sj_df is not None else None
     rk = tambah_total(ringkas(baris, pol_k, bln or None, sj, KD.baca(sh)))
+    urut = ["Nopol", "Volume (kg)", "Jarak (km)", "Ritase", "Vulkanisir (ban)", "Vulkanisir (Rp)", "Baru (ban)", "Baru (Rp)", "Total (Rp)"]
+    urut = [c for c in urut if c in rk.columns]
+    rk = rk[urut + [c for c in rk.columns if c not in urut]]
     d = df[df["tgl"].str[:7].isin(bln)] if bln else df
     jml = d["jml_ban"].map(_n)
     rp = d["total"].map(_n)
