@@ -81,8 +81,8 @@ h2 { border-bottom: 3px solid var(--merah); padding-bottom: .25rem; display: inl
 div[data-testid="stMetric"] { background: rgba(128,128,128,.10); border: 1px solid rgba(128,128,128,.25); border-left: 5px solid var(--merah);
     border-radius: 10px; padding: .7rem 1rem; }
 div[data-testid="stMetricLabel"] p { opacity: .75; font-size: .82rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
-div[data-testid="stMetricValue"] { font-weight: 700; font-size: clamp(1.2rem, 2vw, 1.8rem); }
-div[data-testid="stMetricValue"] > div { overflow: visible !important; text-overflow: clip !important; white-space: nowrap; }
+div[data-testid="stMetricValue"] { font-weight: 700; font-size: clamp(.95rem, 1.4vw, 1.5rem); line-height: 1.2; }
+div[data-testid="stMetricValue"] > div { overflow: visible !important; text-overflow: clip !important; white-space: normal; overflow-wrap: anywhere; }
 button[data-baseweb="tab"] { font-weight: 600; }
 button[data-baseweb="tab"][aria-selected="true"] { color: var(--merah); }
 div[data-baseweb="tab-highlight"] { background-color: var(--merah) !important; }
