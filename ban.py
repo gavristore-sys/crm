@@ -3,7 +3,7 @@ import re
 
 KOLOM = ["id", "tgl", "no_pol", "jenis", "jml_ban", "total", "keterangan", "bukti"]
 JENIS = ["Vulkanisir", "Baru"]
-HARGA_VULKANISIR = 3_400_000   # harga satuan vulkanisir yang lazim; dipakai menaksir jumlah ban bila satu nota memuat beberapa ban
+BAN_PER_TRANSAKSI = 2   # aturan perusahaan: setiap transaksi pembelian ban selalu 2 pcs
 
 
 def dari_biaya(biaya):
@@ -20,9 +20,9 @@ def dari_biaya(biaya):
             continue
         if "vulkanisir" in k:
             jenis = "Vulkanisir"
-            jml = max(1, round(tot / HARGA_VULKANISIR))
+            jml = BAN_PER_TRANSAKSI
         elif tot >= 1_000_000 and (re.search(r"\bban luar\b", k) or re.match(r"^ban\b(?! dalam)", k.strip())):
-            jenis, jml = "Baru", 1
+            jenis, jml = "Baru", BAN_PER_TRANSAKSI
         else:
             continue
         out.append({"tgl": r["tgl"], "no_pol": r.get("no_pol", ""), "jenis": jenis, "jml_ban": str(jml), "total": str(tot),
@@ -136,9 +136,8 @@ def panel_ban(sh, admin=False):
         m = d["jenis"] == j
         c[i * 2].metric(f"{j}: jumlah ban", f"{jml[m].sum():,.0f}".replace(",", "."))
         c[i * 2 + 1].metric(f"{j}: total", "Rp " + _rp(rp[m].sum()))
-    st.caption("Jumlah ban vulkanisir ditaksir dari nilai nota (Rp 3,4 juta per ban); ban baru dihitung 1 ban per nota. "
-               "Koreksi jumlah ban lewat editor (admin). Ban dalam, slendang, jasa pasang, dan tambal tidak termasuk, "
-               "tetap tercatat di Data Biaya kategori Ban.")
+    st.caption("Setiap transaksi pembelian ban dihitung 2 pcs (harga per ban = total dibagi 2). Jumlah bisa dikoreksi lewat editor (admin). "
+               "Ban dalam, slendang, jasa pasang, dan tambal tidak termasuk, tetap tercatat di Data Biaya kategori Ban.")
     fm = {c: _rp for c in rk.columns if c.endswith("(Rp)") or c.endswith("(ban)")}
     st.dataframe(rk.style.format(fm), use_container_width=True, hide_index=True)
     st.markdown("**Rincian pembelian**")
@@ -152,6 +151,10 @@ def panel_ban(sh, admin=False):
                  use_container_width=True, hide_index=True)
     if not admin:
         return
+    salah = [r for r in baris if _n(r["jml_ban"]) != BAN_PER_TRANSAKSI]
+    if salah and st.button(f"Setel jumlah ban = {BAN_PER_TRANSAKSI} pada {len(salah)} transaksi", key="ban_setel"):
+        simpan(sh, [dict(r, jml_ban=str(BAN_PER_TRANSAKSI)) for r in baris])
+        st.rerun()
     tambah = gabung(baris, baru)
     if tambah[1] and st.button(f"Ambil {tambah[1]} pembelian ban baru dari Data Biaya", key="ban_ambil"):
         simpan(sh, tambah[0])
