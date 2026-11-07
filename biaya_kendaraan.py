@@ -201,7 +201,25 @@ def panel_biaya_kendaraan(sh, admin=False):
     c4.metric("Belum ada di kas (tidak diakui)", "Rp " + _rp(d.loc[d["bukti_kas"] == "", "total"].sum()))
     st.caption("Nomor transaksi berakhiran A = administrasi (PKB, STNK, KEUR); P = pemeliharaan. Tertaut kas = ada baris kas kecil dengan nopol, jumlah "
                "dan kategori sama (tanggal selisih paling banyak 7 hari); nomor buktinya ditampilkan. Yang diakui adalah data kas kecil: baris yang belum ada di kas tidak dihitung di Laporan armada dan Pembelian ban (bisa jadi sudah dibatalkan di kas tetapi lupa dibatalkan di program kendaraan).")
-    if len(d):
+    tamp = st.radio("Tampilan ringkasan", ["Per kategori", "Per kendaraan"], horizontal=True, key="bk_tampil")
+    if len(d) and tamp == "Per kendaraan":
+        pvk = d.pivot_table(index=["no_pol", "kategori"], columns="bulan", values="total", aggfunc="sum", fill_value=0)
+        pvk["Total"] = pvk.sum(axis=1)
+        bagian_ = []
+        for pol_, g_ in pvk.groupby(level=0, sort=True):
+            bagian_.append(g_)
+            sub_ = g_.sum().to_frame().T
+            sub_.index = pd.MultiIndex.from_tuples([(pol_, "TOTAL " + str(pol_))])
+            bagian_.append(sub_)
+        semua_ = pvk.sum().to_frame().T
+        semua_.index = pd.MultiIndex.from_tuples([("SEMUA KENDARAAN", "TOTAL")])
+        tb_ = pd.concat(bagian_ + [semua_])
+        tb_.index.names = ["Nopol", "Kategori"]
+        tb_ = tb_.reset_index()
+        for c_ in tb_.columns[2:]:
+            tb_[c_] = tb_[c_].map(_rp)
+        st.dataframe(tb_, use_container_width=True, hide_index=True, height=min(640, 38 + 35 * len(tb_)))
+    elif len(d):
         pv = d.pivot_table(index="kategori", columns="bulan", values="total", aggfunc="sum", fill_value=0, margins=True, margins_name="Total")
         st.dataframe(pv.map(_rp) if hasattr(pv, "map") else pv.applymap(_rp), use_container_width=True)
     tampil = d[["tgl", "trx", "Jenis", "no_pol", "nama", "qty", "harga", "total", "kategori", "bukti_kas"]].rename(columns={
