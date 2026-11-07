@@ -86,20 +86,20 @@ def _rp(v):
     return "-" if v is None or v != v else f"{v:,.0f}".replace(",", ".")
 
 
-def ringkas(baris, pol_kendaraan=None, bulan=None):
-    """DataFrame per mobil: jumlah ban dan Rp untuk Vulkanisir dan Baru, plus tanggal terakhir beli."""
+def ringkas(baris, pol_kendaraan=None, bulan=None, sj=None, kendaraan=None):
+    """DataFrame per mobil: jumlah ban dan Rp Vulkanisir / Baru, tanggal terakhir beli, serta volume (qbersih_m), ritase, dan km
+    dari surat jalan (sj = hasil laporan_armada.siapkan_sj). Kendaraan aktif tanpa pembelian ikut tampil dengan nilai 0."""
     import pandas as pd
     from biaya_kas import norm_pol
     d = pd.DataFrame(baris)
     if len(d) == 0:
-        return pd.DataFrame()
+        d = pd.DataFrame(columns=["tgl", "no_pol", "jenis", "jml_ban", "total"])
     d["jml"] = d["jml_ban"].map(_n)
     d["rp"] = d["total"].map(_n)
-    d["bulan"] = d["tgl"].str[:7]
+    d["bulan"] = d["tgl"].astype(str).str[:7]
     if bulan:
         d = d[d["bulan"].isin(bulan)]
     d["Nopol"] = d["no_pol"].map(lambda p: p or "(tanpa nopol)")
-    d["pol"] = d["no_pol"].map(norm_pol)
     out = []
     for nopol, g in d.groupby("Nopol", sort=False):
         x = {"Nopol": nopol}
@@ -111,10 +111,43 @@ def ringkas(baris, pol_kendaraan=None, bulan=None):
         x["Total (Rp)"] = g["rp"].sum()
         x["Armada"] = "-" if nopol == "(tanpa nopol)" else ("Data kendaraan" if pol_kendaraan is None or norm_pol(nopol) in pol_kendaraan else "Di luar data kendaraan")
         out.append(x)
-    return pd.DataFrame(out).sort_values("Total (Rp)", ascending=False)
+    ada = {norm_pol(x["Nopol"]) for x in out}
+    for k in kendaraan or []:
+        if str(k.get("aktif", "YA")).upper() == "YA" and norm_pol(k["no_pol"]) not in ada:
+            x = {"Nopol": k["no_pol"]}
+            for j in JENIS:
+                x[f"{j} (ban)"], x[f"{j} (Rp)"], x[f"Terakhir {j.lower()}"] = 0.0, 0.0, "-"
+            x["Total (Rp)"], x["Armada"] = 0.0, "Data kendaraan"
+            out.append(x)
+    r = pd.DataFrame(out)
+    if len(r) == 0:
+        return r
+    vol, rit, km = {}, {}, {}
+    if sj is not None and len(sj):
+        s = sj[sj["bulan"].isin(bulan)] if bulan else sj
+        gs = s.groupby("pol").agg(rit=("no_do", "count"), kg=("kg", "sum"), km=("km", "sum"))
+        vol, rit, km = gs["kg"].to_dict(), gs["rit"].to_dict(), gs["km"].to_dict()
+    pol = r["Nopol"].map(norm_pol)
+    r["Volume (kg)"] = pol.map(lambda p: float(vol.get(p, 0)))
+    r["Ritase"] = pol.map(lambda p: float(rit.get(p, 0)))
+    r["Jarak (km)"] = pol.map(lambda p: float(km.get(p, 0)))
+    return r.sort_values("Total (Rp)", ascending=False)
 
 
-def panel_ban(sh, admin=False):
+def tambah_total(r):
+    """Tambahkan baris GRAND TOTAL di bawah tabel (kolom angka dijumlahkan)."""
+    import pandas as pd
+    if len(r) == 0:
+        return r
+    t = {c: "" for c in r.columns}
+    t["Nopol"] = "GRAND TOTAL"
+    for c in r.columns:
+        if c.endswith("(ban)") or c.endswith("(Rp)") or c in ("Volume (kg)", "Ritase", "Jarak (km)"):
+            t[c] = float(r[c].sum())
+    return pd.concat([r, pd.DataFrame([t])], ignore_index=True)
+
+
+def panel_ban(sh, admin=False, sj_df=None):
     import pandas as pd
     import streamlit as st
     import biaya_kas as B
@@ -134,7 +167,9 @@ def panel_ban(sh, admin=False):
     df = pd.DataFrame(baris)
     bulan_semua = sorted(df["tgl"].str[:7].unique())
     bln = st.multiselect("Periode (bulan)", bulan_semua, key="ban_bln")
-    rk = ringkas(baris, pol_k, bln or None)
+    from laporan_armada import siapkan_sj
+    sj = siapkan_sj(sj_df) if sj_df is not None else None
+    rk = tambah_total(ringkas(baris, pol_k, bln or None, sj, KD.baca(sh)))
     d = df[df["tgl"].str[:7].isin(bln)] if bln else df
     jml = d["jml_ban"].map(_n)
     rp = d["total"].map(_n)
@@ -145,7 +180,7 @@ def panel_ban(sh, admin=False):
         c[i * 2 + 1].metric(f"{j}: total", "Rp " + _rp(rp[m].sum()))
     st.caption("Setiap transaksi pembelian ban dihitung 2 pcs (nota bernilai dua transaksi, mis. Rp 6,8 juta vulkanisir, dihitung 4 pcs; harga per ban = total dibagi jumlah ban). Jumlah bisa dikoreksi lewat editor (admin). "
                "Ban dalam, slendang, jasa pasang, dan tambal tidak termasuk, tetap tercatat di Data Biaya kategori Ban.")
-    fm = {c: _rp for c in rk.columns if c.endswith("(Rp)") or c.endswith("(ban)")}
+    fm = {c: _rp for c in rk.columns if c.endswith("(Rp)") or c.endswith("(ban)") or c in ("Volume (kg)", "Ritase", "Jarak (km)")}
     st.dataframe(rk.style.format(fm), use_container_width=True, hide_index=True)
     st.markdown("**Rincian pembelian**")
     det = d[["tgl", "no_pol", "jenis", "jml_ban", "total", "keterangan", "bukti"]].copy()

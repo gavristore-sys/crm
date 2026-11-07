@@ -137,7 +137,12 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
     angka = [c for c in ringkas if c not in ("Nopol", "Jenis", "Kapasitas (kg)")]
     t1, t2, t3 = st.tabs(["Ringkasan per mobil", "Rincian per kategori", "Detail satu mobil"])
     with t1:
-        st.dataframe(m[ringkas].style.format({c: _rp for c in angka}), use_container_width=True, hide_index=True)
+        tm = m[ringkas].copy()
+        tot_b = {c: float(m[c].sum()) for c in ("Ritase", "Volume (kg)", "Jarak (km)", "Biaya langsung", "Overhead terbagi", "Total biaya")}
+        baris_t = {"Nopol": "GRAND TOTAL", "Jenis": "", "Kapasitas (kg)": "", **tot_b,
+                   "Rp/kg": t["Rp/kg"], "Rp/rit": t["Rp/rit"], "Rp/km": t["Rp/km"]}
+        tm = pd.concat([tm, pd.DataFrame([baris_t])], ignore_index=True)
+        st.dataframe(tm.style.format({c: _rp for c in angka}), use_container_width=True, hide_index=True)
     with t2:
         kol = ["Nopol"] + KAT_LANGSUNG + ["Biaya langsung", "Overhead terbagi", "Total biaya"]
         tabel = m[kol].copy()
