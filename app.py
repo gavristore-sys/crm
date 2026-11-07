@@ -379,7 +379,7 @@ def muat_sumber_kalk(file_id):
         except Exception:
             pass
     if db_harga and db_biaya and db_ongkos:   # semuanya sudah di database: tidak perlu Google Sheets
-        return {"harga": db_harga, "param": db_biaya, "ongkos": db_ongkos, "judul_kas": db_judul}
+        return {"harga": db_harga, "param": db_biaya, "ongkos": db_ongkos, "judul_kas": db_judul, "sumber": ("database", "database", "database")}
     src = klk.baca_sumber(sesi_drive(), file_id)
     if db_harga:
         src["harga"] = db_harga
@@ -387,6 +387,7 @@ def muat_sumber_kalk(file_id):
         src["param"] = {**src["param"], **db_biaya}
     if db_ongkos:
         src["ongkos"], src["judul_kas"] = db_ongkos, db_judul
+    src["sumber"] = ("database" if db_harga else "Google Sheet", "database" if db_biaya else "Google Sheet", "database" if db_ongkos else "Google Sheet")
     return src
 
 
@@ -4201,8 +4202,9 @@ if tab_kalk is not None:
                             st.session_state.pop("kl_edit", None)
                             st.rerun()
                     kb1, kb2 = st.columns([5, 1])
-                    kb1.caption("USD dan kurs dari sheet 'harga aspal' (stok masuk dari kantor pusat, pembelian Pertamina); biaya per ton dari sheet 'biaya'; "
-                                "ongkos angkut dari sheet 'kasjalanbaru'. Semuanya dibaca langsung dari Google Sheet (tersimpan sementara 5 menit).")
+                    _sb = src.get("sumber") or ("Google Sheet",) * 3
+                    kb1.caption(f"USD dan kurs dari {_sb[0]} (stok masuk dari kantor pusat, pembelian Pertamina); biaya per ton dari {_sb[1]}; "
+                                f"ongkos angkut dari {_sb[2]} (kas jalan otomatis dari harga Dexlite). Tersimpan sementara 5 menit; klik Muat ulang setelah mengubah data.")
                     if kb2.button("Muat ulang", key="kl_muat"):
                         muat_sumber_kalk.clear()
                         st.rerun()
