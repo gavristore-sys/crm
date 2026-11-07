@@ -2911,27 +2911,21 @@ if tab_tugas is not None:
             if buka.empty:
                 st.caption("Tidak ada tugas internal yang terbuka. Tugas internal dibuat di bawah; tugas customer ada di Aktivitas > Per customer.")
 
-            kelompok = [("Terlambat", buka["selisih"] < 0), ("Hari ini", buka["selisih"] == 0),
-                        ("7 hari ke depan", (buka["selisih"] > 0) & (buka["selisih"] <= 7)),
-                        ("Lebih dari 7 hari / tanpa tanggal", ~(buka["selisih"] <= 7))]
-            for nama_k, mask in kelompok:
-                g = buka[mask]
-                if g.empty:
-                    continue
-                st.markdown(f":red[**{nama_k}**] ({len(g)})" if nama_k == "Terlambat" else f"**{nama_k}** ({len(g)})")
-                for _, t in g.iterrows():
-                    c1, c2 = st.columns([6, 1])
-                    c1.markdown(f"{t['judul']} · **{t['nama_customer'] or 'Internal · ' + (t['kategori'] or 'Umum')}**  \n"
-                                f"{t['jatuh_tempo'] or 'tanpa tanggal'} · untuk {t['ditugaskan_ke'] or '-'}"
-                                + (f" · 📎 {len(daftar_lampiran(t))}" if daftar_lampiran(t) else ""))
-                    if daftar_lampiran(t):
-                        with c1.expander("Lampiran"):
-                            tombol_unduh_dokumen({"id": t["id"], "berkas": t["lampiran"]}, "tugas_tab")
-                    if bisa_edit and c2.button("Selesai", key=f"selesai_{t['id']}"):
+            if not buka.empty:
+                tt_i = pd.DataFrame({"Tugas": buka["judul"], "Kategori": buka["kategori"].replace("", "Umum"),
+                                     "Jatuh tempo": buka["jatuh_tempo"].replace("", "tanpa tanggal"),
+                                     "Terlambat (hari)": [max(-int(s_), 0) if pd.notna(s_) else None for s_ in buka["selisih"]],
+                                     "Ditugaskan ke": buka["ditugaskan_ke"]})
+                sel_i = st.dataframe(tt_i, hide_index=True, width="stretch", on_select="rerun",
+                                     selection_mode="single-row", key="tbl_tugas_internal")
+                if sel_i.selection.rows:
+                    _ti = buka.iloc[sel_i.selection.rows[0]]
+                    st.caption(f"Terpilih: {_ti['judul']}")
+                    if bisa_edit and st.button("Selesai", key="tg_int_selesai", type="primary"):
                         try:
-                            selesaikan(ws_t, t["id"])
-                        except Exception as e:
-                            st.error(f"Gagal menyimpan: {e}")
+                            selesaikan(ws_t, _ti["id"])
+                        except Exception as e_:
+                            st.error(f"Gagal menyimpan: {e_}")
                         else:
                             muat_tugas.clear()
                             st.session_state["pesan"] = "Tugas ditandai selesai."
