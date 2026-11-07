@@ -110,6 +110,13 @@ class Cell:
         return f"<Cell R{self.row}C{self.col} {self.value!r}>"
 
 
+class _Stat(threading.local):
+    """Hitung transaksi dan waktu database per thread (satu thread = satu sesi Streamlit); untuk diagnosa kecepatan."""
+    n = 0
+    detik = 0.0
+
+
+STAT = _Stat()
 _TTL_META = 120  # detik; batas atas basi bila skema diubah proses lain
 _CACHE: dict = {}
 _KUNCI = threading.Lock()
@@ -138,6 +145,16 @@ class PgSheet:
     # ---------- infrastruktur ----------
     @contextlib.contextmanager
     def _tx(self):
+        t0 = time.perf_counter()
+        try:
+            with self._tx_asli() as cur:
+                yield cur
+        finally:
+            STAT.n += 1
+            STAT.detik += time.perf_counter() - t0
+
+    @contextlib.contextmanager
+    def _tx_asli(self):
         for percobaan in (1, 2):
             conn = self._pool.getconn()
             try:

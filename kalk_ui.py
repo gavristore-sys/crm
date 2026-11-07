@@ -18,7 +18,7 @@ def _angka_sel(v):
         return None
 
 
-def panel_harga_aspal(sh, klk, hapus_cache, src, admin):
+def _panel_harga_aspal(sh, klk, hapus_cache, src, admin):
     """Tab 'Harga aspal': lihat dan (admin) ubah harga aspal per kedatangan dan biaya per ton di database CRM."""
     if sh is None or not admin:
         return
@@ -81,7 +81,7 @@ def panel_harga_aspal(sh, klk, hapus_cache, src, admin):
             st.rerun()
 
 
-def panel_kas_jalan(sh, klk, hapus_cache, admin):
+def _panel_kas_jalan(sh, klk, hapus_cache, admin):
     """Tab 'Kas jalan': dihitung otomatis dari parameter rute + harga Dexlite Jawa Tengah awal bulan (rumus: kaskalk.py)."""
     if sh is None:
         st.info("Mode lokal: kas jalan dihitung dari database CRM, tidak tersedia tanpa database.")
@@ -199,3 +199,96 @@ def panel_kas_jalan(sh, klk, hapus_cache, admin):
                 hapus_cache()
                 st.session_state["pesan_kalk"] = f"Data rute disimpan ({len(baris)} rute)."
                 st.rerun()
+
+
+def _panel_harga_pertamina(sh, klk, admin):
+    """Riwayat harga publish Pertamina per periode + naik/turun terhadap periode sebelumnya (acuan analisa harga jual)."""
+    import pertamina_harga as P
+    from kalkulasi_db import simpan_tabel
+    st.markdown("### Riwayat harga publish Pertamina")
+    st.caption("Harga publish PT Pertamina Trading & Services (wilayah Jawa Bagian Barat dan Tengah), IDR per MT, belum termasuk PPN 11%. "
+               "Hanya acuan: harga ke tiap agen bisa berbeda. Yang dilihat di sini adalah naik/turun antar periode.")
+    if "pesan_pert" in st.session_state:
+        st.success(st.session_state.pop("pesan_pert"))
+    baris = P.baca_pertamina(sh)
+    if not baris:
+        st.info("Belum ada data harga publish Pertamina.")
+        if admin and st.button("Isi dari surat Pertamina yang ada (Apr, Jul-Nov 2026)", key="pert_awal", type="primary"):
+            simpan_tabel(P.ws_pertamina(sh), P.KOLOM, P.data_awal())
+            st.session_state["pesan_pert"] = "Data awal harga publish Pertamina disimpan."
+            st.rerun()
+        return
+    jenis = st.radio("Jenis harga", list(P.JENIS), horizontal=True, key="pert_jenis",
+                     help="Distributor = surat untuk distributor aspal. Satker = surat untuk satuan kerja/dinas (tank truck, drum).")
+    produk, periode, h = P.tabel(baris, jenis)
+    if not periode:
+        st.caption("Belum ada data untuk jenis ini.")
+    else:
+        st.markdown("**Harga per periode (Rp/MT)**")
+        df = pd.DataFrame([{"Berlaku": P.label(t), **{p: (P.rp(h[t][p]) if p in h[t] else "-") for p in produk}} for t in reversed(periode)])
+        st.dataframe(df, hide_index=True, width="stretch")
+        sel = P.selisih(produk, periode, h)
+        st.markdown("**Naik/turun dibanding periode sebelumnya**")
+        rows = []
+        for r in reversed(sel):
+            if not r["pembanding"]:
+                continue
+            rows.append({"Berlaku": P.label(r["periode"]), "Dibanding": P.label(r["pembanding"]),
+                         **{p: (P.teks_selisih(r["produk"][p][0], r["produk"][p][1]) if p in r["produk"] else "-") for p in produk}})
+        if rows:
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            if any(r["pembanding"] and (pd.Timestamp(r["periode"]) - pd.Timestamp(r["pembanding"])).days > 45 for r in sel):
+                st.caption("Bila periode pembanding bukan bulan sebelumnya, berarti surat bulan di antaranya belum diinput.")
+        else:
+            st.caption("Butuh minimal dua periode untuk melihat naik/turun.")
+        if len(periode) > 1:
+            grafik = pd.DataFrame({p: [h[t].get(p) for t in periode] for p in produk}, index=[P.label(t) for t in periode])
+            st.line_chart(grafik)
+    if admin:
+        with st.expander("Ubah / tambah harga publish (admin)"):
+            st.caption("Satu baris per periode, jenis, dan produk. Berlaku = tanggal mulai (TTTT-BB-HH, contoh 2026-12-01). "
+                       "Produk Distributor: " + ", ".join(P.PRODUK_DIST) + ". Produk Satker: " + ", ".join(P.PRODUK_SATKER) + ".")
+            df_e = pd.DataFrame(baris if baris else [], columns=P.KOLOM)
+            ed = st.data_editor(df_e, num_rows="dynamic", hide_index=True, width="stretch", key="pert_editor",
+                                column_config={"berlaku": st.column_config.TextColumn("Berlaku (TTTT-BB-HH)"),
+                                               "jenis": st.column_config.SelectboxColumn("Jenis", options=list(P.JENIS)),
+                                               "produk": st.column_config.TextColumn("Produk"),
+                                               "harga": st.column_config.NumberColumn("Harga (Rp/MT)", format="%.0f")})
+            if st.button("Simpan harga publish", key="pert_simpan", type="primary"):
+                bersih, salah = P.rapikan(ed.reset_index(drop=True).to_dict("records"))
+                if salah:
+                    st.error(f"Baris {salah} belum lengkap atau salah format (tanggal TTTT-BB-HH, jenis, produk, harga lebih dari 0).")
+                elif not bersih:
+                    st.error("Tabel kosong, tidak disimpan.")
+                else:
+                    simpan_tabel(P.ws_pertamina(sh), P.KOLOM, bersih)
+                    st.session_state["pesan_pert"] = "Harga publish Pertamina disimpan."
+                    st.rerun()
+
+
+def _harga_aspal_dan_pertamina(sh, klk, hapus_cache, src, admin):
+    _panel_harga_aspal(sh, klk, hapus_cache, src, admin)
+    if sh is not None:
+        st.divider()
+        _panel_harga_pertamina(sh, klk, admin)
+
+
+def _ukur(fn, nama, admin_idx):
+    """Jalankan panel dan, untuk admin, tampilkan jumlah kueri database + waktu panel (diagnosa kecepatan)."""
+    import time
+    def bungkus(*a, **kw):
+        try:
+            from pgsheet import STAT
+        except Exception:
+            return fn(*a, **kw)
+        n0, d0, t0 = STAT.n, STAT.detik, time.perf_counter()
+        try:
+            return fn(*a, **kw)
+        finally:
+            if a[admin_idx]:
+                st.caption(f"⏱ {nama}: {STAT.n - n0} kueri database, {STAT.detik - d0:.2f} dtk di database, {time.perf_counter() - t0:.2f} dtk total")
+    return bungkus
+
+
+panel_harga_aspal = _ukur(_harga_aspal_dan_pertamina, "Harga aspal", 4)
+panel_kas_jalan = _ukur(_panel_kas_jalan, "Kas jalan", 3)
