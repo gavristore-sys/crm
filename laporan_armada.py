@@ -213,10 +213,18 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
         st.dataframe(rincian.rename(columns={"tgl": "Tanggal", "bukti": "No. bukti", "kategori": "Kategori", "keterangan": "Keterangan",
                                              "jumlah": "Jumlah (Rp)"}).style.format({"Jumlah (Rp)": _rp}), use_container_width=True, hide_index=True)
         sk = h["sj_k"]
-        sd = sk[sk["pol"] == pol][["tgl", "no_do", "kg", "km"]].sort_values("tgl")
+        sd = sk[sk["pol"] == pol][["tgl", "no_do", "cus", "kg", "km"]].sort_values("tgl")
         st.write(f"Surat jalan {pil} ({len(sd)} ritase)")
-        st.dataframe(sd.rename(columns={"tgl": "Tanggal", "no_do": "No. SJ", "kg": "Volume (kg)", "km": "Jarak (km)"}).style.format(
+        st.dataframe(sd.rename(columns={"tgl": "Tanggal", "no_do": "No. SJ", "cus": "Customer", "kg": "Volume (kg)", "km": "Jarak (km)"}).style.format(
             {"Volume (kg)": _rp, "Jarak (km)": _rp}), use_container_width=True, hide_index=True)
+    sk0 = h["sj_k"]
+    tanpa = sk0[sk0["km"] <= 0]
+    if len(tanpa):
+        with st.expander(f"Surat jalan tanpa jarak: {len(tanpa)} (customer belum ada di tabel rute Ongkos angkut per rit)"):
+            st.caption("Tambahkan customer ini ke tabel rute di Kalkulasi Harga, atau samakan penulisan namanya, supaya jaraknya terhitung.")
+            g = tanpa.groupby("cus").agg(Ritase=("no_do", "count"), Mobil=("no_pol_asli", lambda x: ", ".join(sorted(set(x))))).reset_index()
+            g = g.rename(columns={"cus": "Customer (di surat jalan)"}).sort_values("Ritase", ascending=False)
+            st.dataframe(g, use_container_width=True, hide_index=True)
     luar = h["luar"]
     if len(luar):
         st.markdown("**Di luar data kendaraan** (tidak ikut hitungan per mobil)")
