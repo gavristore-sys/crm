@@ -2029,8 +2029,17 @@ CSS_MENU = """<style>
 _AWAL_SUB = "\u00a0\u00a0\u00a0\u00a0- "   # penanda submenu di sidebar
 def buka_piutang(hanya_90):
     """Pintasan dari Beranda: buka Penjualan & Pengiriman > Piutang (opsional hanya umur > 90 hari)."""
-    st.session_state["nav_menu"], st.session_state["nav_sub"] = MENU_PP, "Piutang"
+    st.session_state["nav_menu"] = "Piutang" if "Piutang" in nama_tab else MENU_PP
     st.session_state["pi_90"] = bool(hanya_90)
+
+
+def buka_menu(menu, sub=None, bagian=None):
+    """Pintasan dari kotak ringkasan Beranda ke halaman menunya."""
+    st.session_state["nav_menu"] = menu
+    if sub:
+        st.session_state["nav_sub"] = sub
+    if bagian:
+        st.session_state["akt_utama"] = bagian
 
 
 def _klik_menu(item):
@@ -4643,6 +4652,15 @@ if tab_beranda is not None:
             else:
                 d.metric("Penjualan", "-")
                 e.metric("Volume", "-")
+        st.markdown("""<style>
+        div[data-testid="stColumn"]:has([class*="st-key-nav_"]), div[data-testid="stColumn"]:has(.st-key-bt_piu_semua), div[data-testid="stColumn"]:has(.st-key-bt_piu_90) {position: relative;}
+        [class*="st-key-nav_"], .st-key-bt_piu_semua, .st-key-bt_piu_90 {position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 5;}
+        [class*="st-key-nav_"] button, .st-key-bt_piu_semua button, .st-key-bt_piu_90 button {width: 100%; height: 100%; opacity: 0; cursor: pointer;}
+        div[data-testid="stColumn"]:has([class*="st-key-nav_"]:hover) [data-testid="stMetric"], div[data-testid="stColumn"]:has(.st-key-bt_piu_semua:hover) [data-testid="stMetric"], div[data-testid="stColumn"]:has(.st-key-bt_piu_90:hover) [data-testid="stMetric"] {box-shadow: 0 0 0 2px #c0392b inset;}
+        </style>""", unsafe_allow_html=True)
+        if "Penjualan & Pengiriman" in menu_ok and dasar_hdr:
+            d.button("Buka", key="nav_pj", on_click=buka_menu, args=("Penjualan & Pengiriman", "Penjualan tunai & kredit"))
+            e.button("Buka", key="nav_vol", on_click=buka_menu, args=("Penjualan & Pengiriman", "Penjualan tunai & kredit"))
         if _galat_hdr:
             st.warning("Sebagian angka ringkasan gagal dihitung, bukan berarti nol. Coba klik Muat ulang semua data; bila berulang, laporkan pesan ini ke admin: " + " | ".join(_galat_hdr))
         elif tgl_data_hdr:
@@ -4666,6 +4684,10 @@ if tab_beranda is not None:
         b2_.metric("Tugas saya terbuka", len(t_buka))
         b3_.metric("Terlambat", int((t_buka["selisih"] < 0).sum()) if not t_buka.empty else 0)
         b4_.metric("Jatuh tempo hari ini", int((t_buka["selisih"] == 0).sum()) if not t_buka.empty else 0)
+        if "Aktivitas" in menu_ok:
+            b2_.button("Buka", key="nav_t1", on_click=buka_menu, args=("Aktivitas", None, "Per customer"))
+            b3_.button("Buka", key="nav_t2", on_click=buka_menu, args=("Aktivitas", None, "Per customer"))
+            b4_.button("Buka", key="nav_t3", on_click=buka_menu, args=("Aktivitas", None, "Per customer"))
         if not t_buka.empty:
             urgen_ = t_buka[t_buka["selisih"] <= 0].sort_values("tempo")
             if not urgen_.empty:
