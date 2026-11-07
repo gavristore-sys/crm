@@ -38,7 +38,7 @@ def _panel_harga_aspal(sh, klk, hapus_cache, src, admin):
             st.session_state["pesan_kalk"] = "Harga aspal dan biaya per ton sudah disalin ke database."
             st.rerun()
         return
-    with st.expander("✏️ Ubah harga aspal dan biaya per ton", expanded=False):
+    with st.expander("✏️ Ubah harga aspal", expanded=False):
         st.caption("Tambah baris baru di paling bawah tabel. Tanggal berformat TTTT-BB-HH (contoh 2026-10-25). "
                    "Kolom 'Dipakai' diisi YA pada satu baris yang sedang berlaku.")
         df = pd.DataFrame(sorted(ada_h, key=lambda r: r["tgl_masuk"], reverse=True))[klk.KOLOM_HARGA]
@@ -68,16 +68,41 @@ def _panel_harga_aspal(sh, klk, hapus_cache, src, admin):
                 hapus_cache()
                 st.session_state["pesan_kalk"] = f"Harga aspal disimpan ({len(baris)} baris)."
                 st.rerun()
-        st.markdown("**Biaya per ton**")
-        label = {"sewa_terminal": "Sewa terminal", "retribusi": "Retribusi keamanan", "kendaraan": "Kendaraan",
-                 "bongkar_kapal": "Bongkar kapal", "karyawan": "Biaya karyawan", "operasional": "Biaya operasional"}
-        kol = st.columns(3)
-        nilai = {k: kol[i % 3].number_input(lab, value=float(ada_b.get(k, 0)), step=1000.0, format="%.0f", key=f"kb_{k}")
-                 for i, (k, lab) in enumerate(label.items())}
-        if st.button("Simpan biaya per ton", key="kb_simpan"):
-            klk.simpan_biaya(ws_b, date.today().year, nilai)
+
+
+_LABEL_BIAYA = {"sewa_terminal": "Sewa terminal", "retribusi": "Retribusi keamanan", "kendaraan": "Kendaraan",
+                "bongkar_kapal": "Bongkar kapal", "karyawan": "Biaya karyawan", "operasional": "Biaya operasional"}
+
+
+def panel_biaya_ton(sh, klk, hapus_cache, P, admin):
+    """Tab 'Biaya per ton': semua pengguna melihat; admin bisa mengubah dan menyimpan ke database CRM."""
+    if "pesan_biaya" in st.session_state:
+        st.success(st.session_state.pop("pesan_biaya"))
+    df = pd.DataFrame([{"kode": k, "Biaya": lab, "Rp per ton": float(P.get(k, 0) or 0)} for k, lab in _LABEL_BIAYA.items()])
+    if sh is None or not admin:
+        st.dataframe(df[["Biaya", "Rp per ton"]], hide_index=True, width="stretch",
+                     column_config={"Rp per ton": st.column_config.NumberColumn(format="Rp %d")})
+        if sh is not None:
+            st.caption("Hanya admin yang bisa mengubah biaya per ton.")
+        return
+    st.caption(f"Ubah angka di kolom Rp per ton, lalu klik Simpan. Disimpan ke database CRM untuk tahun {date.today().year}.")
+    ed = st.data_editor(df, hide_index=True, width="stretch", disabled=["kode", "Biaya"], key="bt_editor",
+                        column_config={"kode": None,
+                                       "Rp per ton": st.column_config.NumberColumn("Rp per ton", min_value=0, step=1000, format="%.0f")})
+    if st.button("Simpan biaya per ton", key="bt_simpan", type="primary"):
+        nilai, salah = {}, []
+        for _, r in ed.iterrows():
+            v = _angka_sel(r["Rp per ton"])
+            if v is None or v < 0:
+                salah.append(str(r["Biaya"]))
+            else:
+                nilai[str(r["kode"])] = v
+        if salah:
+            st.error("Angka belum benar untuk: " + ", ".join(salah) + ". Tidak ada yang disimpan.")
+        else:
+            klk.simpan_biaya(klk.ws_biaya(sh), date.today().year, nilai)
             hapus_cache()
-            st.session_state["pesan_kalk"] = "Biaya per ton disimpan."
+            st.session_state["pesan_biaya"] = "Biaya per ton disimpan."
             st.rerun()
 
 
