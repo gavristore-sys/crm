@@ -4167,7 +4167,7 @@ if tab_kalk is not None:
                 st.error(str(e))
             except Exception as e:
                 st.error(f"Sheet kalkulasi tidak bisa dibaca: {e}")
-            tk1, tk2, tk2b, tk3 = st.tabs(["Kalkulasi", "Harga aspal", "Kas jalan", "Riwayat"])
+            tk1, tk2, tk_biaya, tk_ong, tk_lain, tk_pert, tk2b, tk3 = st.tabs(["Kalkulasi", "Harga aspal", "Biaya per ton", "Ongkos angkut per rit", "Pengaturan lain", "Harga publish Pertamina", "Kas jalan", "Riwayat"])
             with tk2b:
                 kalk_ui.panel_kas_jalan(buka_sheet(), klk, muat_sumber_kalk.clear, pengguna["peran"] == "admin")
             if src:
@@ -4357,12 +4357,14 @@ if tab_kalk is not None:
                                                for r_ in harga_l]), hide_index=True, width="stretch",
                                  column_config={"Kurs": st.column_config.NumberColumn(format="%d"),
                                                 "Harga rupiah per ton": st.column_config.NumberColumn(format="Rp %d")})
-                    st.markdown("**Biaya per ton (sheet biaya)**")
+                with tk_biaya:
+                    st.markdown("**Biaya per ton**")
                     nama_param = {"sewa_terminal": "Sewa terminal", "retribusi": "Retribusi keamanan", "kendaraan": "Kendaraan", "bongkar_kapal": "Bongkar kapal",
                                   "karyawan": "Biaya karyawan", "operasional": "Biaya operasional"}
                     st.dataframe(pd.DataFrame([{"Biaya": n_, "Rp per ton": P[k_]} for k_, n_ in nama_param.items()]), hide_index=True, width="stretch",
                                  column_config={"Rp per ton": st.column_config.NumberColumn(format="Rp %d")})
-                    st.markdown("**Ongkos angkut per rit (sheet kasjalanbaru)**")
+                with tk_ong:
+                    st.markdown("**Ongkos angkut per rit**")
                     st.caption(src["judul_kas"])
                     cari_o = st.text_input("Cari customer atau AMP", key="kl_cari_o")
                     to_ = pd.DataFrame([{"Customer": o_["customer"], "AMP": o_["amp"], "Jarak (km)": o_["jarak_km"],
@@ -4372,6 +4374,7 @@ if tab_kalk is not None:
                         to_ = to_[to_[["Customer", "AMP"]].astype(str).agg(" ".join, axis=1).str.lower().str.contains(cari_o.lower(), regex=False)]
                     st.dataframe(to_, hide_index=True, width="stretch",
                                  column_config={c_: st.column_config.NumberColumn(format="Rp %d") for c_ in ("15-16 ton", "17-18 ton", "19-20 ton")})
+                with tk_lain:
                     st.markdown("**Pengaturan lain (disimpan di aplikasi)**")
                     kode_app = [("ppn", "PPN (0,11 = 11%)"), ("rc", "R/C per ton"), ("oc", "O/C per ton"), ("bunga_bulanan", "Bunga modal kerja per bulan (0,0075 = 0,75%)"),
                                 ("muatan_ton", "Pembagi muatan per rit (ton)"), ("tambahan_angkut", "Tambahan angkutan per ton")]
@@ -4389,6 +4392,8 @@ if tab_kalk is not None:
                                 st.error(f"Gagal menyimpan: {e}")
                     else:
                         st.caption("Hanya admin yang bisa mengubah pengaturan ini.")
+            with tk_pert:
+                kalk_ui.panel_harga_pertamina(buka_sheet(), klk, pengguna["peran"] == "admin")
             with tk3:
                 try:
                     riw_k = muat_riwayat_kalk()
