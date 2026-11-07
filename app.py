@@ -2911,6 +2911,7 @@ if tab_tugas is not None:
             if buka.empty:
                 st.caption("Tidak ada tugas internal yang terbuka. Tugas internal dibuat di bawah; tugas customer ada di Aktivitas > Per customer.")
 
+            _ti_edit = False
             if not buka.empty:
                 tt_i = pd.DataFrame({"Tugas": buka["judul"], "Kategori": buka["kategori"].replace("", "Umum"),
                                      "Jatuh tempo": buka["jatuh_tempo"].replace("", "tanpa tanggal"),
@@ -2920,7 +2921,11 @@ if tab_tugas is not None:
                                      selection_mode="single-row", key="tbl_tugas_internal")
                 if sel_i.selection.rows:
                     _ti = buka.iloc[sel_i.selection.rows[0]]
-                    st.caption(f"Terpilih: {_ti['judul']}")
+                    st.caption(f"Terpilih: {_ti['judul']} (form ubah ada di bawah)")
+                    if st.session_state.get("_ti_last") != _ti["id"]:
+                        st.session_state["_ti_last"] = _ti["id"]
+                        st.session_state["pilih_tugas_tab"] = _ti["id"]
+                    _ti_edit = bisa_edit
                     if bisa_edit and st.button("Selesai", key="tg_int_selesai", type="primary"):
                         try:
                             selesaikan(ws_t, _ti["id"])
@@ -2976,7 +2981,7 @@ if tab_tugas is not None:
                     (tg_semua_t["dibuat_oleh"] == pengguna["username"]) | (tg_semua_t["ditugaskan_ke"] == pengguna["username"])]
                 if not tg_bisa_t.empty:
                     tg_bisa_t = tg_bisa_t.assign(_selesai=tg_bisa_t["status"] == "selesai").sort_values(["_selesai", "tempo"])
-                    with st.expander("Ubah tugas (termasuk tugas internal)"):
+                    with st.expander("Ubah tugas (termasuk tugas internal)", expanded=_ti_edit):
                         label_tt = {i_: ("✓ " if s_ == "selesai" else "") + f"{j_ or 'tanpa tanggal'} · {(c_ or 'Internal ' + (k_ or 'Umum'))[:25]} · {u_[:40]}"
                                     for i_, j_, u_, s_, c_, k_ in zip(tg_bisa_t["id"], tg_bisa_t["jatuh_tempo"], tg_bisa_t["judul"], tg_bisa_t["status"],
                                                                       tg_bisa_t["nama_customer"], tg_bisa_t["kategori"])}
