@@ -560,8 +560,8 @@ def _sinkron_terakhir():
         if sh_ is None or not hasattr(sh_, "_tx"):
             return []
         with sh_._tx() as cur_:
-            cur_.execute(sql.SQL("SELECT komputer, lokasi, max(waktu) FILTER (WHERE status <> 'gagal'), max(waktu) "
-                                 "FROM {} GROUP BY komputer, lokasi ORDER BY komputer").format(sh_._t("_unggah_log")))
+            cur_.execute(sql.SQL("SELECT komputer, (array_agg(lokasi ORDER BY waktu DESC))[1], max(waktu) FILTER (WHERE status <> 'gagal'), max(waktu) "
+                                 "FROM {} GROUP BY komputer ORDER BY komputer").format(sh_._t("_unggah_log")))
             return [tuple(r_) for r_ in cur_.fetchall()]
     except Exception:   # tabel belum ada / bukan database: abaikan saja
         return []
