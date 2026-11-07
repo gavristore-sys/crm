@@ -2002,7 +2002,7 @@ if not menu_ok and pengguna["peran"] != "admin":
 IKON_MENU = {"Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
              "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
-             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan": ":material/directions_car:", "Pengguna": ":material/admin_panel_settings:"}
+             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Pengguna": ":material/admin_panel_settings:"}
 MENU_PP = "Penjualan & Pengiriman"
 SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Piutang": ":material/payments:", "Cek bukti bayar": ":material/receipt_long:",
           "Rencana vs realisasi": ":material/bar_chart:", "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
@@ -4161,10 +4161,9 @@ if tab_surat is not None:
                     except Exception as e:
                         st.warning(f"Isi surat ini tidak bisa dibuka ulang: {e}")
 
-tab_kendaraan = _tab_menu.get("Kendaraan")
+tab_kendaraan = _tab_menu.get("Kendaraan & Supir - Kernet")
 if tab_kendaraan is not None:
     with tab_kendaraan:
-        st.subheader("Kendaraan, supir dan kernet")
         kendaraan.panel_kendaraan_menu(buka_sheet(), pengguna["peran"] == "admin")
 
 if tab_kalk is not None:
