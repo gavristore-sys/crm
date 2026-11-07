@@ -341,7 +341,9 @@ def cari_nilai(teks, jenis):
     if jenis in ("PO", "Penawaran"):  # tanpa baris 'Total': jumlahkan baris barang yang terbukti konsisten
         jumlah = _jumlah_baris_barang(baris)
         if jumlah:
-            return jumlah, "dihitung dari jumlah baris barang (belum termasuk PPN bila ada)"
+            sudah = re.search(r"(?:sudah|incl\w*|include)\s+(?:termasuk\s+)?ppn", teks, re.I)
+            return jumlah, ("dihitung dari jumlah baris barang (harga sudah termasuk PPN)" if sudah
+                            else "dihitung dari jumlah baris barang (belum termasuk PPN bila ada)")
     return None, ""
 
 
@@ -380,12 +382,19 @@ def cari_keterangan(teks, jenis, ringkas_pajak=""):
         m = re.match(r"^\W*(nama\s+proyek|proyek|project|perihal|lokasi(?:\s+proyek)?|tujuan|hal)\s*[:\-]\s*(.{3,})$", b, re.I)
         if m and len(hasil) < 2:
             hasil.append(m.group(2).strip())
+    if not hasil and jenis == "PO":   # 'Dikirim ke AMP ...' pada badan PO (huruf pertama sering salah terbaca OCR)
+        for b in baris:
+            m = re.search(r"\b[dco]ikirim\s*ke\s*[:\-]?\s*(.+?)\s*(?:\||$)", b, re.I)
+            if m and len(m.group(1)) >= 3:
+                tujuan = re.sub(r"([A-Z]{2,})([A-Z][a-z])", r"\1 \2", m.group(1).strip())
+                hasil.append("Dikirim ke " + tujuan)
+                break
     return " · ".join(hasil)[:150]
 
 
 # ---------- PO: kuantitas / tonase dan cara pembayaran ----------
 _SATUAN_QTY = r"(?:ton|tons|kg|kgs|kilogram|m3|m³|liter|ltr|lt|batang|btg|sak|zak|unit|pcs|drum|karung|roll|lembar)"
-_QTY = re.compile(r"(?<![\w.,])(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(" + _SATUAN_QTY + r")\b", re.I)
+_QTY = re.compile(r"(?<![\w.,])(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*[\]\[|!]*\s*(" + _SATUAN_QTY + r")\b", re.I)
 _BARIS_TOTAL_QTY = re.compile(r"total\s*(?:qty|kuantitas|kuantiti|quantity|tonase|volume|berat)|jumlah\s*(?:qty|total)|"
                               r"tonase|tonnage|total\s*berat", re.I)
 
@@ -450,7 +459,9 @@ def cari_jenis_aspal(teks):
             continue
         bentuk = re.search(r"\b(curah|drum|emulsi|cutback|modifikasi|pmb|polimer|buton|retona)\b", b, re.I)
         grade = next((m for m in re.finditer(r"\b(\d{2,3})\s*/\s*(\d{2,3})\b", b) if m.group(1) in _PEN), None)
-        bagian = ["Aspal"] + ([bentuk.group(1).lower()] if bentuk else []) + ([f"Pen {grade.group(1)}/{grade.group(2)}"] if grade else [])
+        pg = re.search(r"\bPG\s*-?\s*(\d{2,3})\b", b, re.I)
+        bagian = (["Aspal"] + ([bentuk.group(1).lower()] if bentuk else [])
+                  + ([f"Pen {grade.group(1)}/{grade.group(2)}"] if grade else ([f"PG {pg.group(1)}"] if pg else [])))
         if len(bagian) > 1:
             return " ".join(bagian)
     return ""
