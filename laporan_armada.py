@@ -54,7 +54,8 @@ def _km_rute(peta, cus, jobsite, asal):
 
 def siapkan_sj(sj, rute=None, pp=False):
     """DataFrame surat jalan (semua kolom teks) -> baris tidak batal dengan kolom: tgl, bulan, pol, kg, km.
-    km kosong diisi dari tabel rute (jarak customer), dikali 2 bila pp (pulang-pergi); kolom km_rute menandai yang diisi dari rute."""
+    km selalu diambil dari tabel rute (Ongkos angkut per rit, jarak sudah pulang-pergi); bila customer tidak ada di tabel rute dipakai
+    jml_km surat jalan. Kolom km_rute menandai baris yang kmnya dari tabel rute."""
     kol = ["tgl", "bulan", "pol", "no_pol_asli", "kg", "km", "no_do", "cus", "km_rute"]
     if sj is None or len(sj) == 0:
         return pd.DataFrame(columns=kol)
@@ -72,7 +73,7 @@ def siapkan_sj(sj, rute=None, pp=False):
     if peta:
         jobs = d["njobsite"].astype(str) if "njobsite" in d.columns else z
         asal = d["asal_brg"].astype(str) if "asal_brg" in d.columns else z
-        for i in out.index[out["km"] <= 0]:
+        for i in out.index:
             km = _km_rute(peta, out.at[i, "cus"], jobs.get(i, ""), asal.get(i, ""))
             if km:
                 out.at[i, "km"] = km * (2 if pp else 1)
@@ -169,11 +170,7 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
     rute = muat_rute(sh)
     semua = sorted(bulan_b | set(s0["bulan"].dropna().unique()))
     bln = st.multiselect("Periode (bulan)", semua, default=[b for b in semua if b >= "2026-01"], key="lap_bln")
-    pp = False
-    if rute:
-        pp = st.checkbox("Jarak di tabel rute (Kalkulasi Harga) satu arah, hitung pulang-pergi (x2)", value=False, key="lap_pp",
-                         help="Dipakai hanya untuk surat jalan yang kolom km-nya kosong.")
-    h = hitung(biaya, kend, sj_df, bln or None, rute, pp)
+    h = hitung(biaya, kend, sj_df, bln or None, rute)
     m = h["mobil"]
     if len(m) == 0:
         st.info("Tidak ada kendaraan aktif.")
@@ -186,8 +183,8 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
     c4.metric("Rata-rata per km", "Rp " + _rp(t["Rp/km"]))
     i = h["info"]
     st.caption(f"Surat jalan{(' unit ' + unit) if unit else ''} pada periode: {i['sj_periode']}; cocok dengan kendaraan: {i['sj_cocok']}; "
-               f"terisi tonase (qbersih_m): {i['sj_kg']}; terisi km: {i['sj_km']} (dari tabel rute: {i['sj_km_rute']}). Ritase = jumlah surat jalan tidak batal; "
-               f"volume = qbersih_m; km = jml_km. Overhead tanpa nopol (Rp {_rp(h['overhead'])}: retribusi pelabuhan, bongkar kapal, dll.) "
+               f"terisi tonase (qbersih_m): {i['sj_kg']}; terisi km: {i['sj_km']} (dari tabel rute Ongkos angkut per rit: {i['sj_km_rute']}, sisanya dari jml_km surat jalan). Ritase = jumlah surat jalan tidak batal; "
+               f"volume = qbersih_m; km = jarak tabel rute Ongkos angkut per rit. Overhead tanpa nopol (Rp {_rp(h['overhead'])}: retribusi pelabuhan, bongkar kapal, dll.) "
                f"dibagi sesuai ritase dan ditampilkan di kolom terpisah.")
     if i["sj_cocok"] and i["sj_km"] < i["sj_cocok"] * 0.5:
         st.warning("Kurang dari separuh surat jalan terisi km, jadi biaya per km kurang akurat.")
