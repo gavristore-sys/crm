@@ -266,13 +266,6 @@ def _panel_harga_pertamina(sh, klk, admin):
                     st.rerun()
 
 
-def _harga_aspal_dan_pertamina(sh, klk, hapus_cache, src, admin):
-    _panel_harga_aspal(sh, klk, hapus_cache, src, admin)
-    if sh is not None:
-        st.divider()
-        _panel_harga_pertamina(sh, klk, admin)
-
-
 def _ukur(fn, nama, admin_idx):
     """Jalankan panel dan, untuk admin, tampilkan jumlah kueri database + waktu panel (diagnosa kecepatan)."""
     import time
@@ -290,5 +283,13 @@ def _ukur(fn, nama, admin_idx):
     return bungkus
 
 
-panel_harga_aspal = _ukur(_harga_aspal_dan_pertamina, "Harga aspal", 4)
+panel_harga_aspal = _ukur(_panel_harga_aspal, "Harga aspal", 4)
+_pert = _ukur(_panel_harga_pertamina, "Harga publish Pertamina", 2)
+
+
+def panel_harga_pertamina(sh, klk, admin):
+    if sh is None:
+        st.info("Mode lokal: riwayat harga publish tersimpan di database CRM, tidak tersedia tanpa database.")
+        return
+    _pert(sh, klk, admin)
 panel_kas_jalan = _ukur(_panel_kas_jalan, "Kas jalan", 3)
