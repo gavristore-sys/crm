@@ -2017,6 +2017,8 @@ SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorene
           "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
           "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
 CSS_MENU = """<style>
+[data-testid="stSidebarHeader"]{height:2.2rem;min-height:0;padding-top:.4rem;padding-bottom:0}
+[data-testid="stSidebarUserContent"]{padding-top:0 !important;margin-top:-.6rem}
 .st-key-menu_nav{gap:2px}
 .st-key-menu_nav button{justify-content:flex-start;min-height:36px;padding:4px 12px;border-radius:8px;border:none;box-shadow:none}
 .st-key-menu_nav button>div{justify-content:flex-start}
