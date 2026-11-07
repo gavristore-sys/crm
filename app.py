@@ -49,6 +49,7 @@ import kalkulasi as klk
 import kalk_ui
 import kendaraan
 import biaya_kas
+import laporan_armada
 import kalkulasi_pdf
 import stok_keluar as stk
 import nomor_surat as nsr
@@ -4165,7 +4166,15 @@ if tab_surat is not None:
 tab_biaya = _tab_menu.get("Data Biaya")
 if tab_biaya is not None:
     with tab_biaya:
-        biaya_kas.panel_biaya(buka_sheet(), pengguna["peran"] == "admin")
+        _tb1, _tb2 = st.tabs(["Laporan armada", "Data biaya"])
+        with _tb1:
+            try:
+                _sj_lap = muat_sj()
+            except Exception:
+                _sj_lap = pd.DataFrame()
+            laporan_armada.panel_laporan(buka_sheet(), _sj_lap, unit_aktif(), pengguna["peran"] == "admin")
+        with _tb2:
+            biaya_kas.panel_biaya(buka_sheet(), pengguna["peran"] == "admin")
 
 tab_kendaraan = _tab_menu.get("Kendaraan & Supir - Kernet")
 if tab_kendaraan is not None:
