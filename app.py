@@ -551,25 +551,49 @@ def perbarui_dari_drive(lapor=lambda t_: None, jumlah_bulan=2):
     return ringkas_, galat_
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _sinkron_terakhir():
+    """Per komputer pengunggah: (komputer, lokasi, waktu sukses terakhir, waktu jalan terakhir) dari crm._unggah_log."""
+    try:
+        from psycopg2 import sql
+        sh_ = buka_sheet()
+        if sh_ is None or not hasattr(sh_, "_tx"):
+            return []
+        with sh_._tx() as cur_:
+            cur_.execute(sql.SQL("SELECT komputer, lokasi, max(waktu) FILTER (WHERE status <> 'gagal'), max(waktu) "
+                                 "FROM {} GROUP BY komputer, lokasi ORDER BY komputer").format(sh_._t("_unggah_log")))
+            return [tuple(r_) for r_ in cur_.fetchall()]
+    except Exception:   # tabel belum ada / bukan database: abaikan saja
+        return []
+
+
+def info_sinkron():
+    """Teks 'terakhir masuk' dari komputer pengunggah DBF + peringatan bila lama tidak ada kabar (jam kerja > 4 jam)."""
+    from datetime import datetime, timedelta, timezone
+    wib_ = timezone(timedelta(hours=7))
+    sekarang_ = datetime.now(wib_)
+    for kom_, lok_, ok_, jalan_ in _sinkron_terakhir():
+        if ok_ is None:
+            st.warning(f"Unggahan DBF dari {kom_} ({lok_}) belum pernah berhasil.")
+            continue
+        ok_ = ok_.astimezone(wib_)
+        umur_ = sekarang_ - ok_
+        teks_ = f"Data DBF terakhir masuk: {ok_:%d-%m-%Y %H:%M} WIB ({kom_}: {lok_})"
+        kerja_ = 8 <= sekarang_.hour < 21
+        if umur_ > timedelta(hours=4 if kerja_ else 16):
+            st.error(teks_ + ". Sudah lebih dari " + str(int(umur_.total_seconds() // 3600)) + " jam tanpa kabar; cek komputer pengunggah.")
+        else:
+            st.caption(teks_)
+
+
 def tombol_muat_ulang(kunci):
-    """Satu tombol: ambil berkas DBF baru dari Drive (2 bulan terakhir) ke Sheet bila akun boleh input, lalu muat ulang semua tampilan."""
-    if not st.button("\U0001f504 Muat ulang semua data", key=kunci,
-                     help="Mengambil berkas DBF baru dari Google Drive (folder 2 bulan terakhir, arsip besar tidak dibaca) lalu menyimpannya ke Sheet, kemudian memuat ulang semua tampilan. "
-                          "Akun tanpa hak input hanya memuat ulang tampilan."):
-        return
-    pesan_ = []
-    boleh_ = pengguna["peran"] == "admin" or bisa_input
-    if boleh_ and folder_data_unit() and sambung_sj() is not None:
-        with st.status("Memperbarui data dari Google Drive...", expanded=True) as stt_:
-            try:
-                ringkas_, galat_ = perbarui_dari_drive(stt_.write)
-            except Exception as e_:
-                ringkas_, galat_ = [], [f"{type(e_).__name__}: {e_}"]
-            stt_.update(label="Selesai" if not galat_ else "Selesai dengan catatan", state="complete" if not galat_ else "error")
-        pesan_ = ringkas_ + [f"Perhatian: {g_}" for g_ in galat_]
-    st.cache_data.clear()
-    st.session_state["pesan"] = "Data dimuat ulang. " + "; ".join(pesan_) if pesan_ else "Data dimuat ulang."
-    st.rerun()
+    """Segarkan tampilan: kosongkan cache bacaan database. Data DBF masuk sendiri dari komputer kantor (tiap jam)."""
+    if st.button("\U0001f504 Segarkan tampilan", key=kunci,
+                 help="Memuat ulang semua tampilan dari database. Data DBF dikirim otomatis tiap jam dari komputer kantor, jadi tidak perlu diambil manual."):
+        st.cache_data.clear()
+        st.session_state["pesan"] = "Tampilan disegarkan."
+        st.rerun()
+    info_sinkron()
 
 
 @st.cache_resource
