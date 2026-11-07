@@ -1991,12 +1991,15 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
 
 
 # Tugas Internal dipindah jadi bagian di menu Aktivitas (tidak lagi jadi menu sendiri)
-_MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi")   # tidak lagi menu sendiri; jadi bagian di menu Aktivitas
+_MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi", "Keluhan")   # tidak lagi menu sendiri; jadi bagian di menu Aktivitas
 nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
             + (["Pengguna"] if pengguna["peran"] == "admin" else []))
+if "Aktivitas" in nama_tab:   # Aktivitas di urutan paling atas (setelah Beranda)
+    nama_tab.remove("Aktivitas")
+    nama_tab.insert(1, "Aktivitas")
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
-IKON_MENU = {"Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
+IKON_MENU = {"Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
              "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
              "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan": ":material/directions_car:", "Pengguna": ":material/admin_panel_settings:"}
@@ -2071,7 +2074,11 @@ if "pesan" in st.session_state:
 # hanya menu yang dipilih yang dijalankan (yang lain bernilai None dan blok kodenya dilewati)
 _tab_menu = {m: (st.container() if m == pilih_menu else None) for m in nama_tab}
 tab_beranda = _tab_menu.get("Beranda")
-tab_cepat, tab1, tab_akt, tab2, tab3, tab_tugas, tab_keluhan, tab_dokumen, tab_sj, tab_pipeline, tab_surat, tab_kalk = (_tab_menu.get(m) for m in MENU_APLIKASI)
+tab_cepat, _tab_pg, tab_akt, tab_tugas, tab_keluhan, tab_dokumen, tab_sj, tab_pipeline, tab_surat, tab_kalk, _tab_kend = (_tab_menu.get(m) for m in MENU_APLIKASI)
+tab1 = tab2 = tab3 = None   # menu "Pelanggan dan Grup": tiga sub-tab di dalam satu menu
+if _tab_pg is not None:
+    with _tab_pg:
+        tab1, tab2, tab3 = st.tabs(["Pelanggan", "Grup", "Tambah pelanggan"])
 tab_pengguna = _tab_menu.get("Pengguna")
 
 def bagian_interaksi(r, kunci_r, inter, riwayat):
@@ -2571,7 +2578,7 @@ if tab1 is not None:
 
 _akt_utama = "Per customer"
 if tab_akt is not None:
-    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else [])
+    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else []) + (["Keluhan"] if "Keluhan" in menu_ok else [])
     with tab_akt:
         if len(_opsi_akt) > 1:
             _akt_utama = st.radio("Bagian aktivitas", _opsi_akt, horizontal=True, label_visibility="collapsed", key="akt_utama")
@@ -2579,6 +2586,8 @@ if tab_akt is not None:
             _akt_utama = _opsi_akt[0]
         if _akt_utama == "Tugas Internal":
             tab_tugas = st.container()   # isi halaman Tugas Internal (blok di bawah) tampil di sini
+        if _akt_utama == "Keluhan":
+            tab_keluhan = st.container()   # isi halaman Keluhan (blok di bawah) tampil di sini
 
 if tab_akt is not None and _akt_utama == "Per customer":
     with tab_akt:
@@ -4530,7 +4539,7 @@ def _cepat_sel():  # memilih dari pencarian mengosongkan tombol
 
 if tab_beranda is not None:
     with tab_beranda:
-        if "Pelanggan" in menu_ok or "Grup" in menu_ok:   # kartu ringkasan hanya di Beranda
+        if "Pelanggan dan Grup" in menu_ok:   # kartu ringkasan hanya di Beranda
             a, b, d, e = st.columns([1.6, 1.6, 1.6, 1.3])
             if piutang_hdr:
                 a.metric("Piutang terbaru", rp_ringkas(piutang_hdr[0]), help=rp(piutang_hdr[0]) + f" · posisi per {hari_ini():%d-%m-%Y}, sisa semua kwitansi belum lunas (sama dengan menu Piutang)")
