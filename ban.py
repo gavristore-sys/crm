@@ -37,6 +37,58 @@ def dari_biaya(biaya):
     return out
 
 
+def dari_kendaraan(rows):
+    """Baris Biaya kendaraan (Excel) kategori Ban -> pembelian ban, dengan jumlah ban dari Qty."""
+    out = []
+    for r in rows:
+        if r.get("kategori") != "Ban":
+            continue
+        k = str(r.get("nama", "")).lower().strip()
+        try:
+            tot, qty = int(float(r.get("total") or 0)), int(round(float(r.get("qty") or 0)))
+        except ValueError:
+            continue
+        if "vulkanisir" in k:
+            jenis = "Vulkanisir"
+        elif tot >= 1_000_000 and (re.search(r"\bban luar\b", k) or re.match(r"^ban\b(?! dalam)", k)):
+            jenis = "Baru"
+        else:
+            continue
+        out.append({"tgl": r["tgl"], "no_pol": r.get("no_pol", ""), "jenis": jenis, "jml_ban": str(qty or BAN_PER_TRANSAKSI), "total": str(tot),
+                    "keterangan": r["nama"], "bukti": r.get("bukti_kas") or r.get("trx", "")})
+    return out
+
+
+def sinkron(lama, excel, maks_hari=7):
+    """Samakan jumlah ban baris yang sudah ada dengan Qty dari Excel kendaraan (nopol, jenis, total sama, tanggal terdekat);
+    baris Excel yang belum ada ditambahkan. Mengembalikan (daftar, jumlah_diubah, jumlah_ditambah)."""
+    import datetime
+    hasil = [dict(r) for r in lama]
+    pakai, diubah, tambah = set(), 0, 0
+    for e in sorted(excel, key=lambda r: r["tgl"]):
+        d = datetime.date.fromisoformat(e["tgl"][:10])
+        best = None
+        for i, r in enumerate(hasil):
+            if i in pakai or r["no_pol"] != e["no_pol"] or r["jenis"] != e["jenis"] or str(int(float(r["total"] or 0))) != e["total"]:
+                continue
+            sel = abs((datetime.date.fromisoformat(r["tgl"][:10]) - d).days)
+            if sel <= maks_hari and (best is None or sel < best[0]):
+                best = (sel, i)
+        if best:
+            pakai.add(best[1])
+            if hasil[best[1]]["jml_ban"] != e["jml_ban"]:
+                hasil[best[1]]["jml_ban"] = e["jml_ban"]
+                diubah += 1
+        else:
+            hasil.append({c: e.get(c, "") for c in KOLOM})
+            pakai.add(len(hasil) - 1)
+            tambah += 1
+    hasil.sort(key=lambda r: (str(r["tgl"]), str(r.get("no_pol", ""))))
+    for i, r in enumerate(hasil, 1):
+        r["id"] = str(i)
+    return hasil, diubah, tambah
+
+
 def _kunci(r):
     return (str(r["tgl"]), str(r.get("no_pol", "")), str(r["jenis"]), str(int(float(r["total"] or 0))), str(r.get("bukti", "")))
 
@@ -197,6 +249,16 @@ def panel_ban(sh, admin=False, sj_df=None):
     if salah and st.button(f"Hitung ulang jumlah ban sesuai aturan (2 pcs per transaksi) pada {len(salah)} baris", key="ban_setel"):
         simpan(sh, [dict(r, jml_ban=str(jumlah_aturan(r["jenis"], _n(r["total"])))) for r in baris])
         st.rerun()
+    try:
+        import biaya_kendaraan as BK
+        ex = dari_kendaraan(BK.baca(sh))
+    except Exception:   # noqa: BLE001
+        ex = []
+    if ex:
+        sk, n_ub, n_tb = sinkron(baris, ex)
+        if (n_ub or n_tb) and st.button(f"Samakan dengan Biaya kendaraan (Excel): {n_ub} jumlah ban diubah, {n_tb} pembelian ditambah", key="ban_sinkron"):
+            simpan(sh, sk)
+            st.rerun()
     tambah = gabung(baris, baru)
     if tambah[1] and st.button(f"Ambil {tambah[1]} pembelian ban baru dari Data Biaya", key="ban_ambil"):
         simpan(sh, tambah[0])
