@@ -215,8 +215,8 @@ def panel_ban(sh, admin=False, sj_df=None):
     df = pd.DataFrame(baris)
     bulan_semua = sorted(df["tgl"].str[:7].unique())
     bln = st.multiselect("Periode (bulan)", bulan_semua, key="ban_bln")
-    from laporan_armada import siapkan_sj
-    sj = siapkan_sj(sj_df) if sj_df is not None else None
+    from laporan_armada import siapkan_sj, muat_rute
+    sj = siapkan_sj(sj_df, muat_rute(sh), st.session_state.get("lap_pp", False)) if sj_df is not None else None
     rk = tambah_total(ringkas(baris, pol_k, bln or None, sj, KD.baca(sh)))
     urut = ["Nopol", "Volume (kg)", "Jarak (km)", "Ritase", "Vulkanisir (ban)", "Vulkanisir (Rp)", "Baru (ban)", "Baru (Rp)", "Total (Rp)"]
     urut = [c for c in urut if c in rk.columns]

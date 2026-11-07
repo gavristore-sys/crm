@@ -13,21 +13,74 @@ def _f(x):
         return 0.0
 
 
-def siapkan_sj(sj):
-    """DataFrame surat jalan (semua kolom teks) -> baris tidak batal dengan kolom: tgl, bulan, pol, kg, km."""
+def _nk(s):
+    """Kunci nama customer untuk mencocokkan surat jalan dengan tabel rute (huruf besar, tanpa PT/CV dan tanda baca)."""
+    import re
+    t = re.sub(r"[^A-Z0-9 ]", " ", str(s).upper())
+    t = re.sub(r"\b(PT|CV|UD|PD|TBK)\b", " ", t)
+    return " ".join(t.split())
+
+
+def muat_rute(sh):
+    """Tabel rute (KasRute, menu Kalkulasi Harga): customer, amp, jarak_km."""
+    try:
+        import kalkulasi_db as kdb
+        return kdb.rute_dari_db(sh)
+    except Exception:   # noqa: BLE001
+        return []
+
+
+def _peta_rute(rute):
+    peta = {}
+    for r in rute or []:
+        km = _f(r.get("jarak_km"))
+        if km > 0:
+            peta.setdefault(_nk(r.get("customer", "")), []).append((km, _nk(r.get("amp", ""))))
+    return peta
+
+
+def _km_rute(peta, cus, jobsite, asal):
+    """Jarak dari tabel rute untuk satu surat jalan; None bila customer tidak ada di tabel."""
+    c = peta.get(_nk(cus))
+    if not c:
+        return None
+    if len(c) > 1:   # beberapa AMP: pilih yang namanya muncul di jobsite / asal barang, kalau tidak ketemu pakai rata-rata
+        teks = _nk(str(jobsite) + " " + str(asal))
+        cocok = [km for km, amp in c if amp and amp in teks]
+        if cocok:
+            return sum(cocok) / len(cocok)
+    return sum(km for km, _ in c) / len(c)
+
+
+def siapkan_sj(sj, rute=None, pp=False):
+    """DataFrame surat jalan (semua kolom teks) -> baris tidak batal dengan kolom: tgl, bulan, pol, kg, km.
+    km kosong diisi dari tabel rute (jarak customer), dikali 2 bila pp (pulang-pergi); kolom km_rute menandai yang diisi dari rute."""
+    kol = ["tgl", "bulan", "pol", "no_pol_asli", "kg", "km", "no_do", "cus", "km_rute"]
     if sj is None or len(sj) == 0:
-        return pd.DataFrame(columns=["tgl", "bulan", "pol", "no_pol_asli", "kg", "km", "no_do"])
+        return pd.DataFrame(columns=kol)
     d = sj.copy()
     batal = d.get("tglbatal", pd.Series([""] * len(d), index=d.index)).astype(str).str.strip() != ""
     d = d[~batal]
     tgl = pd.to_datetime(d["tgl_do"].astype(str).str[:10], errors="coerce")
+    z = pd.Series([""] * len(d), index=d.index)
+    cus = d["n_cus"].astype(str).str.strip() if "n_cus" in d.columns else z
     out = pd.DataFrame({"tgl": tgl.dt.strftime("%Y-%m-%d"), "bulan": tgl.dt.strftime("%Y-%m"),
                         "pol": d["no_mobil"].map(norm_pol), "no_pol_asli": d["no_mobil"].astype(str).str.strip(),
-                        "kg": d["qbersih_m"].map(_f), "km": d["jml_km"].map(_f), "no_do": d["no_do"].astype(str)})
+                        "kg": d["qbersih_m"].map(_f), "km": d["jml_km"].map(_f), "no_do": d["no_do"].astype(str), "cus": cus})
+    out["km_rute"] = False
+    peta = _peta_rute(rute)
+    if peta:
+        jobs = d["njobsite"].astype(str) if "njobsite" in d.columns else z
+        asal = d["asal_brg"].astype(str) if "asal_brg" in d.columns else z
+        for i in out.index[out["km"] <= 0]:
+            km = _km_rute(peta, out.at[i, "cus"], jobs.get(i, ""), asal.get(i, ""))
+            if km:
+                out.at[i, "km"] = km * (2 if pp else 1)
+                out.at[i, "km_rute"] = True
     return out[out["tgl"].notna() & (out["pol"] != "")]
 
 
-def hitung(biaya, kend, sj, bulan=None):
+def hitung(biaya, kend, sj, bulan=None, rute=None, pp=False):
     """biaya: list dict BiayaKas; kend: list dict Kendaraan; sj: DataFrame surat jalan; bulan: daftar 'YYYY-MM' (None = semua).
     Mengembalikan dict: mobil (DataFrame per mobil), luar (biaya & ritase nopol di luar data kendaraan), overhead (Rp),
     info (cakupan data), total (ringkasan seluruh armada)."""
@@ -38,7 +91,7 @@ def hitung(biaya, kend, sj, bulan=None):
     b["bulan"] = b["tgl"].astype(str).str[:7]
     b["pol"] = b["no_pol"].map(norm_pol)
     b = b[b["kategori"] != "Umum"]   # biaya umum kantor bukan biaya armada
-    s = siapkan_sj(sj)
+    s = siapkan_sj(sj, rute, pp)
     if bulan:
         b = b[b["bulan"].isin(bulan)]
         s = s[s["bulan"].isin(bulan)]
@@ -91,7 +144,7 @@ def hitung(biaya, kend, sj, bulan=None):
     tot["Rp/kg"] = bagi(tot["Total biaya"], tot["Volume (kg)"])
     tot["Rp/rit"] = bagi(tot["Total biaya"], tot["Ritase"])
     tot["Rp/km"] = bagi(tot["Total biaya"], tot["Jarak (km)"])
-    info = {"sj_periode": int(len(s)), "sj_cocok": int(len(s_k)), "sj_km": int((s_k["km"] > 0).sum()), "sj_kg": int((s_k["kg"] > 0).sum())}
+    info = {"sj_periode": int(len(s)), "sj_cocok": int(len(s_k)), "sj_km": int((s_k["km"] > 0).sum()), "sj_km_rute": int(s_k["km_rute"].sum()), "sj_kg": int((s_k["kg"] > 0).sum())}
     return {"mobil": m, "luar": luar, "overhead": overhead, "info": info, "total": tot, "biaya_k": b_k, "sj_k": s_k}
 
 
@@ -113,9 +166,14 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
         return
     bulan_b = {r["tgl"][:7] for r in biaya if r["tgl"]}
     s0 = siapkan_sj(sj_df)
+    rute = muat_rute(sh)
     semua = sorted(bulan_b | set(s0["bulan"].dropna().unique()))
     bln = st.multiselect("Periode (bulan)", semua, default=[b for b in semua if b >= "2026-01"], key="lap_bln")
-    h = hitung(biaya, kend, sj_df, bln or None)
+    pp = False
+    if rute:
+        pp = st.checkbox("Jarak di tabel rute (Kalkulasi Harga) satu arah, hitung pulang-pergi (x2)", value=False, key="lap_pp",
+                         help="Dipakai hanya untuk surat jalan yang kolom km-nya kosong.")
+    h = hitung(biaya, kend, sj_df, bln or None, rute, pp)
     m = h["mobil"]
     if len(m) == 0:
         st.info("Tidak ada kendaraan aktif.")
@@ -128,7 +186,7 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
     c4.metric("Rata-rata per km", "Rp " + _rp(t["Rp/km"]))
     i = h["info"]
     st.caption(f"Surat jalan{(' unit ' + unit) if unit else ''} pada periode: {i['sj_periode']}; cocok dengan kendaraan: {i['sj_cocok']}; "
-               f"terisi tonase (qbersih_m): {i['sj_kg']}; terisi km: {i['sj_km']}. Ritase = jumlah surat jalan tidak batal; "
+               f"terisi tonase (qbersih_m): {i['sj_kg']}; terisi km: {i['sj_km']} (dari tabel rute: {i['sj_km_rute']}). Ritase = jumlah surat jalan tidak batal; "
                f"volume = qbersih_m; km = jml_km. Overhead tanpa nopol (Rp {_rp(h['overhead'])}: retribusi pelabuhan, bongkar kapal, dll.) "
                f"dibagi sesuai ritase dan ditampilkan di kolom terpisah.")
     if i["sj_cocok"] and i["sj_km"] < i["sj_cocok"] * 0.5:
