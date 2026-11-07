@@ -4221,12 +4221,12 @@ if tab_kalk is not None:
                     ya_ = next((r_ for r_ in harga_l if r_.get("dipakai", "").strip().upper() == "YA"), None)
                     cab_awal = ya_["stok_cabang"] if ya_ and ya_["stok_cabang"] in cabang_l else ("Cilacap" if "Cilacap" in cabang_l else None)
                     cab = s1.selectbox("Stok cabang", cabang_l or [""], index=cabang_l.index(E["cab"]) if E.get("cab") in cabang_l else (cabang_l.index(cab_awal) if cab_awal else 0), key="kl_cab" + sfx)
-                    hc = [r_ for r_ in harga_l if r_["stok_cabang"] == cab] or harga_l
+                    hc = list(harga_l)  # semua harga aspal, tidak disaring menurut cabang
                     idx_ya = next((i_ for i_, r_ in enumerate(hc) if r_.get("dipakai", "").strip().upper() == "YA"), 0)
                     if E and cab == E.get("cab"):
                         idx_ya = next((i_ for i_, r_ in enumerate(hc) if str(r_["tgl_masuk"]) == str(E.get("stok_tgl"))), idx_ya)
                     pil_h = s2.selectbox("Stok masuk yang dipakai (baris bertanda YA di sheet)", range(len(hc)), index=idx_ya, key=f"kl_stok_{cab}{sfx}",
-                                         format_func=lambda i_: ("[DIPAKAI] " if hc[i_].get("dipakai", "").strip().upper() == "YA" else "") + f"{hc[i_]['tgl_masuk']} - {hc[i_]['usd']:g} USD x {fm_(hc[i_]['kurs'])} - {hc[i_]['keterangan']}")
+                                         format_func=lambda i_: ("[DIPAKAI] " if hc[i_].get("dipakai", "").strip().upper() == "YA" else "") + f"{hc[i_]['tgl_masuk']} [{hc[i_]['stok_cabang'] or '-'}] - {hc[i_]['usd']:g} USD x {fm_(hc[i_]['kurs'])} - {hc[i_]['keterangan']}")
                     hsel = hc[pil_h] if hc else {"usd": 0.0, "kurs": 0.0, "tgl_masuk": ""}
                     n1, n2, n3 = st.columns(3)
                     usd_k = n1.number_input("USD per ton", min_value=0.0, value=float(E["usd"]) if E and "usd" in E and cab == E.get("cab") and str(hsel["tgl_masuk"]) == str(E.get("stok_tgl")) else float(hsel["usd"]), step=0.5, format="%.2f", key=f"kl_usd_{cab}_{hsel['tgl_masuk']}{sfx}")
