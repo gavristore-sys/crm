@@ -1,0 +1,174 @@
+"""Pembelian ban per mobil (Vulkanisir dan Baru). Diisi dari Data Biaya (kas), jumlah ban bisa dikoreksi admin."""
+import re
+
+KOLOM = ["id", "tgl", "no_pol", "jenis", "jml_ban", "total", "keterangan", "bukti"]
+JENIS = ["Vulkanisir", "Baru"]
+HARGA_VULKANISIR = 3_400_000   # harga satuan vulkanisir yang lazim; dipakai menaksir jumlah ban bila satu nota memuat beberapa ban
+
+
+def dari_biaya(biaya):
+    """Baris Data Biaya (kategori Ban) -> baris pembelian ban jenis Vulkanisir / Baru. Ban dalam, slendang, jasa pasang, tambal
+    bukan pembelian ban utama dan dilewati."""
+    out = []
+    for r in biaya:
+        if r.get("kategori") != "Ban":
+            continue
+        k = str(r.get("keterangan", "")).lower()
+        try:
+            tot = int(float(r.get("jumlah") or 0))
+        except ValueError:
+            continue
+        if "vulkanisir" in k:
+            jenis = "Vulkanisir"
+            jml = max(1, round(tot / HARGA_VULKANISIR))
+        elif tot >= 1_000_000 and (re.search(r"\bban luar\b", k) or re.match(r"^ban\b(?! dalam)", k.strip())):
+            jenis, jml = "Baru", 1
+        else:
+            continue
+        out.append({"tgl": r["tgl"], "no_pol": r.get("no_pol", ""), "jenis": jenis, "jml_ban": str(jml), "total": str(tot),
+                    "keterangan": r["keterangan"], "bukti": r.get("bukti", "")})
+    return out
+
+
+def _kunci(r):
+    return (str(r["tgl"]), str(r.get("no_pol", "")), str(r["jenis"]), str(int(float(r["total"] or 0))), str(r.get("bukti", "")))
+
+
+def gabung(lama, baru):
+    ada = {_kunci(r) for r in lama}
+    hasil, n = [dict(r) for r in lama], 0
+    for r in baru:
+        if _kunci(r) in ada:
+            continue
+        ada.add(_kunci(r))
+        hasil.append({c: r.get(c, "") for c in KOLOM})
+        n += 1
+    hasil.sort(key=lambda r: (str(r["tgl"]), str(r.get("no_pol", ""))))
+    for i, r in enumerate(hasil, 1):
+        r["id"] = str(i)
+    return hasil, n
+
+
+def ws_ban(sh):
+    from kalkulasi import _ws
+    return _ws(sh, "PembelianBan", KOLOM, 500)
+
+
+def baca(sh):
+    out = []
+    for r in ws_ban(sh).get_all_records(numericise_ignore=["all"]):
+        d = {k: ("" if r.get(k) is None else str(r.get(k))).strip() for k in KOLOM}
+        if d["tgl"]:
+            out.append(d)
+    return out
+
+
+def simpan(sh, baris):
+    import kalkulasi_db as db
+    db.simpan_tabel(ws_ban(sh), KOLOM, baris)
+
+
+def _n(v):
+    try:
+        return float(str(v).replace(",", "").strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def _rp(v):
+    return "-" if v is None or v != v else f"{v:,.0f}".replace(",", ".")
+
+
+def ringkas(baris, pol_kendaraan=None, bulan=None):
+    """DataFrame per mobil: jumlah ban dan Rp untuk Vulkanisir dan Baru, plus tanggal terakhir beli."""
+    import pandas as pd
+    from biaya_kas import norm_pol
+    d = pd.DataFrame(baris)
+    if len(d) == 0:
+        return pd.DataFrame()
+    d["jml"] = d["jml_ban"].map(_n)
+    d["rp"] = d["total"].map(_n)
+    d["bulan"] = d["tgl"].str[:7]
+    if bulan:
+        d = d[d["bulan"].isin(bulan)]
+    d["Nopol"] = d["no_pol"].map(lambda p: p or "(tanpa nopol)")
+    d["pol"] = d["no_pol"].map(norm_pol)
+    out = []
+    for nopol, g in d.groupby("Nopol", sort=False):
+        x = {"Nopol": nopol}
+        for j in JENIS:
+            gj = g[g["jenis"] == j]
+            x[f"{j} (ban)"] = gj["jml"].sum()
+            x[f"{j} (Rp)"] = gj["rp"].sum()
+            x[f"Terakhir {j.lower()}"] = gj["tgl"].max() if len(gj) else "-"
+        x["Total (Rp)"] = g["rp"].sum()
+        x["Armada"] = "-" if nopol == "(tanpa nopol)" else ("Data kendaraan" if pol_kendaraan is None or norm_pol(nopol) in pol_kendaraan else "Di luar data kendaraan")
+        out.append(x)
+    return pd.DataFrame(out).sort_values("Total (Rp)", ascending=False)
+
+
+def panel_ban(sh, admin=False):
+    import pandas as pd
+    import streamlit as st
+    import biaya_kas as B
+    import kendaraan as KD
+    baris = baca(sh)
+    biaya = B.baca(sh)
+    baru = dari_biaya(biaya)
+    if not baris:
+        st.info("Data pembelian ban masih kosong.")
+        if admin and baru and st.button(f"Isi dari Data Biaya ({len(baru)} pembelian ban vulkanisir dan baru)", key="ban_awal"):
+            simpan(sh, gabung([], baru)[0])
+            st.rerun()
+        if not baru:
+            st.caption("Isi dulu Data Biaya (tab Data biaya) agar pembelian ban bisa diambil otomatis.")
+        return
+    pol_k = {B.norm_pol(r["no_pol"]) for r in KD.baca(sh)}
+    df = pd.DataFrame(baris)
+    bulan_semua = sorted(df["tgl"].str[:7].unique())
+    bln = st.multiselect("Periode (bulan)", bulan_semua, key="ban_bln")
+    rk = ringkas(baris, pol_k, bln or None)
+    d = df[df["tgl"].str[:7].isin(bln)] if bln else df
+    jml = d["jml_ban"].map(_n)
+    rp = d["total"].map(_n)
+    c = st.columns(4)
+    for i, j in enumerate(JENIS):
+        m = d["jenis"] == j
+        c[i * 2].metric(f"{j}: jumlah ban", f"{jml[m].sum():,.0f}".replace(",", "."))
+        c[i * 2 + 1].metric(f"{j}: total", "Rp " + _rp(rp[m].sum()))
+    st.caption("Jumlah ban vulkanisir ditaksir dari nilai nota (Rp 3,4 juta per ban); ban baru dihitung 1 ban per nota. "
+               "Koreksi jumlah ban lewat editor (admin). Ban dalam, slendang, jasa pasang, dan tambal tidak termasuk, "
+               "tetap tercatat di Data Biaya kategori Ban.")
+    fm = {c: _rp for c in rk.columns if c.endswith("(Rp)") or c.endswith("(ban)")}
+    st.dataframe(rk.style.format(fm), use_container_width=True, hide_index=True)
+    st.markdown("**Rincian pembelian**")
+    det = d[["tgl", "no_pol", "jenis", "jml_ban", "total", "keterangan", "bukti"]].copy()
+    det["Harga/ban"] = [(_n(t) / _n(j)) if _n(j) else None for t, j in zip(det["total"], det["jml_ban"])]
+    det["total"] = det["total"].map(_n)
+    det["jml_ban"] = det["jml_ban"].map(_n)
+    det = det.rename(columns={"tgl": "Tanggal", "no_pol": "Nopol", "jenis": "Jenis", "jml_ban": "Jumlah ban", "total": "Total (Rp)",
+                              "keterangan": "Keterangan", "bukti": "No. bukti"})
+    st.dataframe(det.sort_values("Tanggal", ascending=False).style.format({"Total (Rp)": _rp, "Harga/ban": _rp, "Jumlah ban": _rp}),
+                 use_container_width=True, hide_index=True)
+    if not admin:
+        return
+    tambah = gabung(baris, baru)
+    if tambah[1] and st.button(f"Ambil {tambah[1]} pembelian ban baru dari Data Biaya", key="ban_ambil"):
+        simpan(sh, tambah[0])
+        st.rerun()
+    with st.expander("Ubah / tambah pembelian ban (admin)"):
+        ed = st.data_editor(pd.DataFrame(baris)[KOLOM[1:]], num_rows="dynamic", use_container_width=True, hide_index=True, key="ban_editor",
+                            column_config={"jenis": st.column_config.SelectboxColumn("jenis", options=JENIS)})
+        if st.button("Simpan pembelian ban", type="primary", key="ban_simpan"):
+            hasil = []
+            for rr in ed.to_dict("records"):
+                x = {k: ("" if rr.get(k) is None or str(rr.get(k)) == "nan" else str(rr.get(k)).strip()) for k in KOLOM[1:]}
+                if not x["tgl"] or x["jenis"] not in JENIS:
+                    continue
+                hasil.append(x)
+            hasil.sort(key=lambda r: (r["tgl"], r["no_pol"]))
+            for i, r in enumerate(hasil, 1):
+                r["id"] = str(i)
+            simpan(sh, hasil)
+            st.success(f"Tersimpan: {len(hasil)} pembelian ban.")
+            st.rerun()
