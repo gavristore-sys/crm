@@ -48,6 +48,7 @@ import ketrencana as ktr
 import kalkulasi as klk
 import kalk_ui
 import kendaraan
+import biaya_kas
 import kalkulasi_pdf
 import stok_keluar as stk
 import nomor_surat as nsr
@@ -2074,7 +2075,7 @@ if "pesan" in st.session_state:
 # hanya menu yang dipilih yang dijalankan (yang lain bernilai None dan blok kodenya dilewati)
 _tab_menu = {m: (st.container() if m == pilih_menu else None) for m in nama_tab}
 tab_beranda = _tab_menu.get("Beranda")
-tab_cepat, _tab_pg, tab_akt, tab_tugas, tab_keluhan, tab_dokumen, tab_sj, tab_pipeline, tab_surat, tab_kalk, _tab_kend = (_tab_menu.get(m) for m in MENU_APLIKASI)
+tab_cepat, _tab_pg, tab_akt, tab_tugas, tab_keluhan, tab_dokumen, tab_sj, tab_pipeline, tab_surat, tab_kalk, _tab_kend, *_tab_sisa = (_tab_menu.get(m) for m in MENU_APLIKASI)
 tab1 = tab2 = tab3 = None   # menu "Pelanggan dan Grup": tiga sub-tab di dalam satu menu
 if _tab_pg is not None:
     with _tab_pg:
@@ -4160,6 +4161,11 @@ if tab_surat is not None:
                                            key="sk_unduh_ulang")
                     except Exception as e:
                         st.warning(f"Isi surat ini tidak bisa dibuka ulang: {e}")
+
+tab_biaya = _tab_menu.get("Data Biaya")
+if tab_biaya is not None:
+    with tab_biaya:
+        biaya_kas.panel_biaya(buka_sheet(), pengguna["peran"] == "admin")
 
 tab_kendaraan = _tab_menu.get("Kendaraan & Supir - Kernet")
 if tab_kendaraan is not None:
