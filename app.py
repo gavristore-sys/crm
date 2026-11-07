@@ -4670,8 +4670,19 @@ if tab_beranda is not None:
             urgen_ = t_buka[t_buka["selisih"] <= 0].sort_values("tempo")
             if not urgen_.empty:
                 st.markdown("**Perlu perhatian**")
+                _ws_b = sambung_tugas()
                 for _, t_ in urgen_.head(8).iterrows():
-                    st.markdown(f"- {'🔴' if t_['selisih'] < 0 else '🟠'} {t_['judul']} · **{t_['nama_customer'] or 'Internal · ' + (t_['kategori'] or 'Umum')}** · {t_['jatuh_tempo']}")
+                    cb1, cb2 = st.columns([6, 1])
+                    cb1.markdown(f"{'🔴' if t_['selisih'] < 0 else '🟠'} {t_['judul']} · **{t_['nama_customer'] or 'Internal · ' + (t_['kategori'] or 'Umum')}** · {t_['jatuh_tempo']}")
+                    if bisa_edit and _ws_b is not None and cb2.button("Selesai", key=f"selesai_b_{t_['id']}"):
+                        try:
+                            selesaikan(_ws_b, t_["id"])
+                        except Exception as e_:
+                            st.error(f"Gagal menyimpan: {e_}")
+                        else:
+                            muat_tugas.clear()
+                            st.session_state["pesan"] = "Tugas ditandai selesai."
+                            st.rerun()
         if dasar_hdr:
             d_all = pd.DataFrame(dasar_hdr)
             d_all["kategori"] = d_all["kategori"].replace({pjl.BELUM_KWT: "Belum dikwitansi", pjl.TANPA_KWT: "Belum dikwitansi"})
