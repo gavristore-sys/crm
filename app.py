@@ -4184,7 +4184,7 @@ if tab_biaya is not None:
                 _sj_lap = pd.DataFrame()
             laporan_armada.panel_laporan(buka_sheet(), _sj_lap, unit_aktif(), pengguna["peran"] == "admin")
         with _tb_ban:
-            ban.panel_ban(buka_sheet(), pengguna["peran"] == "admin")
+            ban.panel_ban(buka_sheet(), pengguna["peran"] == "admin", _sj_lap)
         with _tb2:
             biaya_kas.panel_biaya(buka_sheet(), pengguna["peran"] == "admin")
 
