@@ -5156,7 +5156,12 @@ if tab_dokumen is not None:
             nama_opsi = sorted(unik_c.values())
 
             blok_wa()
-            if bisa_input:
+            _opsi_dok = (["Unggah dokumen"] if bisa_input else []) + ["Data dokumen"]
+            if len(_opsi_dok) > 1:
+                _dok_bagian = st.radio("Bagian dokumen", _opsi_dok, horizontal=True, label_visibility="collapsed", key="dok_bagian")
+            else:
+                _dok_bagian = _opsi_dok[0]
+            if bisa_input and _dok_bagian == "Unggah dokumen":
                 st.subheader("Unggah dokumen")
                 if sesi is None:
                     st.warning(f"Google Drive belum siap: {drive_pesan} Ikuti langkah di PANDUAN_DRIVE.md, lalu Reboot aplikasi.")
@@ -5437,109 +5442,110 @@ if tab_dokumen is not None:
                                     st.session_state["pesan"] = pesan
                                     st.rerun()
 
-            st.subheader("Daftar dokumen")
-            dk = muat_dokumen()
-            if pengguna["peran"] != "admin":  # hanya dokumen customer yang boleh dilihat akun ini
-                dk = dk[dk["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
-            g1, g2 = st.columns([2, 3])
-            pilih_j = g1.multiselect("Jenis", JENIS_DOKUMEN, key="dok_filter_jenis")
-            cari_d = g2.text_input("Cari (customer, nomor, referensi, keterangan)", key="dok_cari")
-            v = dk
-            if pilih_j:
-                v = v[v["jenis"].isin(pilih_j)]
-            if cari_d.strip():
-                gabung = (v["nama_customer"] + " " + v["no_dokumen"] + " " + v["no_referensi"] + " " + v["keterangan"]).str.lower()
-                v = v[gabung.str.contains(cari_d.strip().lower(), regex=False)]
-            v = v.sort_values("tanggal_dokumen", ascending=False).reset_index(drop=True)
-            if v.empty:
-                st.caption("Belum ada dokumen yang cocok.")
-            else:
-                st.caption(f"{len(v)} dokumen. Klik satu baris untuk membuka.")
-                tampil = v[["tanggal_dokumen", "jenis", "nama_customer", "no_dokumen"]].assign(
-                    nilai=pd.to_numeric(v["nilai"], errors="coerce"),
-                    jenis_aspal=v["jenis_aspal"], harga_per_kg=[fmt_angka_id(h) for h in v["harga_per_kg"]],
-                    kuantitas=[fmt_kuantitas(k, s) for k, s in zip(v["kuantitas"], v["satuan"])],
-                    cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], diunggah_oleh=v["diunggah_oleh"])
-                sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
-                                     selection_mode="single-row", key="tabel_dokumen",
-                                     column_config={"nilai": st.column_config.NumberColumn("Nilai", format="localized")})
-                if sel_d.selection.rows:
-                    bd_ = v.iloc[sel_d.selection.rows[0]]
-                    st.divider()
-                    st.markdown(f"**{bd_['jenis']} · {bd_['no_dokumen']}**")
-                    st.caption(ringkas_dokumen(bd_) + f" · diunggah {bd_['diunggah_pada'][:10]} oleh {bd_['diunggah_oleh']}"
-                               + (f" · diubah {bd_['diubah_pada'][:10]} oleh {bd_['diubah_oleh']}" if bd_["diubah_oleh"] else ""))
-                    rinci = rincian_dokumen(bd_)
-                    if rinci:
-                        st.markdown("  \n".join(rinci))
-                    if bd_["keterangan"]:
-                        st.text(bd_["keterangan"])
-                    # dokumen terkait: yang merujuk nomor ini, atau yang nomornya dirujuk dokumen ini
-                    lain = dk[(dk["kunci"] == bd_["kunci"]) & (dk["id"] != bd_["id"])]
-                    no_ini, ref_ini = str(bd_["no_dokumen"]).lower(), str(bd_["no_referensi"]).lower()
-                    terkait = lain[((lain["no_referensi"].str.lower() == no_ini) & (no_ini not in ("", "-")))
-                                   | ((lain["no_dokumen"].str.lower() == ref_ini) & (ref_ini != ""))]
-                    if not terkait.empty:
-                        st.caption("Dokumen terkait: " + "; ".join(f"{r_['jenis']} {r_['no_dokumen']} ({r_['tanggal_dokumen']})"
-                                                                   for _, r_ in terkait.iterrows()))
-                        if bd_["jenis"] == "PO":
-                            bayar = pd.to_numeric(terkait[terkait["jenis"] == BUKTI]["nilai"], errors="coerce").fillna(0).sum()
-                            if bayar:
-                                st.caption(f"Bukti pembayaran terkait: total {rp(int(bayar))}"
-                                           + (f" dari nilai PO {rp(bd_['nilai'])}" if str(bd_["nilai"]).isdigit() else ""))
-                    tombol_unduh_dokumen(bd_, "tab")
-                    if bd_["tautan_publik"] == "ya":
-                        st.caption("Tautan unduh file ini aktif: bisa dibuka siapa saja yang memegang link.")
-                    if bd_["wa_terkirim"]:
-                        st.caption(f"Terkirim lewat WhatsApp: {bd_['wa_terkirim']}")
-                    if bisa_edit and bd_["jenis"] in ("PO", BUKTI) and sesi is not None:
-                        with st.expander("Kirim ke WhatsApp staf (minta Surat Perintah Kirim)"):
-                            nomor_k, label_k = pilih_staf_wa(f"kartu{bd_['id']}")
-                            if st.button("Kirim WhatsApp sekarang", disabled=not nomor_k, key=f"wa_kartu_{bd_['id']}"):
-                                po_k, bukti_k, ref_k = data_wa_dari_baris(bd_, dk)
-                                with st.spinner(f"Mengirim WhatsApp ke {label_k}..."):
-                                    st.session_state["wa_spk"] = kirim_dokumen_wa(sesi, ws_dk, po_k, bukti_k, nomor_k, label_k, ref_k)
+            if _dok_bagian == "Data dokumen":
+                st.subheader("Daftar dokumen")
+                dk = muat_dokumen()
+                if pengguna["peran"] != "admin":  # hanya dokumen customer yang boleh dilihat akun ini
+                    dk = dk[dk["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+                g1, g2 = st.columns([2, 3])
+                pilih_j = g1.multiselect("Jenis", JENIS_DOKUMEN, key="dok_filter_jenis")
+                cari_d = g2.text_input("Cari (customer, nomor, referensi, keterangan)", key="dok_cari")
+                v = dk
+                if pilih_j:
+                    v = v[v["jenis"].isin(pilih_j)]
+                if cari_d.strip():
+                    gabung = (v["nama_customer"] + " " + v["no_dokumen"] + " " + v["no_referensi"] + " " + v["keterangan"]).str.lower()
+                    v = v[gabung.str.contains(cari_d.strip().lower(), regex=False)]
+                v = v.sort_values("tanggal_dokumen", ascending=False).reset_index(drop=True)
+                if v.empty:
+                    st.caption("Belum ada dokumen yang cocok.")
+                else:
+                    st.caption(f"{len(v)} dokumen. Klik satu baris untuk membuka.")
+                    tampil = v[["tanggal_dokumen", "jenis", "nama_customer", "no_dokumen"]].assign(
+                        nilai=pd.to_numeric(v["nilai"], errors="coerce"),
+                        jenis_aspal=v["jenis_aspal"], harga_per_kg=[fmt_angka_id(h) for h in v["harga_per_kg"]],
+                        kuantitas=[fmt_kuantitas(k, s) for k, s in zip(v["kuantitas"], v["satuan"])],
+                        cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], diunggah_oleh=v["diunggah_oleh"])
+                    sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
+                                         selection_mode="single-row", key="tabel_dokumen",
+                                         column_config={"nilai": st.column_config.NumberColumn("Nilai", format="localized")})
+                    if sel_d.selection.rows:
+                        bd_ = v.iloc[sel_d.selection.rows[0]]
+                        st.divider()
+                        st.markdown(f"**{bd_['jenis']} · {bd_['no_dokumen']}**")
+                        st.caption(ringkas_dokumen(bd_) + f" · diunggah {bd_['diunggah_pada'][:10]} oleh {bd_['diunggah_oleh']}"
+                                   + (f" · diubah {bd_['diubah_pada'][:10]} oleh {bd_['diubah_oleh']}" if bd_["diubah_oleh"] else ""))
+                        rinci = rincian_dokumen(bd_)
+                        if rinci:
+                            st.markdown("  \n".join(rinci))
+                        if bd_["keterangan"]:
+                            st.text(bd_["keterangan"])
+                        # dokumen terkait: yang merujuk nomor ini, atau yang nomornya dirujuk dokumen ini
+                        lain = dk[(dk["kunci"] == bd_["kunci"]) & (dk["id"] != bd_["id"])]
+                        no_ini, ref_ini = str(bd_["no_dokumen"]).lower(), str(bd_["no_referensi"]).lower()
+                        terkait = lain[((lain["no_referensi"].str.lower() == no_ini) & (no_ini not in ("", "-")))
+                                       | ((lain["no_dokumen"].str.lower() == ref_ini) & (ref_ini != ""))]
+                        if not terkait.empty:
+                            st.caption("Dokumen terkait: " + "; ".join(f"{r_['jenis']} {r_['no_dokumen']} ({r_['tanggal_dokumen']})"
+                                                                       for _, r_ in terkait.iterrows()))
+                            if bd_["jenis"] == "PO":
+                                bayar = pd.to_numeric(terkait[terkait["jenis"] == BUKTI]["nilai"], errors="coerce").fillna(0).sum()
+                                if bayar:
+                                    st.caption(f"Bukti pembayaran terkait: total {rp(int(bayar))}"
+                                               + (f" dari nilai PO {rp(bd_['nilai'])}" if str(bd_["nilai"]).isdigit() else ""))
+                        tombol_unduh_dokumen(bd_, "tab")
+                        if bd_["tautan_publik"] == "ya":
+                            st.caption("Tautan unduh file ini aktif: bisa dibuka siapa saja yang memegang link.")
+                        if bd_["wa_terkirim"]:
+                            st.caption(f"Terkirim lewat WhatsApp: {bd_['wa_terkirim']}")
+                        if bisa_edit and bd_["jenis"] in ("PO", BUKTI) and sesi is not None:
+                            with st.expander("Kirim ke WhatsApp staf (minta Surat Perintah Kirim)"):
+                                nomor_k, label_k = pilih_staf_wa(f"kartu{bd_['id']}")
+                                if st.button("Kirim WhatsApp sekarang", disabled=not nomor_k, key=f"wa_kartu_{bd_['id']}"):
+                                    po_k, bukti_k, ref_k = data_wa_dari_baris(bd_, dk)
+                                    with st.spinner(f"Mengirim WhatsApp ke {label_k}..."):
+                                        st.session_state["wa_spk"] = kirim_dokumen_wa(sesi, ws_dk, po_k, bukti_k, nomor_k, label_k, ref_k)
+                                    st.rerun()
+                        if bd_["tautan_publik"] == "ya" and sesi is not None and bisa_edit and (pengguna["peran"] == "admin" or bd_["diunggah_oleh"] == pengguna["username"]):
+                            if st.button("Cabut tautan unduh (tidak bisa dibuka lewat link lagi)", key=f"cabut_{bd_['id']}"):
+                                gagal_c = []
+                                for b_ in daftar_berkas(bd_):
+                                    try:
+                                        drive_io.cabut_tautan(sesi, b_["drive_file_id"])
+                                    except Exception as e:
+                                        gagal_c.append(f"{b_.get('nama_file')} ({str(e)[:60]})")
+                                if not gagal_c:
+                                    set_tautan_publik(ws_dk, bd_["id"], False)
+                                muat_dokumen.clear()
+                                st.session_state["pesan"] = ("Tautan unduh dicabut." if not gagal_c
+                                                             else "Sebagian tautan belum bisa dicabut: " + "; ".join(gagal_c))
                                 st.rerun()
-                    if bd_["tautan_publik"] == "ya" and sesi is not None and bisa_edit and (pengguna["peran"] == "admin" or bd_["diunggah_oleh"] == pengguna["username"]):
-                        if st.button("Cabut tautan unduh (tidak bisa dibuka lewat link lagi)", key=f"cabut_{bd_['id']}"):
-                            gagal_c = []
-                            for b_ in daftar_berkas(bd_):
-                                try:
-                                    drive_io.cabut_tautan(sesi, b_["drive_file_id"])
-                                except Exception as e:
-                                    gagal_c.append(f"{b_.get('nama_file')} ({str(e)[:60]})")
-                            if not gagal_c:
-                                set_tautan_publik(ws_dk, bd_["id"], False)
-                            muat_dokumen.clear()
-                            st.session_state["pesan"] = ("Tautan unduh dicabut." if not gagal_c
-                                                         else "Sebagian tautan belum bisa dicabut: " + "; ".join(gagal_c))
-                            st.rerun()
-                    if pengguna["peran"] == "admin":
-                        for i_b, b_ in enumerate(daftar_berkas(bd_), 1):
-                            if b_.get("drive_url"):
-                                st.link_button("Buka di Google Drive" if len(daftar_berkas(bd_)) == 1
-                                               else f"Buka file {i_b} di Google Drive", b_["drive_url"])
-                    if bisa_edit:
-                        with st.expander("Ubah data dokumen"):
-                            panel_ubah_dokumen(bd_, sesi, ws_dk, nama_opsi, unik_c)
-                    if hak["hapus_semua"] or (hak["hapus_sendiri"] and bd_["diunggah_oleh"] == pengguna["username"]):
-                        with st.expander("Hapus dokumen"):
-                            panel_hapus_dokumen(bd_, sesi, ws_dk)
+                        if pengguna["peran"] == "admin":
+                            for i_b, b_ in enumerate(daftar_berkas(bd_), 1):
+                                if b_.get("drive_url"):
+                                    st.link_button("Buka di Google Drive" if len(daftar_berkas(bd_)) == 1
+                                                   else f"Buka file {i_b} di Google Drive", b_["drive_url"])
+                        if bisa_edit:
+                            with st.expander("Ubah data dokumen"):
+                                panel_ubah_dokumen(bd_, sesi, ws_dk, nama_opsi, unik_c)
+                        if hak["hapus_semua"] or (hak["hapus_sendiri"] and bd_["diunggah_oleh"] == pengguna["username"]):
+                            with st.expander("Hapus dokumen"):
+                                panel_hapus_dokumen(bd_, sesi, ws_dk)
 
-            if pengguna["peran"] == "admin":
-                with st.expander("Pengaturan dan tes koneksi (admin)"):
-                    st.markdown(f"- Folder utama Drive (`drive_folder_id`): {'terisi' if _rahasia('drive_folder_id') else 'BELUM diisi'}\n"
-                                f"- Akses pribadi (OAuth): {'dipakai' if _rahasia('drive_refresh_token') else 'tidak dipakai (memakai service account / Shared Drive)'}\n"
-                                f"- Pembaca dokumen (`pembaca`): {(_rahasia('pembaca') or 'otomatis')} "
-                                "(otomatis = Claude bila ada, jika tidak pembacaan lokal; lokal = tanpa AI)\n"
-                                f"- Kunci Claude (`anthropic_api_key`): {'terisi' if _rahasia('anthropic_api_key') else 'belum diisi'}\n"
-                                f"- OCR lokal (Tesseract) untuk foto/scan: {'terpasang' if shutil.which('tesseract') else 'BELUM terpasang (butuh packages.txt)'}")
-                    if st.button("Tes koneksi Google Drive", key="dok_tes"):
-                        try:
-                            nama_akar = drive_io.cek_folder(sesi_drive(), drive_io.id_folder(_rahasia("drive_folder_id")))
-                            st.success(f"Terhubung. Folder utama: {nama_akar}")
-                        except Exception as e:
-                            st.error(str(e))
+                if pengguna["peran"] == "admin":
+                    with st.expander("Pengaturan dan tes koneksi (admin)"):
+                        st.markdown(f"- Folder utama Drive (`drive_folder_id`): {'terisi' if _rahasia('drive_folder_id') else 'BELUM diisi'}\n"
+                                    f"- Akses pribadi (OAuth): {'dipakai' if _rahasia('drive_refresh_token') else 'tidak dipakai (memakai service account / Shared Drive)'}\n"
+                                    f"- Pembaca dokumen (`pembaca`): {(_rahasia('pembaca') or 'otomatis')} "
+                                    "(otomatis = Claude bila ada, jika tidak pembacaan lokal; lokal = tanpa AI)\n"
+                                    f"- Kunci Claude (`anthropic_api_key`): {'terisi' if _rahasia('anthropic_api_key') else 'belum diisi'}\n"
+                                    f"- OCR lokal (Tesseract) untuk foto/scan: {'terpasang' if shutil.which('tesseract') else 'BELUM terpasang (butuh packages.txt)'}")
+                        if st.button("Tes koneksi Google Drive", key="dok_tes"):
+                            try:
+                                nama_akar = drive_io.cek_folder(sesi_drive(), drive_io.id_folder(_rahasia("drive_folder_id")))
+                                st.success(f"Terhubung. Folder utama: {nama_akar}")
+                            except Exception as e:
+                                st.error(str(e))
 
 
 # Menu Wawasan (khusus admin): data pasar eksternal + info internal. Ditaruh di akhir agar siapkan_ai() sudah terdefinisi.
