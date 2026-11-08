@@ -261,6 +261,9 @@ def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0):
         r["kwitansi"] = bool(kp)
         r["tanda_terima"] = bool(kp) and all(_s(k["no_kwt"]) in tt for k in kp)
         r["no_kwt"] = ", ".join(_s(k["no_kwt"]) for k in kp)
+        _d_sj = _tgl(s.get("tgl_do"))
+        if not kp and _d_sj and (hari_ini - _d_sj).days > 60:
+            continue  # SJ > 2 bulan tanpa kwitansi dianggap batal/tidak ditagih: dilewati
         r["nilai_kwt"] = sum(angka(k.get("nil_kwt")) for k in kp)
         ada_kp = {_s(k["no_kwt"]) for k in kp}
         r["kg_tagih"] = sum(angka(m.get("qty_keu")) for m in ms if not ada_kp or _s(m.get("no_kwt")) in ada_kp)
