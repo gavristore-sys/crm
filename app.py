@@ -3147,7 +3147,8 @@ if tab_sj is not None:
                 m2.metric("Belum dicocokkan", n_belum)
                 m3.metric("PO tercatat", len(pos))
                 m4.metric("Batal", n_batal)
-            st.subheader(tampil)
+            if tampil != "Rekap Hutang":
+                st.subheader(tampil)
 
             if tampil == "Cocokkan":
                 if po_hilang:
