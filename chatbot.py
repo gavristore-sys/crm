@@ -167,12 +167,6 @@ def cari_dokumen(dsn, kata, jenis=None, batas=8):
             con.close()
 
 
-def _tabel_crm(cur, nama):
-    cur.execute(f'select * from crm."{nama}"')
-    kol = [d[0] for d in cur.description]
-    return [dict(zip(kol, r)) for r in cur.fetchall()]
-
-
 def ringkas_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, customer=None, detail=False, top=15):
     """Pakai rumus resmi menu Piutang (penagihan.bangun_piutang + ringkas_umur_piutang). Tanpa database, mudah diuji."""
     import penagihan as P
@@ -204,42 +198,258 @@ def ringkas_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, customer=None, detail
     return out
 
 
-def piutang_resmi(dsn, sampai=None, customer=None, detail=False):
-    """Piutang menurut rumus aplikasi. sampai: YYYY-MM-DD (bawaan hari ini WIB)."""
+
+# ---------------------------------------------------------------- alat resmi (rumus yang sama dengan menu aplikasi)
+def _hari_ini():
     from datetime import datetime, timedelta, timezone
-    import psycopg2
+    return datetime.now(timezone(timedelta(hours=7))).date()
+
+
+@st.cache_resource
+def _sheet():
+    from pgsheet import PgSheet
+    return PgSheet(st.secrets["database_url"])
+
+
+def _baca_tab(sh, nama):
     try:
-        sd = date.fromisoformat(str(sampai)[:10]) if sampai else (datetime.now(timezone(timedelta(hours=7))).date())
+        return sh.worksheet(nama).get_all_records(numericise_ignore=["all"])
+    except Exception:   # noqa: BLE001
+        return []
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _muat_dasar(_kunci_cache=0):
+    """Salinan tabel yang dipakai menu penagihan/penjualan, dibaca lewat adaptor yang sama dengan aplikasi."""
+    sh = _sheet()
+    sj = [{k: ("" if v is None else str(v)) for k, v in r.items()} for r in _baca_tab(sh, "SuratJalan")]
+    sj = [r for r in sj if r.get("no_do", "").strip()]
+    return {"sj": sj, **{k: _baca_tab(sh, t) for k, t in (("mhn", "Permohonan"), ("kwt", "Kwitansi"), ("byr", "Pembayaran"),
+                                                           ("ttk", "TandaTerima"), ("pel", "Pelanggan"),
+                                                           ("hcus", "HutangCustomer"), ("hsj", "HutangSJ"))}}
+
+
+def _sama(kunci, nama):
+    return (kunci or "").strip().lower() in str(nama).lower()
+
+
+def _jt_dan_nama(d):
+    nama = {**{str(r["k_cus"]): r["n_cus"] for r in d["sj"] if r.get("k_cus")},
+            **{str(r["id"]): r["nama_customer"] for r in d["pel"] if r.get("id")}}
+    jt = {}
+    for r in d["pel"]:
+        try:
+            v = int(float(str(r.get("jt_tempo")).strip()))
+            if v > 0:
+                jt[str(r["id"])] = v
+        except (ValueError, TypeError):
+            pass
+    return nama, jt
+
+
+def piutang_resmi(sampai=None, customer=None, detail=False):
+    """Posisi piutang menurut rumus menu Piutang. sampai: YYYY-MM-DD (bawaan hari ini WIB)."""
+    try:
+        sd = date.fromisoformat(str(sampai)[:10]) if sampai else _hari_ini()
     except ValueError:
         return {"error": "Format tanggal harus YYYY-MM-DD."}
-    con = None
+    d = _muat_dasar()
+    nama, jt = _jt_dan_nama(d)
+    return ringkas_piutang(d["kwt"], d["byr"], d["ttk"], nama, jt, sd, customer, detail)
+
+
+def rekap_hutang_resmi(customer=None, tahun=None):
+    """Rekap Hutang per customer (rumus menu Rekap Hutang): piutang, jatuh tempo, >90/<=90 hari, plafon, sisa plafon, tangki."""
+    import penagihan as P
+    import rekap_hutang as RH
+    from crm_data import kunci_nama
+    d = _muat_dasar()
+    hari = _hari_ini()
+    sik = P.bangun_siklus(d["sj"], d["mhn"], d["kwt"], d["byr"], d["ttk"], hari)
+    cus = {}
+    for s_ in sik:
+        if s_.get("n_cus"):
+            cus.setdefault(kunci_nama(s_["n_cus"]), s_["n_cus"])
+    cfg = {RH._s(r.get("kunci")): r for r in d["hcus"]}
+    info_sj = {RH._s(r.get("no_do")): r for r in d["hsj"]}
+    plf = {kunci_nama(r.get("nama_customer", "")): RH._n(r.get("plafon")) for r in d["pel"]}
+    hasil = []
+    for k, nm in cus.items():
+        if customer and not _sama(customer, nm):
+            continue
+        c = cfg.get(k, {})
+        top = int(RH._n(c.get("top_hari")) or RH.TOP_BAWAAN)
+        cek = int(RH._n(c.get("cek_hari")) or RH.CEK_BAWAAN)
+        plafon = RH._n(c.get("plafon")) or plf.get(k) or 0.0
+        baris = RH.bangun_rekap([x for x in sik if x.get("n_cus") and kunci_nama(x["n_cus"]) == k],
+                                d["mhn"], d["kwt"], d["byr"], info_sj, top, cek, hari, None)
+        if not baris:
+            continue
+        rk = RH.ringkas(baris, plafon, hari)
+        lebih = sum(r["piutang"] for r in baris if (r["umur"] or 0) > 90)
+        kurang = sum(r["piutang"] for r in baris if (r["umur"] or 0) <= 90)
+        th = {str(a): {"kg": round(v["kg"]), "penjualan": round(v["nilai_kwt"]), "pembayaran": round(v["bayar"]),
+                       "piutang": round(v["piutang"])} for a, v in sorted(rk["per_tahun"].items()) if not tahun or str(a) == str(tahun)}
+        hasil.append({"customer": nm, "total_piutang": round(rk["total_piutang"]), "piutang_jatuh_tempo": round(rk["piutang_jt"]),
+                      "piutang_lebih_90_hari": round(lebih), "piutang_maks_90_hari": round(kurang), "top_hari": top,
+                      "plafon": round(plafon) if plafon else None,
+                      "sisa_plafon": None if rk["sisa_plafon"] is None else round(rk["sisa_plafon"]),
+                      "harga_per_kg_terakhir": round(rk["harga_kg"], 1),
+                      "perkiraan_sisa_tangki": None if rk["tangki_sisa"] is None else round(rk["tangki_sisa"], 1),
+                      "per_tahun": th,
+                      "_baris": [r for r in baris if r["piutang"] > 1000]})
+    hasil.sort(key=lambda x: -x["total_piutang"])
+    out = {"definisi": f"Rekap Hutang per customer: per surat jalan dan kwitansi, piutang = nilai - bayar (tidak negatif), umur dari tanggal kwitansi, "
+                       f"jatuh tempo = TOP (bawaan {RH.TOP_BAWAAN} hari), tangki = sisa plafon / (harga per kg terakhir x {RH.KG_TANGKI} kg). "
+                       "Angka ini BERBEDA dari menu Piutang (posisi piutang) karena kelebihan bayar tidak dikompensasikan.",
+           "tanggal": str(hari), "jumlah_customer": len(hasil), "total_piutang_semua": sum(x["total_piutang"] for x in hasil)}
+    kecil = len(hasil) <= 3 and customer
+    rows = []
+    for x in hasil[:20]:
+        b = x.pop("_baris")
+        if kecil:
+            x["kwitansi_belum_lunas"] = [{"no_sj": r["no_do"], "no_kwt": r["no_kwt"], "tgl_kwt": str(r["tgl_kwt"]), "nilai": round(r["nilai_kwt"]),
+                                           "bayar": round(r["bayar"]), "piutang": round(r["piutang"]), "umur": r["umur"], "status": r["status"]}
+                                          for r in b[:25]]
+        rows.append(x)
+    out["customer"] = rows
+    return out
+
+
+def penjualan_resmi(dari_bulan=None, sampai_bulan=None, customer=None, kelompok="bulan"):
+    """Rekap volume (surat jalan) dan nilai (kwitansi), tunai vs kredit, rumus menu Penjualan."""
+    import penagihan as P
+    import penjualan as PJ
+    d = _muat_dasar()
+    sik = P.bangun_siklus(d["sj"], d["mhn"], d["kwt"], d["byr"], d["ttk"], _hari_ini())
+    baris = PJ.rekap(sik, d["sj"], d["kwt"], d["byr"])
+    if dari_bulan:
+        baris = [r for r in baris if r["bulan"] >= dari_bulan[:7]]
+    if sampai_bulan:
+        baris = [r for r in baris if r["bulan"] <= sampai_bulan[:7]]
+    if customer:
+        baris = [r for r in baris if _sama(customer, r["customer"])]
+    kunci = "customer" if kelompok == "customer" else ("kategori" if kelompok == "kategori" else "bulan")
+    grup, kat = {}, {}
+    for r in baris:
+        for g, kk in ((grup, r[kunci]), (kat, r["kategori"])):
+            x = g.setdefault(kk, {"kg": 0.0, "nilai": 0.0, "nilai_belum_dibayar": 0.0})
+            x["kg"] += r["kg"]
+            x["nilai"] += r["nilai"]
+            if r["belum_bayar"]:
+                x["nilai_belum_dibayar"] += r["nilai"]
+    urut = sorted(grup.items(), key=lambda a: (-a[1]["nilai"] if kunci == "customer" else a[0]))
+    rd = lambda v: {k: round(x) for k, x in v.items()}   # noqa: E731
+    return {"definisi": "Volume dari surat jalan tidak batal (tanggal DO; kg = hasil bongkar bila sudah direalisasi, selain itu kg kirim); nilai dari kwitansi. "
+                        "Tunai = pembayaran pertama paling lambat 1 hari setelah tanggal kwitansi; Kredit = selain itu.",
+            "total": {"kg": round(sum(r["kg"] for r in baris)), "nilai": round(sum(r["nilai"] for r in baris))},
+            "per_kategori": {k: rd(v) for k, v in kat.items()},
+            f"per_{kunci}": [{kunci: k, **rd(v)} for k, v in urut[:40]]}
+
+
+def pengiriman_resmi(dari=None, sampai=None, customer=None):
+    """Pengiriman (surat jalan tidak batal) dan tahap penagihannya, rumus menu Pengiriman/Siklus."""
+    import penagihan as P
+    d = _muat_dasar()
+    sik = P.bangun_siklus(d["sj"], d["mhn"], d["kwt"], d["byr"], d["ttk"], _hari_ini())
+    rows = [r for r in sik if (not dari or r["tgl_do"][:10] >= dari[:10]) and (not sampai or r["tgl_do"][:10] <= sampai[:10])
+            and (not customer or _sama(customer, r["n_cus"]))]
+    per_cus, per_bln, tahap = {}, {}, {}
+    for r in rows:
+        for g, k in ((per_cus, r["n_cus"]), (per_bln, r["tgl_do"][:7])):
+            x = g.setdefault(k, {"jumlah_sj": 0, "kg": 0.0})
+            x["jumlah_sj"] += 1
+            x["kg"] += r["kg"]
+        tahap[r["menunggu"]] = tahap.get(r["menunggu"], 0) + 1
+    return {"definisi": "Surat jalan tidak batal; kg = hasil bongkar bila sudah direalisasi (flag_real Y) dan terisi, selain itu kg kirim. "
+                        "Tahap menunggu: bongkar, permohonan, kwitansi, tanda terima, pembayaran, Selesai (Tanpa kwitansi bila tdk_kwt = Y).",
+            "jumlah_sj": len(rows), "total_kg": round(sum(r["kg"] for r in rows)), "per_tahap_menunggu": tahap,
+            "per_bulan": {k: {"jumlah_sj": v["jumlah_sj"], "kg": round(v["kg"])} for k, v in sorted(per_bln.items())[-24:]},
+            "per_customer": [{"customer": k, "jumlah_sj": v["jumlah_sj"], "kg": round(v["kg"])}
+                             for k, v in sorted(per_cus.items(), key=lambda a: -a[1]["kg"])[:25]]}
+
+
+def stok_keluar_resmi(tahun=None, bulan=None, customer=None):
+    """Laporan stok keluar bulanan (qty kirim, bongkar, selisih, qty keuangan)."""
+    import stok_keluar as SO
+    from crm_data import kunci_nama
+    h = _hari_ini()
+    th, bl = int(tahun or h.year), int(bulan or h.month)
+    d = _muat_dasar()
+    kc = kunci_nama(customer) if customer else None
+    if customer:   # cocokkan nama customer yang sebenarnya
+        cocok = sorted({r["n_cus"] for r in d["sj"] if _sama(customer, r.get("n_cus", ""))})
+        if len(cocok) != 1:
+            return {"error": f"Customer '{customer}' cocok dengan {len(cocok)} nama: {cocok[:8]}. Sebutkan nama lengkap."}
+        kc = kunci_nama(cocok[0])
+    harian, detail = SO.susun_laporan(d["sj"], d["mhn"], d["kwt"], th, bl, kc)
+    return {"definisi": "Tanggal = tgl_do; surat jalan batal tidak dihitung; bongkar dan selisih hanya dari SJ yang sudah dibongkar; qty keuangan = qty_keu pada permohonan kwitansi.",
+            "periode": f"{th}-{bl:02d}", "jumlah_sj": len(detail), "kirim_kg": round(sum(r["kirim"] for r in detail)),
+            "bongkar_kg": round(sum(r["bongkar"] or 0 for r in detail)), "selisih_kg": round(sum(r["selisih"] or 0 for r in detail)),
+            "qty_keuangan_kg": round(sum(r["keu"] or 0 for r in detail)), "sj_belum_bongkar": sum(1 for r in detail if not r["sudah_bongkar"]),
+            "sj_tanpa_qty_keuangan": sum(1 for r in detail if not r["keu"]),
+            "harian": [{k: (round(v) if isinstance(v, float) else v) for k, v in x.items()} for x in harian if x["jumlah_sj"]]}
+
+
+def biaya_armada_resmi(dari_bulan=None, sampai_bulan=None):
+    """Biaya armada per mobil (rumus menu Laporan armada): biaya kas kecil + surat jalan (tonase, ritase, km)."""
+    import biaya_kas as B
+    import kendaraan as KD
+    import laporan_armada as LA
+    import pandas as pd
+    import suratjalan as SJ
+    sh = _sheet()
+    d = _muat_dasar()
+    biaya, kend = B.baca(sh), KD.baca(sh)
+    if not biaya or not kend:
+        return {"error": "Data biaya kas atau data kendaraan masih kosong."}
+    kol = getattr(SJ, "KOLOM", None)
+    sj_df = pd.DataFrame(d["sj"])
+    if kol:
+        sj_df = sj_df.reindex(columns=kol).fillna("").astype(str)
+    s0 = LA.siapkan_sj(sj_df)
+    semua = sorted({r["tgl"][:7] for r in biaya if r.get("tgl")} | set(s0["bulan"].dropna().unique()))
+    bln = [b for b in semua if b >= (dari_bulan or "2026-01")[:7] and (not sampai_bulan or b <= sampai_bulan[:7])]
+    h = LA.hitung(biaya, kend, sj_df, bln or None, LA.muat_rute(sh))
+    m, t = h["mobil"], h["total"]
+    if len(m) == 0:
+        return {"error": "Tidak ada kendaraan aktif."}
+    kat = {c: round(float(m[c].sum())) for c in LA.KAT_LANGSUNG if float(m[c].sum())}
+    f = lambda v: None if v is None or pd.isna(v) else round(float(v))   # noqa: E731
+    return {"definisi": "Biaya langsung per mobil dari data kas kecil (acuan; Excel biaya kendaraan hanya pembanding) + overhead tanpa nopol dibagi sesuai ritase. "
+                        "Ritase = surat jalan tidak batal; volume = qbersih_m; km dari tabel rute (pulang-pergi), bila customer tidak ada di tabel dipakai jml_km.",
+            "periode": f"{bln[0]} s/d {bln[-1]}" if bln else "semua", "total": {k: (f(v) if isinstance(v, float) else v) for k, v in t.items()},
+            "overhead_tanpa_nopol": round(h["overhead"]), "per_kategori": kat,
+            "per_mobil": [{"nopol": r["Nopol"], "ritase": int(r["Ritase"]), "volume_kg": f(r["Volume (kg)"]), "total_biaya": f(r["Total biaya"]),
+                           "rp_per_kg": f(r["Rp/kg"]), "rp_per_rit": f(r["Rp/rit"]), "rp_per_km": f(r["Rp/km"])}
+                          for _, r in m.sort_values("Total biaya", ascending=False).head(25).iterrows()]}
+
+
+def kas_jalan_resmi(customer=None):
+    """Kas jalan per rute/customer dari parameter rute + harga Dexlite berlaku (rumus kalkulasi_db)."""
+    import kalkulasi_db as kdb
+    ongkos, judul = kdb.ongkos_dari_db(_sheet())
+    if customer:
+        ongkos = [r for r in ongkos if _sama(customer, json.dumps(r, default=str, ensure_ascii=False))]
+    return {"definisi": "Kas jalan dihitung dari parameter rute (jarak, waktu) dan harga Dexlite bulan berlaku; ongkos per ton = ongkos rit / muatan + tambahan.",
+            "judul": judul, "jumlah": len(ongkos), "data": ongkos[:30]}
+
+
+ALAT_RESMI = {
+    "piutang_resmi": piutang_resmi, "rekap_hutang_resmi": rekap_hutang_resmi, "penjualan_resmi": penjualan_resmi,
+    "pengiriman_resmi": pengiriman_resmi, "stok_keluar_resmi": stok_keluar_resmi, "biaya_armada_resmi": biaya_armada_resmi,
+    "kas_jalan_resmi": kas_jalan_resmi,
+}
+
+
+def jalankan_resmi(nama, args):
     try:
-        con = psycopg2.connect(dsn, connect_timeout=15)
-        con.set_session(readonly=True, autocommit=False)
-        cur = con.cursor()
-        cur.execute("set local statement_timeout = 30000")
-        kwt, byr, ttk = _tabel_crm(cur, "kwitansi"), _tabel_crm(cur, "pembayaran"), _tabel_crm(cur, "tandaterima")
-        sj, pel = _tabel_crm(cur, "suratjalan"), _tabel_crm(cur, "pelanggan")
-        nama = {**{str(r["k_cus"]): r["n_cus"] for r in sj if r.get("k_cus")},
-                **{str(r["id"]): r["nama_customer"] for r in pel if r.get("id")}}
-        jt = {}
-        for r in pel:
-            try:
-                v = int(float(str(r.get("jt_tempo")).strip()))
-                if v > 0:
-                    jt[str(r["id"])] = v
-            except (ValueError, TypeError):
-                pass
-        return ringkas_piutang(kwt, byr, ttk, nama, jt, sd, customer, detail)
+        out = ALAT_RESMI[nama](**{k: v for k, v in (args or {}).items() if v not in (None, "")})
+    except TypeError as e:
+        return {"error": f"Parameter salah: {e}"}
     except Exception as e:   # noqa: BLE001
-        return {"error": str(e).strip().splitlines()[0][:400] if str(e).strip() else type(e).__name__}
-    finally:
-        if con is not None:
-            try:
-                con.rollback()
-            except Exception:   # noqa: BLE001
-                pass
-            con.close()
+        return {"error": f"{type(e).__name__}: {str(e).strip().splitlines()[0][:300] if str(e).strip() else ''}"}
+    return json.loads(json.dumps(out, default=str, ensure_ascii=False))
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -279,7 +489,15 @@ Hari ini {date.today():%A, %d-%m-%Y}. Jawab dalam bahasa Indonesia, ringkas, lan
 SUMBER JAWABAN: hanya hasil alat. Jangan menebak angka. Untuk pertanyaan data, SELALU jalankan query dulu. Bila hasil kosong, katakan apa adanya dan sebutkan filter yang dipakai.
 ALAT:
 - sql: satu query SELECT/WITH baca-saja ke database PostgreSQL (nama tabel selalu diawali schema, mis. crm.kwitansi). Maks {MAKS_BARIS} baris; pakai agregasi (sum/count/group by), filter, dan LIMIT.
-- piutang_resmi: posisi piutang customer MENURUT RUMUS RESMI aplikasi (sama dengan menu Piutang). WAJIB dipakai untuk semua pertanyaan tentang piutang, hutang customer, jatuh tempo, umur piutang, atau customer penunggak. JANGAN menghitung piutang sendiri dari crm.kwitansi dikurangi crm.pembayaran: aturan resminya (kwitansi uang muka, kwitansi batal, kompensasi kelebihan bayar, kwitansi dinyatakan lunas manual) tidak bisa ditiru lewat SQL. Sebutkan tanggal posisi dan definisinya saat menjawab.
+- ALAT RESMI (rumus yang sama dengan menu di aplikasi; WAJIB dipakai untuk topiknya, JANGAN menghitung ulang dengan SQL karena aturan bisnisnya tidak bisa ditiru lewat SQL):
+  * piutang_resmi: posisi piutang (menu Piutang): total, jatuh tempo, umur, customer terbesar.
+  * rekap_hutang_resmi: Rekap Hutang per customer: piutang, jatuh tempo, >90/<=90 hari, plafon, sisa plafon, perkiraan sisa tangki, penjualan dan pembayaran per tahun.
+  * penjualan_resmi: penjualan (volume dari surat jalan, nilai dari kwitansi), tunai vs kredit, per bulan/customer.
+  * pengiriman_resmi: jumlah dan kg surat jalan tidak batal, per bulan/customer, dan tahap penagihan yang ditunggu.
+  * stok_keluar_resmi: stok keluar bulanan: kirim, bongkar, selisih, qty keuangan.
+  * biaya_armada_resmi: biaya armada per mobil, Rp/kg, Rp/rit, Rp/km.
+  * kas_jalan_resmi: kas jalan/ongkos angkut per rute.
+  Bila pertanyaan menyangkut piutang dan tidak jelas menu mana, jelaskan bahwa ada dua definisi (posisi piutang di menu Piutang dan Rekap Hutang per customer) dan sebut yang kamu pakai; bila pengguna menanyakan "piutang" tanpa konteks customer, pakai piutang_resmi.
 - cari_dokumen: pencarian teks pada info internal, berita, dan dokumen pasar (pasar.dokumen). Pakai untuk pertanyaan tentang kabar, tender, regulasi, isi file/surat.
 
 CATATAN DATA:
@@ -290,6 +508,17 @@ CATATAN DATA:
 - Info internal (pasar.info) berlabel keyakinan: 'Sumber langsung' lebih dipercaya daripada 'Kabar / belum terverifikasi'; sebutkan labelnya saat mengutip.
 - Setelah menjawab, bila relevan tulis satu kalimat dasar jawaban (tabel/periode yang dipakai). Jangan menampilkan SQL kecuali diminta.
 
+ATURAN PERHITUNGAN APLIKASI (untuk menafsirkan data dan menjawab pertanyaan yang tidak punya alat resmi):
+- Surat jalan (crm.suratjalan): batal bila tglbatal terisi (jangan dihitung). qbersih_m = tonase kirim, qbersih_b = tonase bongkar. Kg yang dihitung = kg bongkar bila flag_real = 'Y' dan terisi, selain itu kg kirim. tdk_kwt = 'Y' berarti tanpa kwitansi.
+- Siklus penagihan per surat jalan: bongkar -> permohonan kwitansi (no_spb = no_do) -> kwitansi -> tanda terima -> pembayaran lunas. Kwitansi tipe U = uang muka, P = pengiriman/realisasi; bila ada keduanya yang dipakai P. Kwitansi batal (id_batal terisi) dan pembayaran batal (btl_byr terisi) diabaikan. Lunas bila terbayar >= nilai - Rp 1.000. Pembayaran memakai total_byr (nil_bayar + adm_bank).
+- Penjualan: tunai = pembayaran pertama paling lambat 1 hari setelah tanggal kwitansi; kredit = selain itu. Volume dari surat jalan (tgl_do), nilai dari kwitansi.
+- Posisi piutang (menu Piutang): hanya kwitansi tipe P tidak batal; saldo awal + kwitansi dibuka - pembayaran; kelebihan bayar dikompensasikan ke kwitansi bernomor berurutan milik customer yang sama; kwitansi uang muka bermasalah dan kwitansi yang dinyatakan lunas manual tidak dihitung; umur dari tanggal kwitansi; bucket 0-30, 31-60, 61-90, 91-180, 181-270, 271-365, >365 hari.
+- Rekap Hutang: per surat jalan dan kwitansi; piutang = nilai - bayar (minimal 0); TOP bawaan 60 hari, batas cek 70 hari; plafon dari pengaturan customer atau data pelanggan/limit; perkiraan sisa tangki = sisa plafon / (harga per kg kwitansi terakhir x 18.000 kg).
+- Biaya armada: acuan = data kas kecil (crm.biayakas; kategori Umum bukan biaya armada); biaya kendaraan Excel (crm.biayakendaraan) hanya pembanding. Biaya tanpa nopol = overhead, dibagi ke mobil menurut ritase. Ritase = jumlah surat jalan tidak batal per mobil.
+- Kas jalan dan ongkos angkut: dihitung dari parameter rute + harga Dexlite bulan berlaku (crm.kasrute, crm.kasparam, crm.hargadexlite); ongkos per ton = ongkos per rit / muatan + tambahan.
+- Kalkulasi harga jual: laba kotor dan laba operasi per ton dari harga aspal beli (USD x kurs, crm.hargaaspal), biaya per ton (crm.biayaton), angkutan, provisi; hasil kalkulasi yang disimpan ada di crm.kalkulasiharga. Harga publish Pertamina: crm.hargapertamina (Rp/MT, per periode berlaku, jenis Distributor/Satker).
+- Hak akses: pengguna non-admin hanya melihat customer yang diizinkan; kamu melayani admin sehingga seluruh customer boleh dijawab.
+
 STRUKTUR TABEL (nama:tipe; jumlah baris saat ini):
 {skema}"""
 
@@ -299,10 +528,13 @@ ALAT = [
      "input_schema": {"type": "object", "properties": {"query": {"type": "string", "description": "Query SQL PostgreSQL."},
                                                        "tujuan": {"type": "string", "description": "Satu kalimat: apa yang dicari."}},
                       "required": ["query"]}},
-    {"name": "piutang_resmi", "description": "Posisi piutang customer menurut rumus resmi aplikasi (menu Piutang): total, jatuh tempo, per umur, customer terbesar, dan rincian kwitansi bila customer disebut.",
-     "input_schema": {"type": "object", "properties": {"sampai": {"type": "string", "description": "Tanggal posisi YYYY-MM-DD (bawaan hari ini)."},
-                                                       "customer": {"type": "string", "description": "Opsional: sebagian nama customer untuk menyaring dan menampilkan rincian kwitansi."},
-                                                       "detail": {"type": "boolean", "description": "Tampilkan rincian kwitansi belum lunas."}}}},
+    {"name": "piutang_resmi", "description": "Posisi piutang customer menurut rumus resmi menu Piutang (total, jatuh tempo, per umur, customer terbesar).", "input_schema": {"type": "object", "properties": {"sampai": {"type": "string", "description": "Tanggal posisi YYYY-MM-DD (bawaan hari ini)."}, "customer": {"type": "string", "description": "Sebagian nama customer; menampilkan rincian kwitansi."}, "detail": {"type": "boolean", "description": "Tampilkan rincian kwitansi belum lunas."}}}},
+    {"name": "rekap_hutang_resmi", "description": "Rekap Hutang per customer menurut rumus menu Rekap Hutang: total piutang, jatuh tempo, >90 dan <=90 hari, plafon, sisa plafon, perkiraan sisa tangki, penjualan/pembayaran per tahun.", "input_schema": {"type": "object", "properties": {"customer": {"type": "string", "description": "Sebagian nama customer (kosong = semua, diurutkan terbesar)."}, "tahun": {"type": "string", "description": "Filter tahun kwitansi untuk rincian per tahun."}}}},
+    {"name": "penjualan_resmi", "description": "Penjualan menurut rumus menu Penjualan: volume (kg) dari surat jalan dan nilai dari kwitansi, tunai vs kredit, per bulan/customer/kategori.", "input_schema": {"type": "object", "properties": {"dari_bulan": {"type": "string", "description": "YYYY-MM"}, "sampai_bulan": {"type": "string", "description": "YYYY-MM"}, "customer": {"type": "string", "description": "Sebagian nama customer."}, "kelompok": {"type": "string", "description": "bulan, customer, atau kategori"}}}},
+    {"name": "pengiriman_resmi", "description": "Pengiriman (surat jalan tidak batal): jumlah, kg, per bulan/customer, dan tahap penagihan yang sedang ditunggu.", "input_schema": {"type": "object", "properties": {"dari": {"type": "string", "description": "Tanggal YYYY-MM-DD"}, "sampai": {"type": "string", "description": "Tanggal YYYY-MM-DD"}, "customer": {"type": "string", "description": "Sebagian nama customer."}}}},
+    {"name": "stok_keluar_resmi", "description": "Laporan stok keluar bulanan: qty kirim, bongkar, selisih, qty keuangan, SJ belum bongkar.", "input_schema": {"type": "object", "properties": {"tahun": {"type": "integer", "description": "Tahun"}, "bulan": {"type": "integer", "description": "Bulan 1-12"}, "customer": {"type": "string", "description": "Nama customer (cukup unik)."}}}},
+    {"name": "biaya_armada_resmi", "description": "Biaya armada per mobil menurut rumus menu Laporan armada: total biaya, Rp/kg, Rp/rit, Rp/km, per kategori, overhead.", "input_schema": {"type": "object", "properties": {"dari_bulan": {"type": "string", "description": "YYYY-MM (bawaan 2026-01)"}, "sampai_bulan": {"type": "string", "description": "YYYY-MM"}}}},
+    {"name": "kas_jalan_resmi", "description": "Kas jalan/ongkos angkut per rute dan customer dari parameter rute + harga Dexlite berlaku.", "input_schema": {"type": "object", "properties": {"customer": {"type": "string", "description": "Sebagian nama customer/AMP."}}}},
     {"name": "cari_dokumen", "description": "Cari teks pada info internal, berita, dan dokumen pasar (pasar.dokumen).",
      "input_schema": {"type": "object", "properties": {"kata": {"type": "string", "description": "Kata kunci, dipisah spasi."},
                                                        "jenis": {"type": "string", "description": "Opsional: filter kolom jenis."}},
@@ -315,7 +547,7 @@ def _teks(blok):
     return "".join(getattr(b, "text", "") for b in blok if getattr(b, "type", "") == "text").strip()
 
 
-def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dokumen, piutang=piutang_resmi):
+def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dokumen, resmi=jalankan_resmi):
     """Satu pertanyaan -> (jawaban, log_alat). riwayat = [(tanya, jawab), ...] teks saja."""
     pesan = []
     for t, j in riwayat[-MAKS_RIWAYAT:]:
@@ -349,11 +581,11 @@ def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dok
                 out = cari(dsn, (b.input or {}).get("kata", ""), (b.input or {}).get("jenis"))
                 log.append({"alat": "cari_dokumen", "tujuan": (b.input or {}).get("kata", ""), "query": "",
                             "baris": out.get("jumlah"), "error": out.get("error")})
-            elif b.name == "piutang_resmi":
+            elif b.name in ALAT_RESMI:
                 inp = b.input or {}
-                out = piutang(dsn, inp.get("sampai"), inp.get("customer"), bool(inp.get("detail")))
-                log.append({"alat": "piutang_resmi", "tujuan": f"posisi {inp.get('sampai') or 'hari ini'} {inp.get('customer') or ''}".strip(),
-                            "query": "", "baris": out.get("jumlah_customer_dengan_saldo"), "error": out.get("error")})
+                out = resmi(b.name, inp)
+                log.append({"alat": b.name, "tujuan": ", ".join(f"{k}={v}" for k, v in inp.items() if v not in (None, "")), "query": "",
+                            "baris": None, "error": out.get("error")})
             else:
                 out = {"error": "Alat tidak dikenal."}
             hasil_alat.append({"type": "tool_result", "tool_use_id": b.id,
