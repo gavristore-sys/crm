@@ -4713,14 +4713,14 @@ if tab_beranda is not None:
             try:
                 import altair as alt
                 _pj_b = pd.DataFrame([{"bulan": r_["bulan"], "kategori": r_["kategori"], "nilai": r_["nilai"], "kg": r_["kg"]} for r_ in dasar_hdr
-                                      if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT) and r_["kg"] and r_["nilai"]])
+                                      if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT)])
                 if len(_pj_b):
                     with st.expander("📈 Rata-rata harga jual per bulan", expanded=True):
                         _kat_b = st.radio("Jenis penjualan", ["Semua", "Tunai", "Kredit"], horizontal=True, key="hdr_harga_kat", label_visibility="collapsed")
                         if _kat_b != "Semua":
                             _pj_b = _pj_b[_pj_b["kategori"] == (pjl.TUNAI if _kat_b == "Tunai" else pjl.KREDIT)]
                         _g_b = _pj_b.groupby("bulan", as_index=False).agg(nilai=("nilai", "sum"), kg=("kg", "sum"))
-                        _g_b = _g_b[_g_b["kg"] > 0].sort_values("bulan").tail(24).copy()
+                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values("bulan").tail(24).copy()
                         if len(_g_b):
                             _g_b["harga_ton"] = _g_b["nilai"] / _g_b["kg"] * 1000
                             _g_b["ton"] = _g_b["kg"] / 1000
@@ -4737,7 +4737,7 @@ if tab_beranda is not None:
                             if len(_g_b) > 1:
                                 _sb_b = _g_b.iloc[-2]["harga_ton"]
                                 _ket_b += f", {(_ak_b['harga_ton'] / _sb_b - 1) * 100:+.1f}% dibanding bulan sebelumnya".replace(".", ",")
-                            st.caption(_ket_b + ". Rata-rata tertimbang: total nilai kwitansi dibagi total kg surat jalan pada bulan itu (tanggal DO), 24 bulan terakhir.")
+                            st.caption(_ket_b + ". Rata-rata tertimbang: total nilai kwitansi dibagi total kg surat jalan yang sudah berkwitansi pada bulan itu (tanggal DO), 24 bulan terakhir.")
             except Exception as e_:   # noqa: BLE001  grafik tidak boleh merusak Beranda
                 st.caption(f"Grafik harga jual belum bisa ditampilkan: {type(e_).__name__}")
 
