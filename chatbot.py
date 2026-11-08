@@ -722,6 +722,14 @@ def _db(dsn, sql, par=(), ambil=False):
         con.close()
 
 
+def _wib(w):
+    try:
+        from zoneinfo import ZoneInfo
+        return w.astimezone(ZoneInfo("Asia/Jakarta")).strftime("%d-%m-%Y %H:%M") + " WIB"
+    except Exception:   # noqa: BLE001
+        return str(w)[:16]
+
+
 def riwayat_daftar(dsn, pemilik, batas=30):
     return _db(dsn, "select id, judul, diperbarui from crm.asisten_riwayat where pemilik = %s order by diperbarui desc limit %s",
                (pemilik, batas), True)
@@ -799,7 +807,7 @@ def tampil(pengguna, ai=None, model=None):
         with st.expander(f"🕘 Histori percakapan ({len(daftar)})"):
             for rid, judul, waktu in daftar:
                 k1, k2, k3 = st.columns([6, 1.4, 1])
-                k1.caption(f"**{judul}** · {waktu.astimezone().strftime('%d-%m-%Y %H:%M') if hasattr(waktu, 'astimezone') else waktu}"
+                k1.caption(f"**{judul}** · {_wib(waktu)}"
                            + (" · sedang dibuka" if rid == s.get("bot_id") else ""))
                 if k2.button("Buka", key=f"bot_buka_{rid}"):
                     s["bot_riwayat"], s["bot_id"] = riwayat_muat(dsn, pemilik, rid), rid
