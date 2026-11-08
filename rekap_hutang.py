@@ -419,7 +419,10 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
         return
     f1, f2 = st.columns([2, 3])
     tahun = sorted({r["tgl_kwt"].year for r in baris if r["tgl_kwt"]}, reverse=True)
-    pil_th = f1.multiselect("Tahun kwitansi", tahun, default=tahun[:2], key=f"rh_th_{kunci}")
+    # bawaan: tahun berjalan (tahun terbaru di data) + tahun-tahun yang kwitansinya masih ada piutang
+    th_piutang = {r["tgl_kwt"].year for r in baris if r["tgl_kwt"] and r["piutang"] > 0.5}
+    th_bawaan = sorted(({tahun[0]} | th_piutang) & set(tahun), reverse=True)
+    pil_th = f1.multiselect("Tahun kwitansi", tahun, default=th_bawaan, key=f"rh_th2_{kunci}")
     hanya = f2.radio("Tampilkan", ["Semua", "Belum lunas", "Jatuh tempo"], horizontal=True, key=f"rh_f_{kunci}")
     tampil_b = [r for r in baris if (not pil_th or not r["tgl_kwt"] or r["tgl_kwt"].year in pil_th)]
     if hanya == "Belum lunas":
