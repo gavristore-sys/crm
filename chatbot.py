@@ -11,6 +11,7 @@ from datetime import date
 
 import streamlit as st
 
+MODEL_HEMAT = "claude-haiku-5-5"
 MAKS_BARIS = 100          # baris hasil query yang dikembalikan ke Claude
 MAKS_SEL = 220            # panjang satu sel
 MAKS_HASIL = 14000        # panjang JSON hasil per query
@@ -642,6 +643,19 @@ def _teks(blok):
     return "".join(getattr(b, "text", "") for b in blok if getattr(b, "type", "") == "text").strip()
 
 
+def _tandai_cache(pesan):
+    """Cache prompt: tanda hanya di blok terakhir percakapan (maks 4 titik cache), supaya putaran alat berikutnya
+    tidak membayar ulang seluruh hasil alat sebelumnya."""
+    for m in pesan:
+        if isinstance(m.get("content"), list):
+            for b in m["content"]:
+                if isinstance(b, dict):
+                    b.pop("cache_control", None)
+    akhir = pesan[-1].get("content") if pesan else None
+    if isinstance(akhir, list) and akhir and isinstance(akhir[-1], dict):
+        akhir[-1]["cache_control"] = {"type": "ephemeral"}
+
+
 def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dokumen, resmi=jalankan_resmi):
     """Satu pertanyaan -> (jawaban, log_alat). riwayat = [(tanya, jawab), ...] teks saja."""
     pesan = []
@@ -653,6 +667,7 @@ def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dok
     log = []
     for putaran in range(MAKS_PUTARAN + 1):
         pakai_alat = ALAT if putaran < MAKS_PUTARAN else []
+        _tandai_cache(pesan)
         kw = dict(model=model, max_tokens=TOKEN_JAWAB, system=sistem, messages=pesan)
         if pakai_alat:
             kw["tools"] = pakai_alat
@@ -733,6 +748,9 @@ def tampil(pengguna, ai=None, model=None):
     except Exception as e:   # noqa: BLE001
         st.error(f"Database tidak bisa dibaca: {e}")
         return
+    pilih = st.radio("Model", ["Hemat (Haiku): lebih murah, cocok untuk pertanyaan sehari-hari", "Akurat (Sonnet): lebih mahal, untuk pertanyaan rumit"],
+                     key="bot_model", horizontal=False)
+    model_pakai = MODEL_HEMAT if pilih.startswith("Hemat") else model
     for t, j, log in s["bot_riwayat"]:
         with st.chat_message("user"):
             st.write(t)
@@ -752,7 +770,7 @@ def tampil(pengguna, ai=None, model=None):
         with st.chat_message("assistant"):
             with st.spinner("Mencari di database…"):
                 try:
-                    jawab, log = tanya(ai, model, dsn, [(a, b) for a, b, _ in s["bot_riwayat"]], q)
+                    jawab, log = tanya(ai, model_pakai, dsn, [(a, b) for a, b, _ in s["bot_riwayat"]], q)
                 except Exception as e:   # noqa: BLE001
                     jawab, log = f"Maaf, terjadi kesalahan: {e}", []
             st.markdown(jawab)
