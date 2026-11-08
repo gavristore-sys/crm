@@ -2037,7 +2037,7 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
 # Tugas Internal dipindah jadi bagian di menu Aktivitas (tidak lagi jadi menu sendiri)
 _MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi", "Keluhan")   # tidak lagi menu sendiri; jadi bagian di menu Aktivitas
 nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
-            + (["Wawasan", "Asisten", "Pengguna"] if pengguna["peran"] == "admin" else []))
+            + (["Wawasan", "Konten", "Asisten", "Pengguna"] if pengguna["peran"] == "admin" else []))
 # Piutang dan Rencana vs realisasi: menu sendiri (hak aksesnya ikut menu Penjualan & Pengiriman); isinya tetap dari blok Penjualan & Pengiriman
 MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi")
 if "Penjualan & Pengiriman" in nama_tab:
@@ -2048,7 +2048,7 @@ _MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Kelua
 nama_tab = [m for m in _MENU_ATAS if m in nama_tab] + [m for m in nama_tab if m not in _MENU_ATAS]
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
-IKON_MENU = {"Wawasan": ":material/insights:", "Asisten": ":material/smart_toy:", "Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
+IKON_MENU = {"Konten": ":material/campaign:", "Wawasan": ":material/insights:", "Asisten": ":material/smart_toy:", "Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
              "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
              "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Pengguna": ":material/admin_panel_settings:"}
@@ -5496,6 +5496,17 @@ if tab_wawasan is not None:
         import wawasan
         _mode_w, _ai_w, _model_w = siapkan_ai()
         wawasan.tampil(pengguna, _ai_w, _model_w)
+
+
+# Menu Konten (khusus admin): tautan ke dashboard konten media sosial (data disimpan di dashboard itu).
+tab_konten = _tab_menu.get("Konten")
+if tab_konten is not None:
+    with tab_konten:
+        st.subheader("Konten")
+        st.caption("Dashboard konten media sosial Jaya Trade Indonesia: papan status, kalender tayang, antrean review pusat, naskah, dan caption.")
+        st.link_button("Buka dashboard konten", "https://claude.ai/code/artifact/932ce227-0700-4917-b728-79f01014b658", icon=":material/open_in_new:", type="primary")
+        st.markdown("**Alur kerja:** Tim Konten membuat draf, lalu mengajukan ke Pusat. Pusat memeriksa video dan caption dengan daftar periksa, lalu menyetujui atau meminta revisi. Setelah disetujui, Tim Konten menjadwalkan di Instagram dan menandai sudah diposting.")
+        st.caption("Dashboard terbuka di tab baru dan perlu login akun Claude yang punya akses.")
 
 
 # Menu Asisten (khusus admin): chatbot yang menjawab dari seluruh data di database.
