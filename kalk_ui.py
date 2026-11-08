@@ -44,8 +44,8 @@ def _panel_harga_aspal(sh, klk, hapus_cache, src, admin):
         df = pd.DataFrame(sorted(ada_h, key=lambda r: r["tgl_masuk"], reverse=True))[klk.KOLOM_HARGA]
         ed = st.data_editor(df, num_rows="dynamic", hide_index=True, width="stretch", key="kh_editor",
                             column_config={"tgl_masuk": st.column_config.TextColumn("Tanggal masuk"),
-                                           "usd": st.column_config.NumberColumn("USD per ton", format="%.2f"),
-                                           "kurs": st.column_config.NumberColumn("Kurs", format="%.0f"),
+                                           "usd": st.column_config.NumberColumn("USD per ton", format="localized"),
+                                           "kurs": st.column_config.NumberColumn("Kurs", format="localized"),
                                            "dipakai": st.column_config.TextColumn("Dipakai"),
                                            "stok_cabang": st.column_config.TextColumn("Stok cabang"),
                                            "keterangan": st.column_config.TextColumn("Keterangan")})
@@ -81,14 +81,14 @@ def panel_biaya_ton(sh, klk, hapus_cache, P, admin):
     df = pd.DataFrame([{"kode": k, "Biaya": lab, "Rp per ton": float(P.get(k, 0) or 0)} for k, lab in _LABEL_BIAYA.items()])
     if sh is None or not admin:
         st.dataframe(df[["Biaya", "Rp per ton"]], hide_index=True, width="stretch",
-                     column_config={"Rp per ton": st.column_config.NumberColumn(format="Rp %d")})
+                     column_config={"Rp per ton": st.column_config.NumberColumn(format="localized")})
         if sh is not None:
             st.caption("Hanya admin yang bisa mengubah biaya per ton.")
         return
     st.caption(f"Ubah angka di kolom Rp per ton, lalu klik Simpan. Disimpan ke database CRM untuk tahun {date.today().year}.")
     ed = st.data_editor(df, hide_index=True, width="stretch", disabled=["kode", "Biaya"], key="bt_editor",
                         column_config={"kode": None,
-                                       "Rp per ton": st.column_config.NumberColumn("Rp per ton", min_value=0, step=1000, format="%.0f")})
+                                       "Rp per ton": st.column_config.NumberColumn("Rp per ton", min_value=0, step=1000, format="localized")})
     if st.button("Simpan biaya per ton", key="bt_simpan", type="primary"):
         nilai, salah = {}, []
         for _, r in ed.iterrows():
@@ -130,7 +130,7 @@ def _panel_kas_jalan(sh, klk, hapus_cache, admin):
         df_d = pd.DataFrame(dex_list if dex_list else [{"bulan": bulan_ini, "harga": None, "keterangan": ""}])[klk.KOLOM_DEXLITE]
         ed_d = st.data_editor(df_d, num_rows="dynamic", hide_index=True, width="stretch", key="kd_editor",
                               column_config={"bulan": st.column_config.TextColumn("Bulan (TTTT-BB)"),
-                                             "harga": st.column_config.NumberColumn("Harga Dexlite per liter (Rp)", format="%.0f"),
+                                             "harga": st.column_config.NumberColumn("Harga Dexlite per liter (Rp)", format="localized"),
                                              "keterangan": st.column_config.TextColumn("Keterangan")})
         if st.button("Simpan harga Dexlite", key="kd_simpan", type="primary"):
             baris, salah = [], []
@@ -173,7 +173,7 @@ def _panel_kas_jalan(sh, klk, hapus_cache, admin):
         m = tabel["Customer"].str.contains(cari.strip(), case=False, na=False) | tabel["AMP"].str.contains(cari.strip(), case=False, na=False)
         tabel = tabel[m]
     st.dataframe(tabel, hide_index=True, width="stretch",
-                 column_config={k: st.column_config.NumberColumn(format="%d") for k in ("Jarak PP (km)", "15-16 ton", "17-18 ton", "19-20 ton")})
+                 column_config={k: st.column_config.NumberColumn(format="localized") for k in ("Jarak PP (km)", "15-16 ton", "17-18 ton", "19-20 ton")})
     st.download_button("Unduh CSV", tabel.to_csv(index=False).encode("utf-8"), f"kas_jalan_{dex['bulan']}.csv", "text/csv", key="kr_unduh")
     with st.expander("Rincian perhitungan satu rute"):
         pilih = st.selectbox("Rute", range(len(hs)), format_func=lambda i: f"{hs[i]['customer']} - {hs[i]['amp']}", key="kr_pilih")
@@ -280,7 +280,7 @@ def _unggah_surat(sh, P, baris):
                             column_config={"berlaku": st.column_config.TextColumn("Berlaku"),
                                            "jenis": st.column_config.SelectboxColumn("Jenis", options=list(P.JENIS)),
                                            "produk": st.column_config.TextColumn("Produk"),
-                                           "harga": st.column_config.NumberColumn("Harga (Rp/MT)", format="%.0f"),
+                                           "harga": st.column_config.NumberColumn("Harga (Rp/MT)", format="localized"),
                                            "status": st.column_config.TextColumn("Status")})
         if st.button("Simpan hasil bacaan ke riwayat", key=f"pert_simpan_baca_{n}", type="primary"):
             baru, salah = P.rapikan(ed[["berlaku", "jenis", "produk", "harga"]].to_dict("records"))
