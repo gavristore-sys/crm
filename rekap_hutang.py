@@ -417,6 +417,57 @@ def _warna(row):
     return [f"background-color: {w}; color: #111827" if w else ""] * len(row)
 
 
+def ke_pdf(nama, baris, hari_ini):
+    """PDF rekap piutang untuk diberikan ke customer (tanpa data internal: plafon, info cek, nama paket)."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    fmt = lambda x: f"{x:,.0f}".replace(",", ".")
+    tg = lambda d: d.strftime("%d-%m-%Y") if d else ""
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm,
+                            topMargin=10 * mm, bottomMargin=10 * mm, title=f"Rekap Piutang {nama}")
+    h1 = ParagraphStyle("h1", fontName="Helvetica-Bold", fontSize=14, spaceAfter=2)
+    h2 = ParagraphStyle("h2", fontName="Helvetica", fontSize=9.5, leading=13)
+    el = [Paragraph("REKAP PIUTANG", h1),
+          Paragraph(f"Customer: <b>{nama}</b><br/>Per tanggal: {tg(hari_ini)}", h2), Spacer(1, 4 * mm)]
+    kop = ["No", "No SJ", "PO", "Tgl kirim", "Kg", "Tgl kwt", "No kwt", "Nilai kwt", "Tgl bayar", "Nilai bayar",
+           "Piutang", "Umur", "Jatuh tempo", "Piutang JT"]
+    data = [kop]
+    for i, r in enumerate(baris, 1):
+        data.append([i, r["no_do"], str(r["po"] or "")[:28], tg(r["tgl_do"]), fmt(r["kg"]) if r["kg"] else "",
+                     tg(r["tgl_kwt"]), r["no_kwt"] or "", fmt(r["nilai_kwt"]) if r["nilai_kwt"] else "",
+                     tg(r["tgl_bayar"]), fmt(r["bayar"]) if r["bayar"] else "", fmt(r["piutang"]),
+                     "" if r["umur"] in (None, "") else f"{r['umur']:.0f}", tg(r["jatuh_tempo"]),
+                     fmt(r["piutang_jt"]) if r["piutang_jt"] else ""])
+    n = len(data)
+    data.append(["", "GRAND TOTAL", "", "", fmt(sum(r["kg"] for r in baris if r["nilai_kwt"])), "", "",
+                 fmt(sum(r["nilai_kwt"] for r in baris)), "", fmt(sum(r["bayar"] for r in baris)),
+                 fmt(sum(r["piutang"] for r in baris)), "", "", fmt(sum(r["piutang_jt"] for r in baris))])
+    lebar = [8, 18, 36, 18, 14, 18, 24, 26, 18, 26, 26, 10, 18, 25]
+    t = Table(data, colWidths=[w * mm for w in lebar], repeatRows=1)
+    gaya = [("FONTNAME", (0, 0), (-1, -1), "Helvetica"), ("FONTSIZE", (0, 0), (-1, -1), 7),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f2937")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#9ca3af")),
+            ("ALIGN", (4, 1), (4, -1), "RIGHT"), ("ALIGN", (7, 1), (7, -1), "RIGHT"), ("ALIGN", (9, 1), (11, -1), "RIGHT"),
+            ("ALIGN", (13, 1), (13, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("BACKGROUND", (0, n), (-1, n), colors.HexColor("#fde68a")), ("FONTNAME", (0, n), (-1, n), "Helvetica-Bold")]
+    for i, r in enumerate(baris, 1):
+        if r["piutang"] <= 1000:
+            gaya.append(("TEXTCOLOR", (0, i), (-1, i), colors.HexColor("#6b7280")))
+        elif r["piutang_jt"] > 0:
+            gaya.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#fce7f3")))
+    t.setStyle(TableStyle(gaya))
+    el += [t, Spacer(1, 4 * mm),
+           Paragraph("Keterangan: baris merah muda = piutang sudah melewati jatuh tempo; abu-abu = sudah lunas. "
+                     "Nilai dalam Rupiah.", h2)]
+    doc.build(el)
+    return buf.getvalue()
+
+
 def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini):
     """Halaman Streamlit. siklus sudah disaring sesuai hak akses pengguna; plafon_dari(kunci) memberi plafon bawaan."""
     st.subheader("Rekap hutang customer")
@@ -550,3 +601,6 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     st.download_button("⬇ Unduh Excel", ke_excel(nama, tampil_b, rk, top, cek_hari, hari_ini),
                        file_name=f"Rekap_Hutang_{nama[:25].strip().replace(' ', '_')}_{hari_ini:%Y%m%d}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"rh_unduh_{kunci}")
+    st.download_button("🖨 Cetak PDF (untuk customer)", ke_pdf(nama, tampil_b, hari_ini),
+                       file_name=f"Rekap_Piutang_{nama[:25].strip().replace(' ', '_')}_{hari_ini:%Y%m%d}.pdf",
+                       mime="application/pdf", key=f"rh_pdf_{kunci}")
