@@ -5502,11 +5502,8 @@ if tab_wawasan is not None:
 tab_konten = _tab_menu.get("Konten")
 if tab_konten is not None:
     with tab_konten:
-        st.subheader("Konten")
-        st.caption("Dashboard konten media sosial Jaya Trade Indonesia: papan status, kalender tayang, antrean review pusat, naskah, dan caption.")
-        st.link_button("Buka dashboard konten", "https://claude.ai/code/artifact/932ce227-0700-4917-b728-79f01014b658", icon=":material/open_in_new:", type="primary")
-        st.markdown("**Alur kerja:** Tim Konten membuat draf, lalu mengajukan ke Pusat. Pusat memeriksa video dan caption dengan daftar periksa, lalu menyetujui atau meminta revisi. Setelah disetujui, Tim Konten menjadwalkan di Instagram dan menandai sudah diposting.")
-        st.caption("Dashboard terbuka di tab baru dan perlu login akun Claude yang punya akses.")
+        import konten_ui
+        konten_ui.tampil()
 
 
 # Menu Asisten (khusus admin): chatbot yang menjawab dari seluruh data di database.
