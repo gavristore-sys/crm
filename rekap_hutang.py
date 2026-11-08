@@ -1,0 +1,336 @@
+"""Rekap Hutang customer: buku besar per customer dengan urutan PO - SJ - kwitansi - pembayaran - info cek - nama paket.
+Data otomatis (SJ, kwitansi, pembayaran) dari siklus penagihan; TOP, batas cek, plafon, info cek dan nama paket
+diisi manual dan disimpan di tab 'HutangCustomer' dan 'HutangSJ'. Logika hitung tanpa Streamlit agar mudah diuji."""
+from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
+
+import gspread
+from sheets_io import pastikan_kolom
+
+WIB = timezone(timedelta(hours=7))
+KOL_CUS = ["kunci", "customer", "top_hari", "cek_hari", "plafon", "diubah_oleh", "diubah_pada"]
+KOL_SJ = ["no_do", "jenis", "no_cek", "tgl_cek", "nilai_cek", "paket", "diubah_oleh", "diubah_pada"]
+TOP_BAWAAN, CEK_BAWAAN, KG_TANGKI = 60, 70, 18000
+
+
+def _s(x):
+    return str(x or "").strip()
+
+
+def _tgl(x):
+    if isinstance(x, datetime):
+        return x.date()
+    if isinstance(x, date):
+        return x
+    try:
+        return date.fromisoformat(_s(x)[:10])
+    except ValueError:
+        return None
+
+
+def _n(x):
+    try:
+        return float(str(x).replace(",", "").strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def _ws(sh, nama, kolom):
+    try:
+        ws = sh.worksheet(nama)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(nama, rows=500, cols=len(kolom))
+        ws.update(range_name="A1", values=[kolom], value_input_option="RAW")
+        return ws
+    pastikan_kolom(ws, kolom)
+    return ws
+
+
+def ws_customer(sh):
+    return _ws(sh, "HutangCustomer", KOL_CUS)
+
+
+def ws_sj(sh):
+    return _ws(sh, "HutangSJ", KOL_SJ)
+
+
+def baca(ws):
+    return ws.get_all_records(numericise_ignore=["all"])
+
+
+def _simpan(ws, kolom, kunci_kol, perubahan, oleh):
+    """perubahan: {kunci: {kolom: nilai}}; baris ada -> diperbarui, belum ada -> ditambah."""
+    header = list(ws.row_values(1))
+    ix = {k: i for i, k in enumerate(header)}
+    ada = {str(v).strip(): i + 2 for i, v in enumerate(ws.col_values(ix[kunci_kol] + 1)[1:])}
+    waktu = datetime.now(WIB).isoformat(timespec="seconds")
+    baru, n = [], 0
+    for kunci, isi in perubahan.items():
+        isi = {**isi, "diubah_oleh": oleh, "diubah_pada": waktu}
+        baris = ada.get(kunci)
+        if baris:
+            for k, v in isi.items():
+                if k in ix:
+                    ws.update_cell(baris, ix[k] + 1, "" if v is None else v)
+        else:
+            rec = {kunci_kol: kunci, **isi}
+            baru.append([("" if rec.get(k) is None else rec.get(k, "")) for k in header])
+        n += 1
+    if baru:
+        ws.append_rows(baru, value_input_option="RAW")
+    return n
+
+
+def simpan_customer(ws, perubahan, oleh):
+    return _simpan(ws, KOL_CUS, "kunci", perubahan, oleh)
+
+
+def simpan_sj(ws, perubahan, oleh):
+    return _simpan(ws, KOL_SJ, "no_do", perubahan, oleh)
+
+
+def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_po=None):
+    """Baris buku besar untuk satu customer. siklus = hasil bangun_siklus yang sudah disaring ke satu customer.
+    Satu baris per (surat jalan, kwitansi); kwitansi yang mencakup beberapa SJ dibagi menurut qty permohonan."""
+    kw = {_s(k.get("no_kwt")): k for k in kwt if not _s(k.get("id_batal"))}
+    qty = {}
+    for m in mhn:
+        qty[(_s(m.get("no_spb")), _s(m.get("no_kwt")))] = qty.get((_s(m.get("no_spb")), _s(m.get("no_kwt"))), 0.0) + _n(m.get("qty_keu"))
+    per_kwt = {}
+    for (no_do, nk), q in qty.items():
+        per_kwt.setdefault(nk, {})[no_do] = q
+    bayar, tgl_bayar = {}, {}
+    for b in byr:
+        if _s(b.get("btl_byr")):
+            continue
+        nk = _s(b.get("no_kwt"))
+        bayar[nk] = bayar.get(nk, 0.0) + _n(b.get("total_byr"))
+        d = _tgl(b.get("tgl_rk")) or _tgl(b.get("tgl_bayar"))
+        if d and (nk not in tgl_bayar or d > tgl_bayar[nk]):
+            tgl_bayar[nk] = d
+    hasil = []
+    for s in siklus:
+        no = s["no_do"]
+        inf = info_sj.get(no, {})
+        po = ""
+        if label_po:
+            po = label_po(s.get("id_po_dok"))
+        dasar = {"po": po, "no_do": no, "tgl_do": _tgl(s.get("tgl_do")), "kg": s.get("kg") or s.get("kg_tagih") or 0.0,
+                 "jenis": _s(inf.get("jenis")), "no_cek": _s(inf.get("no_cek")), "tgl_cek": _tgl(inf.get("tgl_cek")),
+                 "nilai_cek": _n(inf.get("nilai_cek")), "paket": _s(inf.get("paket"))}
+        rinci = s.get("kwt_rinci") or []
+        if not rinci:
+            hasil.append({**dasar, "no_kwt": "", "tgl_kwt": None, "nilai_kwt": 0.0, "tgl_bayar": None, "bayar": 0.0,
+                          "piutang": 0.0, "umur": None, "jatuh_tempo": None, "piutang_jt": 0.0, "sisa_cek": None,
+                          "habis_cek": None, "status": "Belum ada kwitansi"})
+            continue
+        for nk, nilai, _ in rinci:
+            peta = per_kwt.get(nk, {})
+            tot = sum(peta.values())
+            porsi = (peta.get(no, 0.0) / tot) if tot > 0 and no in peta else (1.0 / max(len(peta), 1) if peta else 1.0)
+            nilai_sj = nilai * porsi
+            bayar_sj = min(bayar.get(nk, 0.0) * porsi, nilai_sj) if nilai_sj else 0.0
+            tk = _tgl((kw.get(nk) or {}).get("tgl_kwt"))
+            piutang = max(nilai_sj - bayar_sj, 0.0)
+            tb = tgl_bayar.get(nk)
+            if tk:
+                umur = (hari_ini - tk).days if piutang > 1000 else ((tb - tk).days if tb else 0)
+            else:
+                umur = None
+            jt = tk + timedelta(days=top) if tk else None
+            lewat = piutang > 1000 and umur is not None and umur >= top
+            habis = dasar["tgl_cek"] + timedelta(days=cek_hari) if dasar["tgl_cek"] else None
+            hasil.append({**dasar, "no_kwt": nk, "tgl_kwt": tk, "nilai_kwt": nilai_sj, "tgl_bayar": tb, "bayar": bayar_sj,
+                          "piutang": piutang, "umur": umur, "jatuh_tempo": jt,
+                          "piutang_jt": piutang if lewat else 0.0,
+                          "sisa_cek": (habis - hari_ini).days if habis and piutang > 1000 else None, "habis_cek": habis,
+                          "status": "Lunas" if piutang <= 1000 else ("Jatuh tempo" if lewat else "Belum jatuh tempo")})
+    hasil.sort(key=lambda r: (r["tgl_kwt"] or date.max, r["no_do"], r["no_kwt"]))
+    return hasil
+
+
+def ringkas(baris, plafon, hari_ini):
+    """Total per tahun (menurut tanggal kwitansi), total piutang, jatuh tempo, sisa plafon, perkiraan tangki."""
+    per_tahun = {}
+    for r in baris:
+        th = r["tgl_kwt"].year if r["tgl_kwt"] else None
+        if th is None:
+            continue
+        t = per_tahun.setdefault(th, {"kg": 0.0, "nilai_kwt": 0.0, "bayar": 0.0, "piutang": 0.0})
+        t["kg"] += r["kg"] if r["nilai_kwt"] else 0.0
+        t["nilai_kwt"] += r["nilai_kwt"]
+        t["bayar"] += r["bayar"]
+        t["piutang"] += r["piutang"]
+    tot = sum(r["piutang"] for r in baris)
+    jt = sum(r["piutang_jt"] for r in baris)
+    harga = 0.0
+    for r in reversed(baris):
+        if r["nilai_kwt"] and r["kg"]:
+            harga = r["nilai_kwt"] / r["kg"]
+            break
+    sisa = (plafon - tot) if plafon else None
+    tangki = (sisa / (harga * KG_TANGKI)) if sisa is not None and harga > 0 else None
+    return {"per_tahun": per_tahun, "total_piutang": tot, "piutang_jt": jt, "plafon": plafon, "sisa_plafon": sisa,
+            "harga_kg": harga, "tangki_sisa": tangki}
+
+
+def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
+    """Excel berformat mirip sheet customer di Rekap Hutang."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    wb = Workbook()
+    ws = wb.active
+    ws.title = nama[:30]
+    ws["A1"] = f"REKAP HUTANG {nama}"
+    ws["A1"].font = Font(bold=True, size=13)
+    ws["A2"] = f"Per {hari_ini:%d-%m-%Y} · TOP {top} hari · batas cek {cek_hari} hari"
+    kep = ["No", "No PO", "No SJ", "Tgl kirim", "Kg", "Tgl kwitansi", "No kwitansi", "Nilai kwitansi", "Tgl bayar",
+           "Nilai bayar", "Piutang", "Umur (hari)", "Jatuh tempo", "Piutang jatuh tempo", "Jenis", "No cek", "Tgl cek",
+           "Nilai cek", "Batas cek", "Sisa hari cek", "Nama paket pekerjaan", "Status"]
+    for j, h in enumerate(kep, 1):
+        c = ws.cell(row=4, column=j, value=h)
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="DDDDDD")
+        c.alignment = Alignment(horizontal="center", wrap_text=True)
+    r0 = 5
+    for i, r in enumerate(baris):
+        v = [i + 1, r["po"], r["no_do"], r["tgl_do"], r["kg"], r["tgl_kwt"], r["no_kwt"], r["nilai_kwt"], r["tgl_bayar"],
+             r["bayar"], r["piutang"], r["umur"], r["jatuh_tempo"], r["piutang_jt"], r["jenis"], r["no_cek"], r["tgl_cek"],
+             r["nilai_cek"] or None, r["habis_cek"], r["sisa_cek"], r["paket"], r["status"]]
+        for j, x in enumerate(v, 1):
+            c = ws.cell(row=r0 + i, column=j, value=x)
+            if isinstance(x, date):
+                c.number_format = "dd-mm-yyyy"
+            elif j in (8, 10, 11, 14, 18):
+                c.number_format = "#,##0"
+    n = r0 + len(baris) + 1
+    for th in sorted(rk["per_tahun"]):
+        t = rk["per_tahun"][th]
+        ws.cell(row=n, column=2, value=f"TOTAL {th}").font = Font(bold=True)
+        for j, k in ((5, "kg"), (8, "nilai_kwt"), (10, "bayar"), (11, "piutang")):
+            c = ws.cell(row=n, column=j, value=t[k])
+            c.number_format = "#,##0"
+            c.font = Font(bold=True)
+        n += 1
+    n += 1
+    for lab, val in (("Total piutang", rk["total_piutang"]), ("Piutang jatuh tempo", rk["piutang_jt"]),
+                     ("Plafon", rk["plafon"]), ("Sisa plafon", rk["sisa_plafon"]),
+                     (f"Perkiraan sisa tangki ({KG_TANGKI:,} kg)".replace(",", "."), rk["tangki_sisa"])):
+        ws.cell(row=n, column=2, value=lab).font = Font(bold=True)
+        c = ws.cell(row=n, column=8, value=val)
+        c.number_format = "#,##0.0" if "tangki" in lab else "#,##0"
+        n += 1
+    for j, w in enumerate([5, 22, 16, 11, 9, 12, 16, 15, 11, 15, 15, 9, 12, 15, 8, 14, 11, 14, 11, 9, 30, 18], 1):
+        ws.column_dimensions[chr(64 + j)].width = w
+    ws.freeze_panes = "D5"
+    b = BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini):
+    """Halaman Streamlit. siklus sudah disaring sesuai hak akses pengguna; plafon_dari(kunci) memberi plafon bawaan."""
+    st.subheader("Rekap hutang customer")
+    st.caption("Urutan: PO → surat jalan → kwitansi → pembayaran → info cek (jaminan kredit) → nama paket pekerjaan. "
+               "Data cek dan nama paket tidak ada di sistem DBF, jadi diisi manual langsung di tabel.")
+    cus = {}
+    for s in siklus:
+        if s.get("n_cus"):
+            cus.setdefault(kunci_nama(s["n_cus"]), s["n_cus"])
+    if not cus:
+        st.info("Belum ada surat jalan.")
+        return
+    ws_c, ws_s = ws_customer(sh), ws_sj(sh)
+    cfg_c = {_s(r.get("kunci")): r for r in baca(ws_c)}
+    info_sj = {_s(r.get("no_do")): r for r in baca(ws_s)}
+    kunci = st.selectbox("Customer", sorted(cus, key=lambda k: cus[k]), format_func=lambda k: cus[k], key="rh_cus")
+    nama = cus[kunci]
+    cfg = cfg_c.get(kunci, {})
+    top = int(_n(cfg.get("top_hari")) or TOP_BAWAAN)
+    cek_hari = int(_n(cfg.get("cek_hari")) or CEK_BAWAAN)
+    plafon = _n(cfg.get("plafon")) or plafon_dari(kunci) or 0.0
+
+    with st.expander(f"Pengaturan {nama}: TOP {top} hari · batas cek {cek_hari} hari · plafon {plafon:,.0f}".replace(",", ".")):
+        a, b, c = st.columns(3)
+        n_top = a.number_input("TOP (hari, dihitung dari tanggal kwitansi)", 0, 365, top, key=f"rh_top_{kunci}",
+                               disabled=not bisa_edit)
+        n_cek = b.number_input("Batas berlaku cek (hari)", 0, 365, cek_hari, key=f"rh_cek_{kunci}", disabled=not bisa_edit)
+        n_plf = c.number_input("Plafon (Rp), 0 = pakai data limit", 0.0, 1e13, float(_n(cfg.get("plafon"))), step=1e6,
+                               key=f"rh_plf_{kunci}", disabled=not bisa_edit)
+        if bisa_edit and st.button("Simpan pengaturan", key=f"rh_simpan_c_{kunci}"):
+            simpan_customer(ws_c, {kunci: {"customer": nama, "top_hari": int(n_top), "cek_hari": int(n_cek),
+                                           "plafon": n_plf or ""}}, pengguna["username"])
+            st.session_state["pesan"] = "Pengaturan disimpan."
+            st.rerun()
+
+    sik = [s for s in siklus if s.get("n_cus") and kunci_nama(s["n_cus"]) == kunci]
+    baris = bangun_rekap(sik, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_po)
+    if not baris:
+        st.info("Tidak ada surat jalan untuk customer ini.")
+        return
+    f1, f2 = st.columns([2, 3])
+    tahun = sorted({r["tgl_kwt"].year for r in baris if r["tgl_kwt"]}, reverse=True)
+    pil_th = f1.multiselect("Tahun kwitansi", tahun, default=tahun[:2], key=f"rh_th_{kunci}")
+    hanya = f2.radio("Tampilkan", ["Semua", "Belum lunas", "Jatuh tempo"], horizontal=True, key=f"rh_f_{kunci}")
+    tampil_b = [r for r in baris if (not pil_th or not r["tgl_kwt"] or r["tgl_kwt"].year in pil_th)]
+    if hanya == "Belum lunas":
+        tampil_b = [r for r in tampil_b if r["piutang"] > 1000]
+    elif hanya == "Jatuh tempo":
+        tampil_b = [r for r in tampil_b if r["piutang_jt"] > 0]
+
+    rk = ringkas(baris, plafon, hari_ini)
+    m = st.columns(4)
+    rp = lambda x: "-" if x is None else f"Rp {x:,.0f}".replace(",", ".")
+    m[0].metric("Total piutang", rp(rk["total_piutang"]))
+    m[1].metric("Piutang jatuh tempo", rp(rk["piutang_jt"]))
+    m[2].metric("Sisa plafon", rp(rk["sisa_plafon"]) if plafon else "plafon belum diisi")
+    m[3].metric("Perkiraan sisa tangki", "-" if rk["tangki_sisa"] is None else f"{rk['tangki_sisa']:.1f}")
+
+    df = pd.DataFrame([{"No SJ": r["no_do"], "PO": r["po"], "Tgl kirim": r["tgl_do"], "Kg": r["kg"],
+                        "Tgl kwt": r["tgl_kwt"], "No kwt": r["no_kwt"], "Nilai kwt": r["nilai_kwt"],
+                        "Tgl bayar": r["tgl_bayar"], "Nilai bayar": r["bayar"], "Piutang": r["piutang"],
+                        "Umur": r["umur"], "Jatuh tempo": r["jatuh_tempo"], "Piutang JT": r["piutang_jt"],
+                        "Jenis": r["jenis"] or None, "No cek": r["no_cek"], "Tgl cek": r["tgl_cek"],
+                        "Nilai cek": r["nilai_cek"] or None, "Sisa hari cek": r["sisa_cek"], "Nama paket": r["paket"],
+                        "Status": r["status"]} for r in tampil_b])
+    kc = st.column_config
+    rpf = dict(format="%d")
+    ed = st.data_editor(
+        df, hide_index=True, width="stretch", key=f"rh_ed_{kunci}_{hanya}_{len(tampil_b)}",
+        disabled=True if not bisa_edit else [c for c in df.columns if c not in ("Jenis", "No cek", "Tgl cek", "Nilai cek", "Nama paket")],
+        column_config={"Kg": kc.NumberColumn(**rpf), "Nilai kwt": kc.NumberColumn(**rpf), "Nilai bayar": kc.NumberColumn(**rpf),
+                       "Piutang": kc.NumberColumn(**rpf), "Piutang JT": kc.NumberColumn(**rpf),
+                       "Nilai cek": kc.NumberColumn(format="%d", min_value=0),
+                       "Jenis": kc.SelectboxColumn(options=["Tunai", "Kredit"]),
+                       "Tgl cek": kc.DateColumn(format="DD-MM-YYYY"), "Tgl kirim": kc.DateColumn(format="DD-MM-YYYY"),
+                       "Tgl kwt": kc.DateColumn(format="DD-MM-YYYY"), "Tgl bayar": kc.DateColumn(format="DD-MM-YYYY"),
+                       "Jatuh tempo": kc.DateColumn(format="DD-MM-YYYY")})
+    if bisa_edit:
+        ubah = {}
+        for i in range(len(df)):
+            if i >= len(ed):
+                break
+            baru = ed.iloc[i]
+            lama = df.iloc[i]
+            isi = {}
+            for k_ui, k_db in (("Jenis", "jenis"), ("No cek", "no_cek"), ("Tgl cek", "tgl_cek"), ("Nilai cek", "nilai_cek"),
+                               ("Nama paket", "paket")):
+                a_, b_ = baru[k_ui], lama[k_ui]
+                if (pd.isna(a_) and pd.isna(b_)) or a_ == b_:
+                    continue
+                isi[k_db] = "" if pd.isna(a_) else (a_.isoformat() if hasattr(a_, "isoformat") else (float(a_) if k_db == "nilai_cek" else str(a_)))
+            if isi:
+                ubah.setdefault(str(baru["No SJ"]), {}).update(isi)
+        if ubah and st.button(f"Simpan perubahan ({len(ubah)} SJ)", type="primary", key=f"rh_simpan_s_{kunci}"):
+            simpan_sj(ws_s, ubah, pengguna["username"])
+            st.session_state["pesan"] = f"{len(ubah)} SJ disimpan."
+            st.rerun()
+    if rk["per_tahun"]:
+        st.markdown("**Total per tahun (menurut tanggal kwitansi)**")
+        st.dataframe(pd.DataFrame([{"Tahun": th, "Kg": t["kg"], "Nilai kwitansi": t["nilai_kwt"], "Terbayar": t["bayar"],
+                                    "Piutang": t["piutang"]} for th, t in sorted(rk["per_tahun"].items())]),
+                     hide_index=True, width="stretch",
+                     column_config={k: kc.NumberColumn(format="%d") for k in ("Kg", "Nilai kwitansi", "Terbayar", "Piutang")})
+    st.download_button("⬇ Unduh Excel", ke_excel(nama, tampil_b, rk, top, cek_hari, hari_ini),
+                       file_name=f"Rekap_Hutang_{nama[:25].strip().replace(' ', '_')}_{hari_ini:%Y%m%d}.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"rh_unduh_{kunci}")
