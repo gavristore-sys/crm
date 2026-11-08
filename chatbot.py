@@ -435,10 +435,99 @@ def kas_jalan_resmi(customer=None):
             "judul": judul, "jumlah": len(ongkos), "data": ongkos[:30]}
 
 
+def kalkulasi_harga_resmi(harga_incl_ppn=None, customer=None, angkutan=None, bulan_bayar=None, usd=None, kurs=None,
+                          provisi=None, bea_masuk=None, target_persen=None, riwayat=False):
+    """Kalkulasi harga jual per ton (menu Kalkulasi Harga): laba kotor/operasi dan harga minimum, rumus kalkulasi.py."""
+    import kalkulasi as K
+    sh = _sheet()
+    if riwayat:
+        rows = _baca_tab(sh, "KalkulasiHarga")
+        return {"definisi": "Hasil kalkulasi yang pernah disimpan di menu Kalkulasi Harga (terbaru di atas).", "jumlah": len(rows),
+                "data": [{k: r.get(k) for k in ("tanggal", "customer", "harga_incl_ppn", "laba_operasi_persen", "dibuat_oleh")}
+                         for r in sorted(rows, key=lambda r: str(r.get("tanggal", "")), reverse=True)[:15]]}
+    asumsi = []
+    h = K.harga_terbaru(K.harga_dari_db(sh) or []) or {}
+    if usd is None and h.get("usd") not in (None, ""):
+        usd = float(h["usd"]); asumsi.append(f"USD/ton {usd:g} dari kedatangan terbaru ({h.get('tgl_masuk')})")
+    if kurs is None and h.get("kurs") not in (None, ""):
+        kurs = float(h["kurs"]); asumsi.append(f"kurs {kurs:g} dari kedatangan terbaru ({h.get('tgl_masuk')})")
+    if usd is None or kurs is None:
+        return {"error": "Harga aspal beli (USD dan kurs) belum ada di database; sebutkan usd dan kurs."}
+    P = K.param_dict(_baca_tab(sh, "ParamBiaya"), K.biaya_dari_db(sh) or {})
+    if angkutan is None and customer:
+        ongkos, _ = K.ongkos_dari_db(sh)
+        cocok = [r for r in ongkos if _sama(customer, f"{r.get('customer', '')} {r.get('amp', '')}")]
+        if len(cocok) != 1:
+            return {"error": f"Customer '{customer}' cocok dengan {len(cocok)} rute: "
+                             f"{[(r.get('customer'), r.get('amp')) for r in cocok[:8]]}. Sebutkan satu rute atau isi angkutan (Rp/ton)."}
+        angkutan = K.angkutan_per_ton(float(cocok[0]["rit_1718"]), P)
+        asumsi.append(f"angkutan {angkutan:,.0f} Rp/ton dari kas jalan rute {cocok[0].get('customer')} - {cocok[0].get('amp')} (muatan 17-18 ton)")
+    if angkutan is None:
+        angkutan = 0.0; asumsi.append("angkutan 0 (tidak diberikan; harga franco/ambil sendiri)")
+    if bulan_bayar is None:
+        bulan_bayar = 1; asumsi.append("bulan pembayaran 1")
+    provisi, bea_masuk = float(provisi or 0), float(bea_masuk or 0)
+    out = {"definisi": "Penjualan = harga/(1+PPN); HPP = USD x kurs; biaya tetap per ton (sewa terminal, retribusi, kendaraan, bongkar kapal) + RC + OC + angkutan; "
+                       "laba kotor = penjualan - sub HPP; laba operasi = laba kotor - provisi - bunga - overhead (karyawan+operasional). Semua Rp per ton.",
+           "masukan": {"usd": usd, "kurs": kurs, "bulan_bayar": bulan_bayar, "angkutan_rp_ton": round(angkutan), "provisi": provisi, "bea_masuk": bea_masuk},
+           "parameter_biaya": {k: P[k] for k in sorted(P)}, "asumsi": asumsi}
+    if harga_incl_ppn:
+        r = K.hitung(float(harga_incl_ppn), usd, kurs, bulan_bayar, angkutan, P, provisi, bea_masuk)
+        out["harga_incl_ppn"] = float(harga_incl_ppn)
+        out["hasil"] = {k: (round(v, 4) if isinstance(v, float) and abs(v) < 5 else (round(v) if isinstance(v, float) else v))
+                        for k, v in r.items() if k != "baris"}
+        out["rincian"] = r.get("baris")
+    if target_persen:
+        t = float(target_persen)
+        t = t / 100 if t > 1 else t
+        out["harga_minimum_incl_ppn"] = round(K.harga_minimum(t, usd, kurs, bulan_bayar, angkutan, P, provisi, bea_masuk))
+        out["target_laba_operasi"] = t
+    if not harga_incl_ppn and not target_persen:
+        out["catatan"] = "Isi harga_incl_ppn untuk menghitung laba, atau target_persen untuk harga minimum."
+    return out
+
+
+def ban_resmi(dari_bulan=None, sampai_bulan=None, nopol=None):
+    """Pembelian ban per mobil (menu Pembelian ban): jumlah dan Rp vulkanisir/baru, terakhir beli, volume/ritase/km."""
+    import ban as BN
+    import biaya_kas as B
+    import kendaraan as KD
+    sh = _sheet()
+    baris = BN.baca(sh)
+    if not baris:
+        return {"error": "Data pembelian ban masih kosong."}
+    bln = sorted({r["tgl"][:7] for r in baris if (not dari_bulan or r["tgl"][:7] >= dari_bulan[:7]) and (not sampai_bulan or r["tgl"][:7] <= sampai_bulan[:7])})
+    sj = None
+    try:
+        import laporan_armada as LA
+        import pandas as pd
+        import suratjalan as SJ
+        sj_df = pd.DataFrame(_muat_dasar()["sj"])
+        kol = getattr(SJ, "KOLOM", None)
+        if kol:
+            sj_df = sj_df.reindex(columns=kol).fillna("").astype(str)
+        sj = LA.siapkan_sj(sj_df, LA.muat_rute(sh))
+    except Exception:   # noqa: BLE001
+        sj = None
+    pol_k = {B.norm_pol(r["no_pol"]) for r in KD.baca(sh)}
+    rk = BN.ringkas(baris, pol_k, bln or None, sj, KD.baca(sh))
+    if nopol:
+        rk = rk[rk["Nopol"].map(lambda p: B.norm_pol(nopol) in B.norm_pol(p))]
+    det = [r for r in baris if r["tgl"][:7] in bln and (not nopol or B.norm_pol(nopol) in B.norm_pol(r.get("no_pol", "")))]
+    f = lambda v: round(float(v)) if isinstance(v, (int, float)) and v == v else v   # noqa: E731
+    tot = {j: {"ban": sum(BN._n(r["jml_ban"]) for r in det if r["jenis"] == j), "rp": sum(BN._n(r["total"]) for r in det if r["jenis"] == j)} for j in BN.JENIS}
+    return {"definisi": "Hanya ban luar vulkanisir dan baru (ban dalam, slendang, jasa pasang, tambal tidak dihitung). Setiap transaksi = 2 pcs; nota vulkanisir bernilai kelipatan "
+                        "Rp 3,4 juta dihitung 2 pcs per kelipatan; harga per ban = total / jumlah ban. Sumber: kas kecil kategori Ban (admin bisa koreksi).",
+            "periode": f"{bln[0]} s/d {bln[-1]}" if bln else "-", "total": {j: {k: round(v) for k, v in x.items()} for j, x in tot.items()},
+            "per_mobil": [{k: f(v) for k, v in r.items()} for r in rk.to_dict("records")][:40],
+            "rincian": [{"tgl": r["tgl"], "nopol": r["no_pol"], "jenis": r["jenis"], "jml_ban": r["jml_ban"], "total": r["total"],
+                         "keterangan": r["keterangan"][:60]} for r in sorted(det, key=lambda r: r["tgl"], reverse=True)[:40]]}
+
+
 ALAT_RESMI = {
     "piutang_resmi": piutang_resmi, "rekap_hutang_resmi": rekap_hutang_resmi, "penjualan_resmi": penjualan_resmi,
     "pengiriman_resmi": pengiriman_resmi, "stok_keluar_resmi": stok_keluar_resmi, "biaya_armada_resmi": biaya_armada_resmi,
-    "kas_jalan_resmi": kas_jalan_resmi,
+    "kas_jalan_resmi": kas_jalan_resmi, "kalkulasi_harga_resmi": kalkulasi_harga_resmi, "ban_resmi": ban_resmi,
 }
 
 
@@ -497,6 +586,8 @@ ALAT:
   * stok_keluar_resmi: stok keluar bulanan: kirim, bongkar, selisih, qty keuangan.
   * biaya_armada_resmi: biaya armada per mobil, Rp/kg, Rp/rit, Rp/km.
   * kas_jalan_resmi: kas jalan/ongkos angkut per rute.
+  * kalkulasi_harga_resmi: laba kotor/operasi per ton dari harga jual, harga minimum untuk target laba, kalkulasi tersimpan (riwayat).
+  * ban_resmi: pembelian ban per mobil (vulkanisir/baru), jumlah, Rp, rincian.
   Bila pertanyaan menyangkut piutang dan tidak jelas menu mana, jelaskan bahwa ada dua definisi (posisi piutang di menu Piutang dan Rekap Hutang per customer) dan sebut yang kamu pakai; bila pengguna menanyakan "piutang" tanpa konteks customer, pakai piutang_resmi.
 - cari_dokumen: pencarian teks pada info internal, berita, dan dokumen pasar (pasar.dokumen). Pakai untuk pertanyaan tentang kabar, tender, regulasi, isi file/surat.
 
@@ -517,6 +608,8 @@ ATURAN PERHITUNGAN APLIKASI (untuk menafsirkan data dan menjawab pertanyaan yang
 - Biaya armada: acuan = data kas kecil (crm.biayakas; kategori Umum bukan biaya armada); biaya kendaraan Excel (crm.biayakendaraan) hanya pembanding. Biaya tanpa nopol = overhead, dibagi ke mobil menurut ritase. Ritase = jumlah surat jalan tidak batal per mobil.
 - Kas jalan dan ongkos angkut: dihitung dari parameter rute + harga Dexlite bulan berlaku (crm.kasrute, crm.kasparam, crm.hargadexlite); ongkos per ton = ongkos per rit / muatan + tambahan.
 - Kalkulasi harga jual: laba kotor dan laba operasi per ton dari harga aspal beli (USD x kurs, crm.hargaaspal), biaya per ton (crm.biayaton), angkutan, provisi; hasil kalkulasi yang disimpan ada di crm.kalkulasiharga. Harga publish Pertamina: crm.hargapertamina (Rp/MT, per periode berlaku, jenis Distributor/Satker).
+- Pembelian ban: hanya ban luar vulkanisir/baru dari kas kecil kategori Ban; tiap transaksi 2 pcs (nota vulkanisir kelipatan Rp 3,4 juta = 2 pcs per kelipatan); harga per ban = total / jumlah ban (crm.pembelianban).
+- Pertanyaan laba/harga minimum/harga jual per ton, pakai kalkulasi_harga_resmi; pertanyaan pembelian ban, pakai ban_resmi. Jangan menghitung sendiri dengan SQL. Sebutkan asumsi (USD/kurs, bulan bayar, angkutan) yang dipakai alat.
 - Hak akses: pengguna non-admin hanya melihat customer yang diizinkan; kamu melayani admin sehingga seluruh customer boleh dijawab.
 
 STRUKTUR TABEL (nama:tipe; jumlah baris saat ini):
@@ -535,6 +628,8 @@ ALAT = [
     {"name": "stok_keluar_resmi", "description": "Laporan stok keluar bulanan: qty kirim, bongkar, selisih, qty keuangan, SJ belum bongkar.", "input_schema": {"type": "object", "properties": {"tahun": {"type": "integer", "description": "Tahun"}, "bulan": {"type": "integer", "description": "Bulan 1-12"}, "customer": {"type": "string", "description": "Nama customer (cukup unik)."}}}},
     {"name": "biaya_armada_resmi", "description": "Biaya armada per mobil menurut rumus menu Laporan armada: total biaya, Rp/kg, Rp/rit, Rp/km, per kategori, overhead.", "input_schema": {"type": "object", "properties": {"dari_bulan": {"type": "string", "description": "YYYY-MM (bawaan 2026-01)"}, "sampai_bulan": {"type": "string", "description": "YYYY-MM"}}}},
     {"name": "kas_jalan_resmi", "description": "Kas jalan/ongkos angkut per rute dan customer dari parameter rute + harga Dexlite berlaku.", "input_schema": {"type": "object", "properties": {"customer": {"type": "string", "description": "Sebagian nama customer/AMP."}}}},
+    {"name": "kalkulasi_harga_resmi", "description": "Kalkulasi harga jual per ton menurut rumus menu Kalkulasi Harga: laba kotor, laba operasi (Rp dan %) dari harga jual, atau harga minimum untuk target laba operasi; riwayat=true menampilkan hasil kalkulasi yang pernah disimpan. USD/kurs otomatis dari kedatangan aspal terbaru.", "input_schema": {"type": "object", "properties": {"harga_incl_ppn": {"type": "number", "description": "Harga jual Rp per ton, termasuk PPN."}, "customer": {"type": "string", "description": "Sebagian nama customer/AMP untuk angkutan dari kas jalan (muatan 17-18 ton)."}, "angkutan": {"type": "number", "description": "Angkutan Rp per ton (menimpa customer)."}, "bulan_bayar": {"type": "number", "description": "Lama kredit (bulan), bawaan 1."}, "usd": {"type": "number", "description": "USD per ton (bawaan: kedatangan terbaru)."}, "kurs": {"type": "number", "description": "Kurs (bawaan: kedatangan terbaru)."}, "provisi": {"type": "number", "description": "Provisi sebagai pecahan dari HPP, mis. 0.01."}, "bea_masuk": {"type": "number", "description": "Bea masuk Rp per ton."}, "target_persen": {"type": "number", "description": "Target laba operasi %, untuk harga minimum."}, "riwayat": {"type": "boolean", "description": "Tampilkan kalkulasi tersimpan."}}}},
+    {"name": "ban_resmi", "description": "Pembelian ban per mobil menurut rumus menu Pembelian ban: jumlah ban dan Rp vulkanisir/baru, terakhir beli, volume, ritase, km, rincian transaksi.", "input_schema": {"type": "object", "properties": {"dari_bulan": {"type": "string", "description": "YYYY-MM"}, "sampai_bulan": {"type": "string", "description": "YYYY-MM"}, "nopol": {"type": "string", "description": "Sebagian nopol."}}}},
     {"name": "cari_dokumen", "description": "Cari teks pada info internal, berita, dan dokumen pasar (pasar.dokumen).",
      "input_schema": {"type": "object", "properties": {"kata": {"type": "string", "description": "Kata kunci, dipisah spasi."},
                                                        "jenis": {"type": "string", "description": "Opsional: filter kolom jenis."}},
