@@ -411,12 +411,52 @@ def _perubahan(df, hari_bandingkan=7):
     return pd.DataFrame(baris)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def data_pertamina(dsn):
+    r = _ambil(dsn, "select berlaku, jenis, produk, harga::float8 as harga from crm.hargapertamina order by berlaku", None)
+    df = pd.DataFrame(r, columns=["berlaku", "jenis", "produk", "harga"])
+    df["berlaku"] = pd.to_datetime(df["berlaku"], errors="coerce")
+    return df.dropna(subset=["berlaku", "harga"])
+
+
+def _pertamina(dsn):
+    """Harga publish aspal Pertamina (Rp/MT) dari menu Kalkulasi Harga: periode terbaru dan perubahannya."""
+    try:
+        df = data_pertamina(dsn)
+    except Exception as e:
+        st.caption(f"Harga publish Pertamina belum bisa dibaca: {e}")
+        return
+    st.markdown("**Harga publish aspal Pertamina (Rp/MT)**")
+    if df.empty:
+        st.caption("Belum ada data harga publish Pertamina di menu Kalkulasi Harga.")
+        return
+    jenis = st.radio("Jenis harga", sorted(df["jenis"].unique()), horizontal=True, key="wa_pert_jenis")
+    d = df[df["jenis"] == jenis]
+    periode = sorted(d["berlaku"].unique())
+    akhir = periode[-1]
+    sebelum = periode[-2] if len(periode) > 1 else None
+    baris = []
+    for prod, g in d.groupby("produk"):
+        g = g.set_index("berlaku")["harga"]
+        if akhir not in g.index:
+            continue
+        now = g[akhir]
+        lama = g.get(sebelum) if sebelum is not None else None
+        sel = (now - lama) if lama is not None and not pd.isna(lama) else None
+        baris.append({"Produk": prod, "Berlaku": pd.Timestamp(akhir).date(), "Harga": f"{now:,.0f}".replace(",", "."),
+                      "Periode sebelumnya": "-" if sel is None else f"{lama:,.0f}".replace(",", "."),
+                      "Naik/turun": "-" if sel is None else f"{sel:+,.0f} ({sel / lama * 100:+.1f}%)".replace(",", ".")})
+    st.dataframe(pd.DataFrame(baris), hide_index=True, width="stretch")
+    st.caption("Wilayah Jawa Bagian Barat dan Tengah (Cilacap, Gresik), dari menu Kalkulasi Harga. Diubah di sana, bukan di sini.")
+
+
 def _tab_pasar(dsn):
     import altair as alt
     hari = st.radio("Periode", [30, 90, 180, 365], index=1, horizontal=True, format_func=lambda d: f"{d} hari", key="wa_periode")
     df = data_harga(dsn, hari)
     if df.empty:
         st.info("Belum ada data harga pada periode ini.")
+        _pertamina(dsn)
         return
     ring = _perubahan(df)
     harian = ring[ring["satuan"] != "%"] if not ring.empty else ring
@@ -427,7 +467,8 @@ def _tab_pasar(dsn):
         Perubahan=harian["perubahan_pct"].map(lambda v: "-" if v is None or pd.isna(v) else f"{v:+.1f}%"),
         Sumber=harian["sumber"])[["Seri", "Satuan", "Tanggal", "Terbaru", "7 hari lalu", "Perubahan", "Sumber"]]
     st.dataframe(tab, hide_index=True, width="stretch")
-    st.caption("Perubahan dibanding nilai sekitar 7 hari sebelum tanggal terbaru. Harga aspal Pertamina (Jateng, Jabar, Jatim) ada di menu Kalkulasi Harga.")
+    st.caption("Perubahan dibanding nilai sekitar 7 hari sebelum tanggal terbaru. ")
+    _pertamina(dsn)
     kel = sorted(k for k in df["kelompok"].unique() if k != "makro")
     if not kel:
         return
