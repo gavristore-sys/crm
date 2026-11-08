@@ -1,0 +1,431 @@
+"""Pengumpul data eksternal untuk analisa: harga minyak/bunker/bitumen, kurs, berita, indikator makro.
+
+Dijalankan harian oleh GitHub Actions (atau tombol admin di aplikasi). Data ditulis ke schema `pasar` di database yang sama:
+  pasar.harga   (tanggal, seri, nilai, satuan, sumber)   kunci: (tanggal, seri)   -> tiap hari ditimpa/ditambah
+  pasar.berita  (tgl, judul, sumber, tautan, topik)       kunci: tautan
+  pasar.status  (waktu, sumber, ok, baris, pesan)         satu baris per sumber per jalan
+Tiap sumber berdiri sendiri: satu sumber gagal tidak menghentikan yang lain; hasilnya terlihat di pasar.status.
+
+Pakai:  DATABASE_URL=postgresql://... python pasar_eksternal.py            semua sumber
+        python pasar_eksternal.py --uji                                      ambil & tampilkan saja, tanpa menulis ke database
+"""
+import hashlib
+import json
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from html import unescape
+from html.parser import HTMLParser
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+SKEMA = "pasar"
+BULAN = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
+HARI = {"M": 0, "T": None, "W": 2, "F": 4}   # T ambigu (Selasa/Kamis): dicocokkan lewat tanggal
+
+TOPIK_BERITA = {
+    "Aspal & infrastruktur": ["aspal Indonesia", "proyek jalan Kementerian PU infrastruktur jalan", "Pertamina aspal"],
+    "Minyak & energi": ["harga minyak mentah Brent", "OPEC produksi minyak", "harga BBM Indonesia"],
+    "Ekonomi": ["ekonomi Indonesia", "rupiah dolar AS kurs", "suku bunga Bank Indonesia"],
+    "Politik & kebijakan": ["politik Indonesia kebijakan pemerintah", "anggaran infrastruktur APBN"],
+}
+
+
+def ambil(url, tunggu=30):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*", "Accept-Language": "en,id;q=0.8"})
+    with urllib.request.urlopen(req, timeout=tunggu) as r:
+        data = r.read()
+        enc = r.headers.get_content_charset() or "utf-8"
+    return data.decode(enc, errors="replace")
+
+
+def angka(teks):
+    t = str(teks).replace(",", "").replace("$", "").replace("+", "").strip()
+    if t in ("", "-", "--", "n/a", "N/A"):
+        return None
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------- Ship & Bunker (tabel harian per bahan bakar)
+class _Tabel(HTMLParser):
+    """Kumpulkan setiap <table>: (judul terdekat sebelum tabel, baris-baris teks sel)."""
+
+    def __init__(self):
+        super().__init__()
+        self.hasil, self._judul, self._tulis_judul = [], "", False
+        self._tabel = self._baris = self._sel = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("h1", "h2", "h3", "h4", "h5"):
+            self._tulis_judul, self._judul = True, ""
+        elif tag == "table":
+            self._tabel = {"judul": self._judul.strip(), "baris": []}
+        elif tag == "tr" and self._tabel is not None:
+            self._baris = []
+        elif tag in ("td", "th") and self._baris is not None:
+            self._sel = []
+
+    def handle_endtag(self, tag):
+        if tag in ("h1", "h2", "h3", "h4", "h5"):
+            self._tulis_judul = False
+        elif tag in ("td", "th") and self._sel is not None and self._baris is not None:
+            self._baris.append(" ".join("".join(self._sel).split()))
+            self._sel = None
+        elif tag == "tr" and self._baris is not None and self._tabel is not None:
+            if self._baris:
+                self._tabel["baris"].append(self._baris)
+            self._baris = None
+        elif tag == "table" and self._tabel is not None:
+            self.hasil.append(self._tabel)
+            self._tabel = None
+
+    def handle_data(self, data):
+        if self._tulis_judul:
+            self._judul += data
+        if self._sel is not None:
+            self._sel.append(data)
+
+
+def tanggal_dari_label(label, acuan=None):
+    """'M Jan 26' / 'Mon Jan 26' / 'Jan 26' -> date terdekat (<= acuan) yang cocok dengan harinya."""
+    acuan = acuan or date.today()
+    m = re.search(r"([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})\b", label)
+    if not m or m.group(1).title() not in BULAN:
+        return None
+    bln, tgl = BULAN[m.group(1).title()], int(m.group(2))
+    kode = re.match(r"\s*([MTWF]|Mon|Tue|Wed|Thu|Fri)\b", label)
+    for tahun in (acuan.year, acuan.year - 1):
+        try:
+            d = date(tahun, bln, tgl)
+        except ValueError:
+            continue
+        if d > acuan + timedelta(days=1):
+            continue
+        if kode:
+            k = kode.group(1)
+            if k in ("M", "Mon") and d.weekday() != 0:
+                continue
+            if k in ("W", "Wed") and d.weekday() != 2:
+                continue
+            if k in ("F", "Fri") and d.weekday() != 4:
+                continue
+            if k == "Tue" and d.weekday() != 1:
+                continue
+            if k == "Thu" and d.weekday() != 3:
+                continue
+            if k == "T" and d.weekday() not in (1, 3):
+                continue
+        return d
+    return None
+
+
+def sumber_shipandbunker(html=None, acuan=None):
+    """Harga bunker Singapura (USD/mt): VLSFO, MGO, HSFO (IFO380)."""
+    html = html if html is not None else ambil("https://shipandbunker.com/prices/apac/sea/sg-sin-singapore")
+    p = _Tabel()
+    p.feed(html)
+    peta = {"vlsfo": "Bunker Singapura VLSFO", "ifo380": "Bunker Singapura HSFO (IFO380)", "hsfo": "Bunker Singapura HSFO (IFO380)",
+            "mgo": "Bunker Singapura MGO"}
+    out = []
+    for t in p.hasil:
+        j = t["judul"].lower()
+        nama = next((v for k, v in peta.items() if re.search(r"\b" + k + r"\b", j)), None)
+        if nama is None or "lsmgo" in j or "bio" in j or "scrubber" in j:
+            continue
+        for b in t["baris"]:
+            if len(b) < 2:
+                continue
+            tgl, nilai = tanggal_dari_label(b[0], acuan), angka(b[1])
+            if tgl and nilai is not None:
+                out.append((tgl, nama, nilai, "USD/mt", "shipandbunker.com"))
+    if not out:
+        raise ValueError("tabel harga tidak ditemukan (format halaman berubah?)")
+    return out
+
+
+# ---------------------------------------------------------------- Trading Economics (harga terbaru saja, tanpa riwayat gratis)
+def sumber_tradingeconomics(html=None, hari=None):
+    """Brent terbaru (CFD) dari deskripsi halaman: '... to 98.32 USD/Bbl on November 6, 2026 ...'."""
+    html = html if html is not None else ambil("https://tradingeconomics.com/commodity/brent-crude-oil")
+    teks = unescape(html) + " " + unescape(re.sub(r"<[^>]+>", " ", html))   # deskripsi meta (di atribut) + teks halaman
+    m = re.search(r"(?:to|at)\s+(\d{2,3}(?:\.\d+)?)\s*USD/Bbl(?:\s+on\s+([A-Z][a-z]+ \d{1,2}(?:, \d{4})?))?", teks)
+    if not m:
+        raise ValueError("harga Brent tidak ditemukan di halaman")
+    nilai = float(m.group(1))
+    tgl = hari or date.today()
+    if m.group(2):
+        for fmt in ("%B %d, %Y", "%B %d"):
+            try:
+                d = datetime.strptime(m.group(2), fmt)
+                tgl = d.date().replace(year=d.year if fmt.endswith("%Y") else (hari or date.today()).year)
+                break
+            except ValueError:
+                pass
+    return [(tgl, "Brent (Trading Economics)", nilai, "USD/bbl", "tradingeconomics.com")]
+
+
+# ---------------------------------------------------------------- Yahoo Finance (riwayat harian: Brent, WTI, kurs)
+YAHOO = {"BZ=F": ("Brent (futures)", "USD/bbl"), "CL=F": ("WTI (futures)", "USD/bbl"), "IDR=X": ("Kurs USD/IDR", "IDR per USD"),
+         "NG=F": ("Gas alam (futures)", "USD/MMBtu")}
+
+
+def sumber_yahoo(contoh=None):
+    out = []
+    for simbol, (nama, sat) in YAHOO.items():
+        try:
+            isi = contoh[simbol] if contoh else ambil("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(simbol) + "?range=1mo&interval=1d")
+            r = json.loads(isi)["chart"]["result"][0]
+            for ts, c in zip(r["timestamp"], r["indicators"]["quote"][0]["close"]):
+                if c is not None:
+                    out.append((datetime.fromtimestamp(ts, timezone.utc).date(), nama, round(float(c), 4), sat, "finance.yahoo.com"))
+        except Exception as e:   # noqa: BLE001  satu simbol gagal tidak menggagalkan yang lain
+            print(f"  yahoo {simbol}: {type(e).__name__}: {e}", file=sys.stderr)
+    if not out:
+        raise ValueError("tidak ada data dari Yahoo Finance")
+    return out
+
+
+# ---------------------------------------------------------------- SHFE (bitumen, penutupan/penyelesaian harian) — format perlu dicek saat pertama jalan
+def sumber_shfe(contoh=None, hari=None):
+    """Kontrak bitumen SHFE dengan open interest terbesar (CNY/ton). Data harian: shfe.cn/data/dailydata/kx/kxYYYYMMDD.dat."""
+    hari = hari or date.today()
+    out, salah = [], []
+    d, n = hari, 0
+    while n < 10 and len(out) < 5:
+        if d.weekday() < 5:
+            n += 1
+            try:
+                isi = contoh[d] if contoh is not None else ambil(f"https://www.shfe.cn/data/dailydata/kx/kx{d:%Y%m%d}.dat")
+                data = json.loads(isi).get("o_curinstrument", [])
+                bu = [x for x in data if str(x.get("PRODUCTID", "")).strip().lower() in ("bu_f", "bu")]
+                bu = [x for x in bu if angka(x.get("CLOSEPRICE")) or angka(x.get("SETTLEMENTPRICE"))]
+                if bu:
+                    utama = max(bu, key=lambda x: angka(x.get("OPENINTEREST")) or 0)
+                    nilai = angka(utama.get("SETTLEMENTPRICE")) or angka(utama.get("CLOSEPRICE"))
+                    out.append((d, "Bitumen SHFE (kontrak utama)", nilai, "CNY/ton", "shfe.cn"))
+            except Exception as e:   # noqa: BLE001
+                salah.append(f"{d}: {type(e).__name__}")
+        d -= timedelta(days=1)
+    if not out:
+        raise ValueError("data bitumen SHFE tidak terbaca (" + "; ".join(salah[:3]) + ")")
+    return out
+
+
+# ---------------------------------------------------------------- World Bank (inflasi tahunan)
+def sumber_worldbank(contoh=None):
+    out = []
+    for kode, nama, sat in (("FP.CPI.TOTL.ZG", "Inflasi Indonesia (tahunan)", "%"), ("NY.GDP.MKTP.KD.ZG", "Pertumbuhan PDB Indonesia (tahunan)", "%")):
+        isi = contoh[kode] if contoh else ambil(f"https://api.worldbank.org/v2/country/ID/indicator/{kode}?format=json&per_page=8")
+        for r in json.loads(isi)[1] or []:
+            if r.get("value") is not None:
+                out.append((date(int(r["date"]), 12, 31), nama, round(float(r["value"]), 3), sat, "worldbank.org"))
+    if not out:
+        raise ValueError("tidak ada data World Bank")
+    return out
+
+
+def sumber_mypertamina(contoh=None):
+    """Harga resmi Dexlite per provinsi dari API publik MyPertamina (Pertamina Patra Niaga). Disimpan per hari untuk Jawa Tengah & Jawa Barat."""
+    isi = contoh if contoh else ambil("https://api.web.mypertamina.id/price")
+    data = json.loads(isi)["data"]["data"]
+    out = []
+    for prov, nama in (("Prov. Jawa Tengah", "Dexlite Jawa Tengah"), ("Prov. Jawa Barat", "Dexlite Jawa Barat")):
+        p = next((x for x in data if x.get("province") == prov), None)
+        d = next((x for x in (p or {}).get("list_price", []) if x.get("product") == "DEXLITE"), None)
+        if d and float(d.get("price") or 0) > 0:
+            out.append((date.today(), nama, float(d["price"]), "IDR/liter", "mypertamina.id"))
+    if not out:
+        raise ValueError("harga Dexlite tidak ditemukan di API MyPertamina")
+    return out
+
+
+# ---------------------------------------------------------------- Berita (Google News RSS, per topik)
+def sumber_berita(contoh=None, per_kueri=8):
+    out = []
+    for topik, kueri in TOPIK_BERITA.items():
+        for q in kueri:
+            try:
+                url = "https://news.google.com/rss/search?q=" + urllib.parse.quote(q + " when:7d") + "&hl=id&gl=ID&ceid=ID:id"
+                isi = contoh[q] if contoh else ambil(url)
+                for it in list(ET.fromstring(isi).iter("item"))[:per_kueri]:
+                    judul = unescape((it.findtext("title") or "").strip())
+                    tautan = (it.findtext("link") or "").strip()
+                    sumber = unescape((it.findtext("source") or "").strip())
+                    if sumber and judul.endswith(" - " + sumber):
+                        judul = judul[: -len(sumber) - 3]
+                    try:
+                        tgl = parsedate_to_datetime(it.findtext("pubDate")).astimezone(timezone.utc)
+                    except Exception:   # noqa: BLE001
+                        tgl = datetime.now(timezone.utc)
+                    if judul and tautan:
+                        out.append((tgl, judul, sumber, tautan, topik))
+            except Exception as e:   # noqa: BLE001
+                print(f"  berita '{q}': {type(e).__name__}: {e}", file=sys.stderr)
+    if not out:
+        raise ValueError("tidak ada berita terbaca")
+    # hilangkan duplikat tautan (satu berita bisa muncul di beberapa kueri)
+    unik = {}
+    for o in out:
+        unik.setdefault(o[3], o)
+    return list(unik.values())
+
+
+# ---------------------------------------------------------------- database
+DDL = f"""
+CREATE SCHEMA IF NOT EXISTS {SKEMA};
+CREATE TABLE IF NOT EXISTS {SKEMA}.harga (
+    tanggal date NOT NULL, seri text NOT NULL, nilai numeric, satuan text, sumber text,
+    diambil timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (tanggal, seri));
+CREATE TABLE IF NOT EXISTS {SKEMA}.berita (
+    id bigserial PRIMARY KEY, tgl timestamptz, judul text, sumber text, tautan text UNIQUE, topik text,
+    diambil timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS {SKEMA}.status (
+    id bigserial PRIMARY KEY, waktu timestamptz NOT NULL DEFAULT now(), sumber text, ok boolean, baris int, pesan text);
+CREATE INDEX IF NOT EXISTS pasar_berita_tgl ON {SKEMA}.berita (tgl DESC);
+-- Arsip mentah (tidak diubah): bisa diproses ulang kalau cara membacanya diperbaiki. Satu baris per sumber per hari.
+CREATE TABLE IF NOT EXISTS {SKEMA}.mentah (
+    id bigserial PRIMARY KEY, tanggal date NOT NULL, sumber text NOT NULL, jenis text, isi text, hash text,
+    diambil timestamptz NOT NULL DEFAULT now(), UNIQUE (tanggal, sumber));
+-- Katalog seri harga: apa arti tiap seri, satuan, sumber, frekuensi (dibaca manusia dan chatbot).
+CREATE TABLE IF NOT EXISTS {SKEMA}.seri (
+    seri text PRIMARY KEY, deskripsi text, satuan text, sumber text, frekuensi text, kelompok text);
+-- Memori teks untuk chatbot: satu baris per berita dan per ringkasan harga harian; siap dicari (full-text) dan diberi embedding.
+CREATE TABLE IF NOT EXISTS {SKEMA}.dokumen (
+    id bigserial PRIMARY KEY, kunci text UNIQUE NOT NULL, jenis text NOT NULL, tanggal date NOT NULL, judul text,
+    isi text NOT NULL, topik text, sumber text, tautan text, meta jsonb DEFAULT '{{}}'::jsonb,
+    dibuat timestamptz NOT NULL DEFAULT now(),
+    cari tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(judul,'') || ' ' || isi)) STORED);
+CREATE INDEX IF NOT EXISTS pasar_dokumen_tgl ON {SKEMA}.dokumen (tanggal DESC, jenis);
+CREATE INDEX IF NOT EXISTS pasar_dokumen_cari ON {SKEMA}.dokumen USING gin (cari);
+"""
+
+SUMBER = [
+    ("Yahoo Finance (Brent, WTI, kurs USD/IDR)", sumber_yahoo, "harga"),
+    ("Trading Economics (Brent)", sumber_tradingeconomics, "harga"),
+    ("Ship & Bunker (bunker Singapura)", sumber_shipandbunker, "harga"),
+    ("SHFE (bitumen China)", sumber_shfe, "harga"),
+    ("World Bank (makro Indonesia)", sumber_worldbank, "harga"),
+    ("MyPertamina (Dexlite resmi)", sumber_mypertamina, "harga"),
+    ("Google News (berita)", sumber_berita, "berita"),
+]
+
+
+KATALOG = {
+    "Brent (futures)": ("Minyak mentah Brent, kontrak berjangka terdekat", "USD/bbl", "finance.yahoo.com", "harian", "energi"),
+    "WTI (futures)": ("Minyak mentah WTI, kontrak berjangka terdekat", "USD/bbl", "finance.yahoo.com", "harian", "energi"),
+    "Gas alam (futures)": ("Gas alam Henry Hub", "USD/MMBtu", "finance.yahoo.com", "harian", "energi"),
+    "Kurs USD/IDR": ("Nilai tukar rupiah per 1 dolar AS", "IDR per USD", "finance.yahoo.com", "harian", "kurs"),
+    "Brent (Trading Economics)": ("Brent CFD, harga terbaru saat pengambilan", "USD/bbl", "tradingeconomics.com", "harian", "energi"),
+    "Bunker Singapura VLSFO": ("Bahan bakar kapal VLSFO di Singapura", "USD/mt", "shipandbunker.com", "hari kerja", "bunker"),
+    "Bunker Singapura MGO": ("Bahan bakar kapal MGO di Singapura", "USD/mt", "shipandbunker.com", "hari kerja", "bunker"),
+    "Bunker Singapura HSFO (IFO380)": ("Bahan bakar kapal HSFO IFO380 di Singapura", "USD/mt", "shipandbunker.com", "hari kerja", "bunker"),
+    "Bitumen SHFE (kontrak utama)": ("Bitumen (aspal) Shanghai Futures Exchange, kontrak dengan open interest terbesar", "CNY/ton", "shfe.cn", "hari kerja", "aspal"),
+    "Dexlite Jawa Tengah": ("Harga resmi BBM Dexlite per liter di Jawa Tengah (Pertamina Patra Niaga)", "IDR/liter", "mypertamina.id", "harian (berubah tiap penyesuaian)", "bbm"),
+    "Dexlite Jawa Barat": ("Harga resmi BBM Dexlite per liter di Jawa Barat (Pertamina Patra Niaga)", "IDR/liter", "mypertamina.id", "harian (berubah tiap penyesuaian)", "bbm"),
+    "Inflasi Indonesia (tahunan)": ("Inflasi harga konsumen Indonesia", "%", "worldbank.org", "tahunan", "makro"),
+    "Pertumbuhan PDB Indonesia (tahunan)": ("Pertumbuhan PDB riil Indonesia", "%", "worldbank.org", "tahunan", "makro"),
+}
+
+
+def dokumen_harga(cur, rows_harga):
+    """Ringkasan teks per tanggal ('Harga 6 Nov 2026: Brent 98.3 USD/bbl; ...') untuk dicari chatbot. Tanpa LLM: murni dari angka."""
+    per = {}
+    for tgl, seri, nilai, sat, _ in rows_harga:
+        per.setdefault(tgl, []).append((seri, nilai, sat))
+    docs = []
+    for tgl, isi in per.items():
+        if tgl.month == 12 and tgl.day == 31 and all(x[2] == "%" for x in isi):
+            continue   # indikator tahunan tidak dibuat dokumen harian
+        teks = "; ".join(f"{a}: {n:g} {u}" for a, n, u in sorted(isi))
+        docs.append((f"harga:{tgl}", "harga", tgl, f"Harga pasar {tgl:%d %b %Y}", teks, "Harga & pasar", "ringkasan otomatis", None, "{}"))
+    return docs
+
+
+def dokumen_berita(rows_berita):
+    docs = []
+    for tgl, judul, sumber, tautan, topik in rows_berita:
+        docs.append((f"berita:{tautan}", "berita", tgl.date(), judul, f"{judul}. Sumber: {sumber or 'tidak diketahui'}.", topik, sumber, tautan, "{}"))
+    return docs
+
+
+def tulis_dokumen(cur, docs):
+    if docs:
+        cur.executemany(f"INSERT INTO {SKEMA}.dokumen (kunci, jenis, tanggal, judul, isi, topik, sumber, tautan, meta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                        f"ON CONFLICT (kunci) DO UPDATE SET isi = EXCLUDED.isi, judul = EXCLUDED.judul, topik = EXCLUDED.topik", docs)
+
+
+def tulis(cur, jenis, rows):
+    if jenis == "harga":
+        cur.executemany(f"INSERT INTO {SKEMA}.harga (tanggal, seri, nilai, satuan, sumber) VALUES (%s,%s,%s,%s,%s) "
+                        f"ON CONFLICT (tanggal, seri) DO UPDATE SET nilai = EXCLUDED.nilai, satuan = EXCLUDED.satuan, sumber = EXCLUDED.sumber, diambil = now()", rows)
+    else:
+        cur.executemany(f"INSERT INTO {SKEMA}.berita (tgl, judul, sumber, tautan, topik) VALUES (%s,%s,%s,%s,%s) "
+                        f"ON CONFLICT (tautan) DO NOTHING", rows)
+
+
+def jalankan(dsn=None, uji=False, cetak=print):
+    """Ambil semua sumber; tulis ke database (kecuali uji). Mengembalikan daftar (nama, ok, baris, pesan)."""
+    hasil, paket, arsip = [], [], []
+    for nama, fn, jenis in SUMBER:
+        try:
+            rows = fn()
+            hasil.append((nama, True, len(rows), "ok"))
+            paket.append((jenis, rows))
+            arsip.append((nama, jenis, rows))
+            cetak(f"[ok]    {nama}: {len(rows)} baris")
+        except Exception as e:   # noqa: BLE001
+            hasil.append((nama, False, 0, f"{type(e).__name__}: {e}"[:300]))
+            cetak(f"[GAGAL] {nama}: {type(e).__name__}: {e}")
+    if uji:
+        return hasil
+    import psycopg2
+    con = psycopg2.connect(dsn, connect_timeout=20)
+    try:
+        cur = con.cursor()
+        try:   # tabel biasanya sudah dibuat admin (buat_akun_pasar.sql); akun terbatas boleh gagal di sini
+            cur.execute(DDL)
+            con.commit()
+        except Exception:   # noqa: BLE001
+            con.rollback()
+            cur = con.cursor()
+        for jenis, rows in paket:
+            tulis(cur, jenis, rows)
+            if jenis == "harga":
+                tulis_dokumen(cur, dokumen_harga(cur, rows))
+            else:
+                tulis_dokumen(cur, dokumen_berita(rows))
+        cur.executemany(f"INSERT INTO {SKEMA}.seri (seri, deskripsi, satuan, sumber, frekuensi, kelompok) VALUES (%s,%s,%s,%s,%s,%s) "
+                        f"ON CONFLICT (seri) DO UPDATE SET deskripsi = EXCLUDED.deskripsi", [(k,) + v for k, v in KATALOG.items()])
+        for nama_, jenis_, rows_ in arsip:
+            isi_ = json.dumps(rows_, default=str, ensure_ascii=False)[:500000]
+            cur.execute(f"INSERT INTO {SKEMA}.mentah (tanggal, sumber, jenis, isi, hash) VALUES (%s,%s,%s,%s,%s) "
+                        f"ON CONFLICT (tanggal, sumber) DO UPDATE SET isi = EXCLUDED.isi, hash = EXCLUDED.hash, diambil = now()",
+                        (date.today(), nama_, jenis_, isi_, hashlib.md5(isi_.encode()).hexdigest()))
+        cur.executemany(f"INSERT INTO {SKEMA}.status (sumber, ok, baris, pesan) VALUES (%s,%s,%s,%s)", hasil)
+        cur.execute(f"DELETE FROM {SKEMA}.status WHERE waktu < now() - interval '60 days'")
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+    return hasil
+
+
+if __name__ == "__main__":
+    uji_ = "--uji" in sys.argv
+    dsn_ = os.environ.get("DATABASE_URL") or os.environ.get("PASAR_DATABASE_URL")
+    if not uji_ and not dsn_:
+        sys.exit("DATABASE_URL belum diisi.")
+    h = jalankan(dsn_, uji=uji_)
+    gagal = [x for x in h if not x[1]]
+    # sebagian sumber gagal tetap dianggap berhasil selama ada yang masuk; semua gagal = error supaya terlihat di GitHub
+    if len(gagal) == len(h):
+        sys.exit("semua sumber gagal")
