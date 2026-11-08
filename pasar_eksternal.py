@@ -35,8 +35,11 @@ TOPIK_BERITA = {
 }
 
 
-def ambil(url, tunggu=30):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*", "Accept-Language": "en,id;q=0.8"})
+def ambil(url, tunggu=30, referer=None):
+    h = {"User-Agent": UA, "Accept": "*/*", "Accept-Language": "en,id;q=0.8"}
+    if referer:
+        h["Referer"] = referer
+    req = urllib.request.Request(url, headers=h)
     with urllib.request.urlopen(req, timeout=tunggu) as r:
         data = r.read()
         enc = r.headers.get_content_charset() or "utf-8"
@@ -134,7 +137,28 @@ def sumber_shipandbunker(html=None, acuan=None):
     peta = {"vlsfo": "Bunker Singapura VLSFO", "ifo380": "Bunker Singapura HSFO (IFO380)", "hsfo": "Bunker Singapura HSFO (IFO380)",
             "mgo": "Bunker Singapura MGO"}
     out = []
-    for t in p.hasil:
+    kol = {"vlsfo": "Bunker Singapura VLSFO", "hsfo": "Bunker Singapura HSFO (IFO380)", "ifo380": "Bunker Singapura HSFO (IFO380)",
+           "mgo": "Bunker Singapura MGO"}
+    for t in p.hasil:   # format baru: satu tabel gabungan, kolom = jenis bahan bakar
+        kepala = next((b for b in t["baris"] if any(c.strip().lower() == "vlsfo" for c in b)), None)
+        if kepala is None:
+            continue
+        idx = {i: kol[c.strip().lower()] for i, c in enumerate(kepala) if c.strip().lower() in kol}
+        for b in t["baris"]:
+            if b is kepala or not b:
+                continue
+            tgl = tanggal_dari_label(b[0], acuan)
+            if not tgl:
+                continue
+            for i, nama in idx.items():
+                if i < len(b):
+                    m = re.search(r"\d[\d,]*\.\d+|\d{3,}", b[i])
+                    nilai = angka(m.group(0)) if m else None
+                    if nilai is not None:
+                        out.append((tgl, nama, nilai, "USD/mt", "shipandbunker.com"))
+    if out:
+        return out
+    for t in p.hasil:   # format lama: satu tabel per bahan bakar
         j = t["judul"].lower()
         nama = next((v for k, v in peta.items() if re.search(r"\b" + k + r"\b", j)), None)
         if nama is None or "lsmgo" in j or "bio" in j or "scrubber" in j:
@@ -192,6 +216,48 @@ def sumber_yahoo(contoh=None):
     return out
 
 
+# ---------------------------------------------------------------- Kurs USD/IDR (ECB lewat frankfurter.dev; riwayat harian, tanpa kunci)
+def sumber_kurs(contoh=None, hari=None):
+    hari = hari or date.today()
+    isi = contoh if contoh else ambil(f"https://api.frankfurter.dev/v1/{hari - timedelta(days=30)}..?base=USD&symbols=IDR")
+    out = [(date.fromisoformat(d), "Kurs USD/IDR", float(v["IDR"]), "IDR per USD", "frankfurter.dev (ECB)")
+           for d, v in json.loads(isi).get("rates", {}).items() if "IDR" in v]
+    if not out:
+        raise ValueError("tidak ada data kurs")
+    return out
+
+
+def sumber_te_komoditas(html_wti=None, html_gas=None, hari=None):
+    """WTI dan gas alam terbaru dari deskripsi halaman Trading Economics (pola sama dengan Brent)."""
+    out, salah = [], []
+    for url, nama, sat, rx, html in (
+            ("https://tradingeconomics.com/commodity/crude-oil", "WTI (Trading Economics)", "USD/bbl", "USD/Bbl", html_wti),
+            ("https://tradingeconomics.com/commodity/natural-gas", "Gas alam (Trading Economics)", "USD/MMBtu", "USD/MMBtu", html_gas)):
+        try:
+            h = html if html is not None else ambil(url)
+            teks = unescape(h) + " " + unescape(re.sub(r"<[^>]+>", " ", h))
+            m = re.search(r"(?:to|at)\s+(\d{1,3}(?:\.\d+)?)\s*" + rx + r"(?:\s+on\s+([A-Z][a-z]+ \d{1,2}(?:, \d{4})?))?", teks)
+            if not m:
+                raise ValueError("harga tidak ditemukan")
+            tgl = hari or date.today()
+            if m.group(2):
+                for fmt in ("%B %d, %Y", "%B %d"):
+                    try:
+                        d = datetime.strptime(m.group(2), fmt)
+                        tgl = d.date().replace(year=d.year if fmt.endswith("%Y") else tgl.year)
+                        break
+                    except ValueError:
+                        pass
+            out.append((tgl, nama, float(m.group(1)), sat, "tradingeconomics.com"))
+        except Exception as e:   # noqa: BLE001
+            salah.append(f"{nama}: {type(e).__name__}: {e}")
+    if not out:
+        raise ValueError("; ".join(salah))
+    for x in salah:
+        print("  te:", x, file=sys.stderr)
+    return out
+
+
 # ---------------------------------------------------------------- SHFE (bitumen, penutupan/penyelesaian harian) — format perlu dicek saat pertama jalan
 def sumber_shfe(contoh=None, hari=None):
     """Kontrak bitumen SHFE dengan open interest terbesar (CNY/ton). Data harian: shfe.cn/data/dailydata/kx/kxYYYYMMDD.dat."""
@@ -202,7 +268,7 @@ def sumber_shfe(contoh=None, hari=None):
         if d.weekday() < 5:
             n += 1
             try:
-                isi = contoh[d] if contoh is not None else ambil(f"https://www.shfe.cn/data/dailydata/kx/kx{d:%Y%m%d}.dat")
+                isi = contoh[d] if contoh is not None else ambil(f"https://www.shfe.cn/data/tradedata/future/dailydata/kx{d:%Y%m%d}.dat", referer="https://www.shfe.cn/")
                 data = json.loads(isi).get("o_curinstrument", [])
                 bu = [x for x in data if str(x.get("PRODUCTID", "")).strip().lower() in ("bu_f", "bu")]
                 bu = [x for x in bu if angka(x.get("CLOSEPRICE")) or angka(x.get("SETTLEMENTPRICE"))]
@@ -307,7 +373,8 @@ CREATE INDEX IF NOT EXISTS pasar_dokumen_cari ON {SKEMA}.dokumen USING gin (cari
 """
 
 SUMBER = [
-    ("Yahoo Finance (Brent, WTI, kurs USD/IDR)", sumber_yahoo, "harga"),
+    ("Kurs USD/IDR (ECB/frankfurter)", sumber_kurs, "harga"),
+    ("Trading Economics (WTI, gas alam)", sumber_te_komoditas, "harga"),
     ("Trading Economics (Brent)", sumber_tradingeconomics, "harga"),
     ("Ship & Bunker (bunker Singapura)", sumber_shipandbunker, "harga"),
     ("SHFE (bitumen China)", sumber_shfe, "harga"),
@@ -321,7 +388,9 @@ KATALOG = {
     "Brent (futures)": ("Minyak mentah Brent, kontrak berjangka terdekat", "USD/bbl", "finance.yahoo.com", "harian", "energi"),
     "WTI (futures)": ("Minyak mentah WTI, kontrak berjangka terdekat", "USD/bbl", "finance.yahoo.com", "harian", "energi"),
     "Gas alam (futures)": ("Gas alam Henry Hub", "USD/MMBtu", "finance.yahoo.com", "harian", "energi"),
-    "Kurs USD/IDR": ("Nilai tukar rupiah per 1 dolar AS", "IDR per USD", "finance.yahoo.com", "harian", "kurs"),
+    "Kurs USD/IDR": ("Nilai tukar rupiah per 1 dolar AS (kurs referensi ECB)", "IDR per USD", "frankfurter.dev", "hari kerja", "kurs"),
+    "WTI (Trading Economics)": ("Minyak mentah WTI, harga terbaru saat pengambilan", "USD/bbl", "tradingeconomics.com", "harian", "energi"),
+    "Gas alam (Trading Economics)": ("Gas alam Henry Hub, harga terbaru saat pengambilan", "USD/MMBtu", "tradingeconomics.com", "harian", "energi"),
     "Brent (Trading Economics)": ("Brent CFD, harga terbaru saat pengambilan", "USD/bbl", "tradingeconomics.com", "harian", "energi"),
     "Bunker Singapura VLSFO": ("Bahan bakar kapal VLSFO di Singapura", "USD/mt", "shipandbunker.com", "hari kerja", "bunker"),
     "Bunker Singapura MGO": ("Bahan bakar kapal MGO di Singapura", "USD/mt", "shipandbunker.com", "hari kerja", "bunker"),
