@@ -96,6 +96,12 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
     qty = {}
     for m in mhn:
         qty[(_s(m.get("no_spb")), _s(m.get("no_kwt")))] = qty.get((_s(m.get("no_spb")), _s(m.get("no_kwt"))), 0.0) + _n(m.get("qty_keu"))
+    ref = {}   # nomor PO = ref_no pada permohonan kwitansi
+    for m in mhn:
+        r_ = _s(m.get("ref_no"))
+        if r_:
+            ref.setdefault((_s(m.get("no_spb")), _s(m.get("no_kwt"))), r_)
+            ref.setdefault(_s(m.get("no_spb")), r_)
     per_kwt = {}
     for (no_do, nk), q in qty.items():
         per_kwt.setdefault(nk, {})[no_do] = q
@@ -112,9 +118,7 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
     for s in siklus:
         no = s["no_do"]
         inf = info_sj.get(no, {})
-        po = ""
-        if label_po:
-            po = label_po(s.get("id_po_dok"))
+        po = ref.get(no) or (label_po(s.get("id_po_dok")) if label_po else "")
         dasar = {"po": po, "no_do": no, "tgl_do": _tgl(s.get("tgl_do")), "kg": s.get("kg") or s.get("kg_tagih") or 0.0,
                  "jenis": _s(inf.get("jenis")), "no_cek": _s(inf.get("no_cek")), "tgl_cek": _tgl(inf.get("tgl_cek")),
                  "nilai_cek": _n(inf.get("nilai_cek")), "paket": _s(inf.get("paket"))}
@@ -140,7 +144,7 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
             jt = tk + timedelta(days=top) if tk else None
             lewat = piutang > 1000 and umur is not None and umur >= top
             habis = dasar["tgl_cek"] + timedelta(days=cek_hari) if dasar["tgl_cek"] else None
-            hasil.append({**dasar, "no_kwt": nk, "tgl_kwt": tk, "nilai_kwt": nilai_sj, "tgl_bayar": tb, "bayar": bayar_sj,
+            hasil.append({**dasar, "po": ref.get((no, nk)) or dasar["po"], "no_kwt": nk, "tgl_kwt": tk, "nilai_kwt": nilai_sj, "tgl_bayar": tb, "bayar": bayar_sj,
                           "piutang": piutang, "umur": umur, "jatuh_tempo": jt,
                           "piutang_jt": piutang if lewat else 0.0,
                           "sisa_cek": (habis - hari_ini).days if habis and piutang > 1000 else None, "habis_cek": habis,
