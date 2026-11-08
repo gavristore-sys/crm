@@ -4727,13 +4727,13 @@ if tab_beranda is not None:
                             _g_b["tgl"] = pd.to_datetime(_g_b["bulan"] + "-01")
                             _grf_b = (alt.Chart(_g_b).mark_line(point=True, color="#c0392b")
                                       .encode(x=alt.X("tgl:T", title=None, axis=alt.Axis(format="%b %Y", labelAngle=-45)),
-                                              y=alt.Y("harga_ton:Q", title="Rp per ton", scale=alt.Scale(zero=False)),
-                                              tooltip=[alt.Tooltip("tgl:T", title="Bulan", format="%B %Y"), alt.Tooltip("harga_ton:Q", title="Harga rata-rata (Rp/ton)", format=",.0f"),
+                                              y=alt.Y("harga_ton:Q", title="Rp per ton (termasuk PPN)", scale=alt.Scale(zero=False)),
+                                              tooltip=[alt.Tooltip("tgl:T", title="Bulan", format="%B %Y"), alt.Tooltip("harga_ton:Q", title="Harga rata-rata incl. PPN (Rp/ton)", format=",.0f"),
                                                        alt.Tooltip("ton:Q", title="Volume (ton)", format=",.0f")])
                                       .properties(height=260))
                             st.altair_chart(_grf_b, width="stretch")
                             _ak_b = _g_b.iloc[-1]
-                            _ket_b = f"Bulan terakhir ({_ak_b['tgl']:%m-%Y}): Rp {_ak_b['harga_ton']:,.0f} per ton".replace(",", ".")
+                            _ket_b = f"Bulan terakhir ({_ak_b['tgl']:%m-%Y}): Rp {_ak_b['harga_ton']:,.0f} per ton (termasuk PPN)".replace(",", ".")
                             if len(_g_b) > 1:
                                 _sb_b = _g_b.iloc[-2]["harga_ton"]
                                 _ket_b += f", {(_ak_b['harga_ton'] / _sb_b - 1) * 100:+.1f}% dibanding bulan sebelumnya".replace(".", ",")
