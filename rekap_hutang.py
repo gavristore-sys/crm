@@ -271,10 +271,10 @@ def baca_excel(data):
         itk, itop = ix(lambda v: v == "tk"), ix(lambda v: v == "top")
         if isj is None:
             continue
-        top = None
+        top = 0   # sheet tanpa TOP = tunai
         if itop is not None:
             tv = ws.cell(row=3, column=itop + 1).value
-            top = int(tv) if isinstance(tv, (int, float)) and tv > 0 else None
+            top = int(tv) if isinstance(tv, (int, float)) and tv > 0 else 0
         rows = []
         for r in ws.iter_rows(min_row=3, values_only=True):
             def g(i):
@@ -332,11 +332,13 @@ def impor_excel_ui(st, pd, siklus, kunci_nama, ws_c, ws_s, cfg_c, info_sj, pengg
             cocok = [r for r in sh["rows"] if r["sj"] in sj_cus]
             ringkas_t.append({"Sheet": sh["nama"], "Customer di sistem": nama_cus.get(kc, "(tidak ditemukan)"),
                               "TOP": sh["top"], "SJ berisi data": len(sh["rows"]), "SJ cocok dengan sistem": len(cocok)})
-            if kc and sh["top"] and not _n(cfg_c.get(kc, {}).get("top_hari")):
+            if kc and not str(cfg_c.get(kc, {}).get("top_hari", "")).strip():
                 top_baru[kc] = sh["top"]
             for r in cocok:
                 if r["sj"] in sj_baru:
                     continue
+                if not r["jenis"] and not sh["top"]:
+                    r = {**r, "jenis": "Tunai"}
                 lama = info_sj.get(r["sj"], {})
                 isi = {k: r[k] for k in ("jenis", "no_cek", "tgl_cek", "nilai_cek", "paket") if r[k] != "" and not _s(lama.get(k))}
                 if isi:
@@ -374,13 +376,14 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     kunci = st.selectbox("Customer", sorted(cus, key=lambda k: cus[k]), format_func=lambda k: cus[k], key="rh_cus")
     nama = cus[kunci]
     cfg = cfg_c.get(kunci, {})
-    top = int(_n(cfg.get("top_hari")) or TOP_BAWAAN)
+    top_txt = str(cfg.get("top_hari", "")).strip()   # kosong = bawaan; 0 = tunai
+    top = int(_n(top_txt)) if top_txt != "" else TOP_BAWAAN
     cek_hari = int(_n(cfg.get("cek_hari")) or CEK_BAWAAN)
     plafon = plafon_dari(kunci) or 0.0   # plafon = data limit di tabel pelanggan
 
     with st.expander(f"Pengaturan {nama}: TOP {top} hari · batas cek {cek_hari} hari · plafon {plafon:,.0f} (dari data pelanggan)".replace(",", ".")):
         a, b = st.columns(2)
-        n_top = a.number_input("TOP (hari, dihitung dari tanggal kwitansi)", 0, 365, top, key=f"rh_top_{kunci}",
+        n_top = a.number_input("TOP (hari, dari tanggal kwitansi; 0 = tunai)", 0, 365, top, key=f"rh_top_{kunci}",
                                disabled=not bisa_edit)
         n_cek = b.number_input("Batas berlaku cek (hari)", 0, 365, cek_hari, key=f"rh_cek_{kunci}", disabled=not bisa_edit)
         if bisa_edit and st.button("Simpan pengaturan", key=f"rh_simpan_c_{kunci}"):
