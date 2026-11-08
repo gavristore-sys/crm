@@ -5167,6 +5167,10 @@ if tab_dokumen is not None:
                     st.warning(f"Google Drive belum siap: {drive_pesan} Ikuti langkah di PANDUAN_DRIVE.md, lalu Reboot aplikasi.")
                 else:
                     n_d = st.session_state.get("n_dok", 0)
+                    if _rahasia("anthropic_api_key"):
+                        st.radio("Model pembaca dokumen", ["Sonnet (lebih akurat)", "Haiku (lebih hemat)"], horizontal=True, key="dok_model",
+                                 help="Haiku jauh lebih murah per dokumen, tetapi lebih mudah keliru membaca angka atau nomor pada dokumen yang buram. "
+                                      "Selalu periksa isian sebelum disimpan.")
                     berkas_list = st.file_uploader(
                         f"Pilih file dokumen (PDF, JPG, atau PNG; maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file). "
                         f"Beberapa file sekaligus (maks. {MAKS_BERKAS_BUKTI}) hanya untuk Bukti Pembayaran.",
@@ -5184,6 +5188,9 @@ if tab_dokumen is not None:
                         banyak = len(files) > 1
                         tok = sha256_hex("".join(sorted(shas)).encode())[:10]
                         mode_baca, ai, model_ai = siapkan_ai()
+                        if str(st.session_state.get("dok_model", "")).startswith("Haiku"):
+                            model_ai = "claude-haiku-5-5"
+                            tok += "h"   # hasil baca disimpan terpisah per model
                         if banyak:
                             st.caption(f"{len(files)} file digabung menjadi satu Bukti Pembayaran: tanggal diambil dari yang "
                                        "terlama, nilai dan biaya admin dijumlahkan, data yang berbeda-beda dirinci di keterangan.")
@@ -5310,6 +5317,8 @@ if tab_dokumen is not None:
                                     st.error(g)
                             elif files_b:
                                 tok_b = sha256_hex("".join(sorted(shas_b)).encode())[:10]
+                                if model_ai == "claude-haiku-5-5":
+                                    tok_b += "h"
                                 hasil_b, cache_b = ambil_hasil(files_b, tok_b, BUKTI, ai, model_ai, mode_baca, nama_opsi,
                                                                f"Membaca {len(files_b)} bukti pembayaran...")
                                 tampil_status_baca(hasil_b)
