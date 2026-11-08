@@ -6,6 +6,13 @@ import json
 import shutil
 from datetime import date, timedelta
 
+
+def _sorot_gt(r):
+    """Gaya baris GRAND TOTAL pada tabel: latar kuning dan huruf tebal."""
+    gt = any(str(v).strip().upper() == "GRAND TOTAL" for v in r.values)
+    return ["background-color:#fde68a;color:#111827;font-weight:bold" if gt else ""] * len(r)
+
+
 import pandas as pd
 import altair as alt
 import streamlit as st
@@ -3329,7 +3336,7 @@ if tab_sj is not None:
                             tampil_u.insert(0, "no", [str(i_ + 1) for i_ in range(len(tu))] + [""])
                             rp_cfg = lambda judul: st.column_config.NumberColumn(judul, format="Rp %d")
                             selp = st.dataframe(
-                                tampil_u, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="pi_tbl",
+                                tampil_u.style.apply(_sorot_gt, axis=1), hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="pi_tbl",
                                 column_config={"no": st.column_config.TextColumn("No", width="small"), "customer": "Customer", "limit": rp_cfg("Limit kredit"), "awal": rp_cfg("Saldo awal"),
                                                "dibuka": rp_cfg("Kwitansi dibuka"), "pembayaran": rp_cfg("Pembayaran"), "adm": rp_cfg("Adm biaya"),
                                                "total_bayar": rp_cfg("Total bayar"), "total": rp_cfg("Saldo akhir"),
@@ -3373,7 +3380,7 @@ if tab_sj is not None:
                                 tot_d[lab_] = sum(x_[lab_] for x_ in baris_d if x_.get("No. kwitansi") != "Sub total")
                             td = pd.concat([td, pd.DataFrame([tot_d])], ignore_index=True)
                             st.caption(f"{len(detail)} kwitansi · {len(grup)} customer")
-                        st.dataframe(td, hide_index=True, width="stretch",
+                        st.dataframe(td.style.apply(_sorot_gt, axis=1), hide_index=True, width="stretch",
                                      column_config={c_: st.column_config.NumberColumn(format="Rp %d")
                                                     for c_ in ["Nilai", "Terbayar", *nm_ang, *bk_cols]})
                         st.download_button("Unduh CSV " + ("detail" if mode_pi == "Detail" else "rincian"), td.to_csv(index=False).encode("utf-8-sig"),
