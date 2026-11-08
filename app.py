@@ -9,8 +9,14 @@ from datetime import date, timedelta
 
 def _sorot_gt(r):
     """Gaya baris GRAND TOTAL pada tabel: latar kuning dan huruf tebal."""
-    gt = any(str(v).strip().upper() == "GRAND TOTAL" for v in r.values)
-    return ["background-color:#fde68a;color:#111827;font-weight:bold" if gt else ""] * len(r)
+    v_ = [str(v).strip().upper() for v in r.values]
+    if "GRAND TOTAL" in v_:
+        gaya = "background-color:#fde68a;color:#111827;font-weight:bold"
+    elif "SUB TOTAL" in v_:
+        gaya = "background-color:#dbeafe;color:#111827;font-weight:bold"
+    else:
+        gaya = ""
+    return [gaya] * len(r)
 
 
 import pandas as pd
@@ -1097,7 +1103,7 @@ else:  # marketing hanya melihat customer miliknya
     df = df_semua[df_semua["marketing"].str.strip().str.lower() == mk_saya]
 cust = ringkas_customer(df)
 grup = ringkas_grup(cust)
-PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="Rp %d")}
+PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="localized")}
 
 @st.cache_data(ttl=300, show_spinner=False)
 def rekap_penjualan_data(unit, admin, kunci_boleh):
@@ -2768,7 +2774,7 @@ if tab2 is not None:
         g = grup[grup["nama_grup"].str.contains(cg, case=False, regex=False)] if cg else grup
         st.dataframe(g, hide_index=True, width="stretch",
                      column_config={"total_plafon": st.column_config.NumberColumn(
-                         "Total plafon", format="Rp %d")})
+                         "Total plafon", format="localized")})
         if len(g):
             nama = g.set_index("kd_group")["nama_grup"]
             pilih = st.selectbox("Lihat anggota grup", g["kd_group"],
@@ -3105,7 +3111,7 @@ if tab2 is not None:
                               .sort_values("total_plafon", ascending=False))
                 st.dataframe(ringkas, hide_index=True, width="stretch",
                              column_config={"total_plafon": st.column_config.NumberColumn(
-                                 "Total plafon", format="Rp %d")})
+                                 "Total plafon", format="localized")})
 
 if tab_sj is not None:
     with tab_sj:
@@ -3192,8 +3198,8 @@ if tab_sj is not None:
                             tabel, hide_index=True, width="stretch", key=f"sj_ed_{n_e}", num_rows="fixed",
                             disabled=[c for c in tabel.columns if c != "PO"] if bisa_edit else True,
                             column_config={"PO": st.column_config.SelectboxColumn("Tautkan ke PO", options=list(peta_label), width="large"),
-                                           "Kg": st.column_config.NumberColumn(format="%d"),
-                                           "Harga": st.column_config.NumberColumn(format="%d")})
+                                           "Kg": st.column_config.NumberColumn(format="localized"),
+                                           "Harga": st.column_config.NumberColumn(format="localized")})
                         pilih_sj = {r["No. SJ"]: peta_label[r["PO"]] for _, r in edit.iterrows() if r["PO"] in peta_label}
                         if bisa_edit:
                             if st.button(f"Simpan {len(pilih_sj)} tautan", type="primary", disabled=not pilih_sj):
@@ -3252,9 +3258,9 @@ if tab_sj is not None:
                         tsk = tsk.sort_values("Hari", ascending=False, na_position="last")
                         st.caption(f"{len(tsk)} surat jalan · ⚠ = tertahan lebih dari {batas} hari di tahap yang sedang ditunggu")
                         st.dataframe(tsk, hide_index=True, width="stretch",
-                                     column_config={"Kg": st.column_config.NumberColumn(format="%d"),
-                                                    "Nilai kwitansi": st.column_config.NumberColumn(format="Rp %d"),
-                                                    "Terbayar": st.column_config.NumberColumn(format="Rp %d")})
+                                     column_config={"Kg": st.column_config.NumberColumn(format="localized"),
+                                                    "Nilai kwitansi": st.column_config.NumberColumn(format="localized"),
+                                                    "Terbayar": st.column_config.NumberColumn(format="localized")})
                         st.download_button("Unduh CSV", tsk.to_csv(index=False).encode("utf-8-sig"), "siklus_penagihan.csv", "text/csv")
 
             elif tampil == "Rekap Hutang":
@@ -3334,7 +3340,7 @@ if tab_sj is not None:
                             kol_u = ["customer", "limit", "awal", "dibuka", "pembayaran", "adm", "total_bayar", "total", *bk_cols, "kwitansi", "terlama", "lewat_tempo"]
                             tampil_u = pd.concat([tu[kol_u], pd.DataFrame([tot_baris])[kol_u]], ignore_index=True)
                             tampil_u.insert(0, "no", [str(i_ + 1) for i_ in range(len(tu))] + [""])
-                            rp_cfg = lambda judul: st.column_config.NumberColumn(judul, format="Rp %d")
+                            rp_cfg = lambda judul: st.column_config.NumberColumn(judul, format="localized")
                             selp = st.dataframe(
                                 tampil_u.style.apply(_sorot_gt, axis=1), hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="pi_tbl",
                                 column_config={"no": st.column_config.TextColumn("No", width="small"), "customer": "Customer", "limit": rp_cfg("Limit kredit"), "awal": rp_cfg("Saldo awal"),
@@ -3381,7 +3387,7 @@ if tab_sj is not None:
                             td = pd.concat([td, pd.DataFrame([tot_d])], ignore_index=True)
                             st.caption(f"{len(detail)} kwitansi · {len(grup)} customer")
                         st.dataframe(td.style.apply(_sorot_gt, axis=1), hide_index=True, width="stretch",
-                                     column_config={c_: st.column_config.NumberColumn(format="Rp %d")
+                                     column_config={c_: st.column_config.NumberColumn(format="localized")
                                                     for c_ in ["Nilai", "Terbayar", *nm_ang, *bk_cols]})
                         st.download_button("Unduh CSV " + ("detail" if mode_pi == "Detail" else "rincian"), td.to_csv(index=False).encode("utf-8-sig"),
                                            "piutang.csv", "text/csv")
@@ -3397,7 +3403,7 @@ if tab_sj is not None:
                             st.info("Tidak ada uang muka untuk status ini.")
                         else:
                             st.dataframe(tum, hide_index=True, width="stretch",
-                                         column_config={c_: st.column_config.NumberColumn(format="Rp %d") for c_ in ("Nilai", "Direalisasi", "Sisa")})
+                                         column_config={c_: st.column_config.NumberColumn(format="localized") for c_ in ("Nilai", "Direalisasi", "Sisa")})
 
             elif tampil == "Rencana vs realisasi":
                 if not _rahasia("drive_folder_rencana"):
@@ -3535,7 +3541,7 @@ if tab_sj is not None:
                                                             for k_, h_ in real_tunai_r.items() if sum(h_.values()) > 0]
                                                            ).sort_values("Pembelian tunai", ascending=False)
                                         st.dataframe(tn_, hide_index=True, width="stretch",
-                                                     column_config={"Pembelian tunai": st.column_config.NumberColumn(format="Rp %d")})
+                                                     column_config={"Pembelian tunai": st.column_config.NumberColumn(format="localized")})
                                     st.caption("Pembelian tunai = pembayaran yang tanggal bayarnya paling lama 1 hari setelah tanggal kwitansi. "
                                                "Tidak dihitung ke realisasi cash in terhadap rencana, jadi cicilan piutang customer yang juga membeli tunai tidak tercampur.")
                                 if tanpa_rl:
@@ -3573,16 +3579,16 @@ if tab_sj is not None:
                         st.info("Tidak ada bukti untuk status ini.")
                     else:
                         st.dataframe(tb, hide_index=True, width="stretch",
-                                     column_config={"Nilai bukti": st.column_config.NumberColumn(format="Rp %d"),
-                                                    "Total dibukukan": st.column_config.NumberColumn(format="Rp %d"),
-                                                    "Selisih": st.column_config.NumberColumn(format="Rp %d")})
+                                     column_config={"Nilai bukti": st.column_config.NumberColumn(format="localized"),
+                                                    "Total dibukukan": st.column_config.NumberColumn(format="localized"),
+                                                    "Selisih": st.column_config.NumberColumn(format="localized")})
                     if tanpa_bk:
                         with st.expander(f"Pembayaran masuk di sistem internal tanpa bukti yang cocok ({len(tanpa_bk)})"):
                             st.caption("Total pembayaran per customer per tanggal uang masuk yang belum cocok dengan bukti mana pun di menu Dokumen.")
                             st.dataframe(pd.DataFrame([{"Customer": g_["customer"], "Tgl uang masuk": g_["tgl_rk"],
                                                         "Total": g_["total_byr"], "Kwitansi": g_["kwitansi"]} for g_ in tanpa_bk]),
                                          hide_index=True, width="stretch",
-                                         column_config={"Total": st.column_config.NumberColumn(format="Rp %d")})
+                                         column_config={"Total": st.column_config.NumberColumn(format="localized")})
 
             elif tampil == "Per PO":
                 if not pos:
@@ -3614,9 +3620,9 @@ if tab_sj is not None:
                                        "rit": "Rit", "status": "Status",
                                        "kg_tagih": st.column_config.NumberColumn("Ditagih (kg)", format="%d"),
                                        "belum_tagih": st.column_config.NumberColumn("Belum ditagih (kg)", format="%d"),
-                                       "nilai_kwt": st.column_config.NumberColumn("Nilai kwitansi", format="Rp %d"),
-                                       "terbayar": st.column_config.NumberColumn("Terbayar", format="Rp %d"),
-                                       "sisa_tagih": st.column_config.NumberColumn("Sisa tagihan", format="Rp %d")})
+                                       "nilai_kwt": st.column_config.NumberColumn("Nilai kwitansi", format="localized"),
+                                       "terbayar": st.column_config.NumberColumn("Terbayar", format="localized"),
+                                       "sisa_tagih": st.column_config.NumberColumn("Sisa tagihan", format="localized")})
                     st.caption("Ditagih, kwitansi, dan terbayar dihitung dari surat jalan yang sudah ditautkan ke PO ini, "
                                "lewat permohonan kwitansi, kwitansi, dan pembayaran yang diimpor.")
                     if sel.selection.rows:
@@ -3740,7 +3746,7 @@ if tab_sj is not None:
                     tot_row = {"Customer": "TOTAL", **{c_: tb_pj[c_].sum() for c_ in tb_pj.columns[1:]}}
                     tb_pj = pd.concat([pd.DataFrame([tot_row]), tb_pj], ignore_index=True)
                     fmt_t = st.column_config.NumberColumn(format="%.1f")
-                    fmt_r = st.column_config.NumberColumn(format="Rp %d")
+                    fmt_r = st.column_config.NumberColumn(format="localized")
                     st.dataframe(tb_pj, hide_index=True, width="stretch",
                                  column_config={"Volume tunai (ton)": fmt_t, "Volume kredit (ton)": fmt_t, "Belum dikwitansi (ton)": fmt_t, "Total volume (ton)": fmt_t,
                                                 "Penjualan tunai": fmt_r, "Penjualan kredit": fmt_r, "Total penjualan": fmt_r})
@@ -3838,9 +3844,9 @@ if tab_sj is not None:
                                                     komisi=("fee_sales", "sum")).reset_index().sort_values("rit", ascending=False)
                     ken = rk.groupby("n_kenek").agg(rit=("no_do", "count"), kg=("kg", "sum"), komisi=("fee_kenek", "sum")
                                                     ).reset_index().sort_values("rit", ascending=False)
-                    cfg = {"rit": "Rit", "kg": st.column_config.NumberColumn("Kg", format="%d"),
-                           "kas_jalan": st.column_config.NumberColumn("Kas jalan", format="Rp %d"),
-                           "komisi": st.column_config.NumberColumn("Komisi", format="Rp %d")}
+                    cfg = {"rit": "Rit", "kg": st.column_config.NumberColumn("Kg", format="localized"),
+                           "kas_jalan": st.column_config.NumberColumn("Kas jalan", format="localized"),
+                           "komisi": st.column_config.NumberColumn("Komisi", format="localized")}
                     st.markdown("**Supir**")
                     st.dataframe(sup.rename(columns={"n_sales": "Supir"}), hide_index=True, width="stretch", column_config=cfg)
                     st.markdown("**Kenek**")
@@ -4084,7 +4090,7 @@ if tab_surat is not None:
                 produk_awal = pd.DataFrame({"Jenis produk": ["Aspal Curah Pen 60/70"], "Harga per ton (Rp)": [0]})
             produk_s = st.data_editor(produk_awal, num_rows="dynamic",
                                       hide_index=True, width="stretch", key=f"sk_produk_{edit_s['nomor']}" if edit_s else "sk_produk",
-                                      column_config={"Harga per ton (Rp)": st.column_config.NumberColumn(min_value=0, step=1000, format="%d")})
+                                      column_config={"Harga per ton (Rp)": st.column_config.NumberColumn(min_value=0, step=1000, format="localized")})
             h1, h2, h3, h4 = st.columns([2, 1, 2, 2])
             syarat_s = h1.radio("Syarat pembayaran", ["Cash before delivery", "Kredit"], horizontal=True, key="sk_syarat")
             tempo_s = h2.number_input("Tempo (hari)", min_value=1, max_value=365, value=30, step=1, key="sk_tempo",
@@ -4405,7 +4411,7 @@ if tab_kalk is not None:
                         st.error("Harga ini rugi di tingkat laba operasi.")
                     tb_k = pd.DataFrame([{"Kelompok": g_, "Uraian": u_, "Rp per ton": v_, "%": p_ * 100} for g_, u_, v_, p_ in hs_["baris"]])
                     st.dataframe(tb_k, hide_index=True, width="stretch",
-                                 column_config={"Rp per ton": st.column_config.NumberColumn(format="Rp %d"), "%": st.column_config.NumberColumn(format="%.2f%%")})
+                                 column_config={"Rp per ton": st.column_config.NumberColumn(format="localized"), "%": st.column_config.NumberColumn(format="%.2f%%")})
                     if tonase_k:
                         tn_ = tonase_k / 1000
                         st.caption(f"Untuk {tn_:g} ton: penjualan Rp {fm_(hs_['penjualan'] * tn_)} (tanpa PPN), laba kotor Rp {fm_(hs_['laba_kotor'] * tn_)}, "
@@ -4418,10 +4424,10 @@ if tab_kalk is not None:
                                     "% laba operasi": h_["persen_laba_operasi"] * 100,
                                     "Harga impas (include PPN)": klk.harga_minimum(0.0, usd_k, kurs_k, b_, angk_k, Pk, prov_k / 100, bea_k)})
                     st.dataframe(pd.DataFrame(skn), hide_index=True, width="stretch",
-                                 column_config={"Bunga modal kerja": st.column_config.NumberColumn(format="Rp %d"),
-                                                "Laba operasi per ton": st.column_config.NumberColumn(format="Rp %d"),
+                                 column_config={"Bunga modal kerja": st.column_config.NumberColumn(format="localized"),
+                                                "Laba operasi per ton": st.column_config.NumberColumn(format="localized"),
                                                 "% laba operasi": st.column_config.NumberColumn(format="%.2f%%"),
-                                                "Harga impas (include PPN)": st.column_config.NumberColumn(format="Rp %d")})
+                                                "Harga impas (include PPN)": st.column_config.NumberColumn(format="localized")})
                     st.caption("Rumus: penjualan = harga include PPN / (1 + PPN); HPP aspal = USD x kurs; angkutan = ongkos rit / muatan + tambahan; "
                                "bunga modal kerja = HPP aspal x bunga per bulan x lama bayar; laba operasi = penjualan - HPP, angkutan & inklaring - biaya lain-lain - overhead.")
                     with st.expander("Cetak lembar kalkulasi (untuk ditandatangani dan dikirim ke pusat)", expanded=bool(ed)):
@@ -4490,8 +4496,8 @@ if tab_kalk is not None:
                     st.dataframe(pd.DataFrame([{"Tanggal masuk": r_["tgl_masuk"], "USD per ton": r_["usd"], "Kurs": r_["kurs"],
                                                 "Harga rupiah per ton": r_["usd"] * r_["kurs"], "Dipakai": r_.get("dipakai", ""), "Stok cabang": r_["stok_cabang"], "Keterangan": r_["keterangan"]}
                                                for r_ in harga_l]), hide_index=True, width="stretch",
-                                 column_config={"Kurs": st.column_config.NumberColumn(format="%d"),
-                                                "Harga rupiah per ton": st.column_config.NumberColumn(format="Rp %d")})
+                                 column_config={"Kurs": st.column_config.NumberColumn(format="localized"),
+                                                "Harga rupiah per ton": st.column_config.NumberColumn(format="localized")})
                 with tk_biaya:
                     st.markdown("**Biaya per ton**")
                     kalk_ui.panel_biaya_ton(buka_sheet(), klk, muat_sumber_kalk.clear, P, pengguna["peran"] == "admin")
@@ -4505,7 +4511,7 @@ if tab_kalk is not None:
                     if cari_o and not to_.empty:
                         to_ = to_[to_[["Customer", "AMP"]].astype(str).agg(" ".join, axis=1).str.lower().str.contains(cari_o.lower(), regex=False)]
                     st.dataframe(to_, hide_index=True, width="stretch",
-                                 column_config={c_: st.column_config.NumberColumn(format="Rp %d") for c_ in ("15-16 ton", "17-18 ton", "19-20 ton")})
+                                 column_config={c_: st.column_config.NumberColumn(format="localized") for c_ in ("15-16 ton", "17-18 ton", "19-20 ton")})
                 with tk_lain:
                     st.markdown("**Pengaturan lain (disimpan di aplikasi)**")
                     kode_app = [("ppn", "PPN (0,11 = 11%)"), ("rc", "R/C per ton"), ("oc", "O/C per ton"), ("bunga_bulanan", "Bunga modal kerja per bulan (0,0075 = 0,75%)"),
@@ -4552,9 +4558,9 @@ if tab_kalk is not None:
                                        "Laba operasi per ton": i_.get("laba_operasi"), "% laba operasi": klk.angka(r_.get("laba_operasi_persen")),
                                        "Dibuat oleh": r_["dibuat_oleh"], "Diubah": i_.get("diubah_pada", "")})
                     st.dataframe(pd.DataFrame(rows_k), hide_index=True, width="stretch",
-                                 column_config={"Harga include PPN": st.column_config.NumberColumn(format="Rp %d"),
-                                                "Kurs": st.column_config.NumberColumn(format="%d"),
-                                                "Laba operasi per ton": st.column_config.NumberColumn(format="Rp %d"),
+                                 column_config={"Harga include PPN": st.column_config.NumberColumn(format="localized"),
+                                                "Kurs": st.column_config.NumberColumn(format="localized"),
+                                                "Laba operasi per ton": st.column_config.NumberColumn(format="localized"),
                                                 "% laba operasi": st.column_config.NumberColumn(format="%.2f%%")})
                     pilih_r = st.selectbox("Pilih kalkulasi", urut_k, key="kl_riw_pil",
                                            format_func=lambda r_: f"#{r_['id']} - {r_['tanggal']} - {r_['customer']}")
@@ -5359,7 +5365,7 @@ if tab_dokumen is not None:
                     cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], diunggah_oleh=v["diunggah_oleh"])
                 sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
                                      selection_mode="single-row", key="tabel_dokumen",
-                                     column_config={"nilai": st.column_config.NumberColumn("Nilai", format="Rp %d")})
+                                     column_config={"nilai": st.column_config.NumberColumn("Nilai", format="localized")})
                 if sel_d.selection.rows:
                     bd_ = v.iloc[sel_d.selection.rows[0]]
                     st.divider()
