@@ -4709,35 +4709,43 @@ if tab_beranda is not None:
             _n = ("surat jalan", "kwitansi", "pembayaran")
             st.caption("Data terakhir: " + ", ".join(f"{n_} s.d. {t_:%d-%m-%Y}" for n_, t_ in zip(_n, tgl_data_hdr) if t_)
                        + ". Data diimpor dari DBF; bila tanggalnya sudah lama, cek unggahan otomatis di komputer kantor.")
-        if dasar_hdr and "Pelanggan dan Grup" in menu_ok:   # grafik harga jual rata-rata per bulan
+        if dasar_hdr and "Pelanggan dan Grup" in menu_ok:   # grafik harga jual rata-rata per bulan / per tahun
             try:
                 import altair as alt
                 _pj_b = pd.DataFrame([{"bulan": r_["bulan"], "kategori": r_["kategori"], "nilai": r_["nilai"], "kg": r_["kg"]} for r_ in dasar_hdr
                                       if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT)])
                 if len(_pj_b):
-                    with st.expander("📈 Rata-rata harga jual per bulan", expanded=True):
-                        _kat_b = st.radio("Jenis penjualan", ["Semua", "Tunai", "Kredit"], horizontal=True, key="hdr_harga_kat", label_visibility="collapsed")
+                    with st.expander("📈 Rata-rata harga jual", expanded=True):
+                        _c1_b, _c2_b = st.columns(2)
+                        _kat_b = _c1_b.radio("Jenis penjualan", ["Semua", "Tunai", "Kredit"], horizontal=True, key="hdr_harga_kat")
+                        _per_b = _c2_b.radio("Periode", ["Per bulan", "Per tahun"], horizontal=True, key="hdr_harga_per")
+                        _thn_b = _per_b == "Per tahun"
                         if _kat_b != "Semua":
                             _pj_b = _pj_b[_pj_b["kategori"] == (pjl.TUNAI if _kat_b == "Tunai" else pjl.KREDIT)]
-                        _g_b = _pj_b.groupby("bulan", as_index=False).agg(nilai=("nilai", "sum"), kg=("kg", "sum"))
-                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values("bulan").tail(24).copy()
+                        _pj_b["periode"] = _pj_b["bulan"].str[:4] if _thn_b else _pj_b["bulan"]
+                        _g_b = _pj_b.groupby("periode", as_index=False).agg(nilai=("nilai", "sum"), kg=("kg", "sum"))
+                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values("periode").tail(10 if _thn_b else 24).copy()
                         if len(_g_b):
                             _g_b["harga_ton"] = _g_b["nilai"] / _g_b["kg"] * 1000
                             _g_b["ton"] = _g_b["kg"] / 1000
-                            _g_b["tgl"] = pd.to_datetime(_g_b["bulan"] + "-01")
-                            _grf_b = (alt.Chart(_g_b).mark_line(point=True, color="#c0392b")
-                                      .encode(x=alt.X("tgl:T", title=None, axis=alt.Axis(format="%b %Y", labelAngle=-45)),
-                                              y=alt.Y("harga_ton:Q", title="Rp per ton (termasuk PPN)", scale=alt.Scale(zero=False)),
-                                              tooltip=[alt.Tooltip("tgl:T", title="Bulan", format="%B %Y"), alt.Tooltip("harga_ton:Q", title="Harga rata-rata incl. PPN (Rp/ton)", format=",.0f"),
-                                                       alt.Tooltip("ton:Q", title="Volume (ton)", format=",.0f")])
+                            _g_b["tgl"] = pd.to_datetime(_g_b["periode"] + ("-01-01" if _thn_b else "-01"))
+                            _sb_lbl = "Tahun" if _thn_b else "Bulan"
+                            _dasar_b = alt.Chart(_g_b)
+                            _grf_b = (_dasar_b.mark_bar(color="#c0392b", size=36) if _thn_b else _dasar_b.mark_line(point=True, color="#c0392b"))
+                            _grf_b = (_grf_b.encode(x=alt.X("tgl:T", title=None, axis=alt.Axis(format="%Y" if _thn_b else "%b %Y", labelAngle=0 if _thn_b else -45, tickCount="year" if _thn_b else "month")),
+                                                   y=alt.Y("harga_ton:Q", title="Rp per ton (termasuk PPN)", scale=alt.Scale(zero=_thn_b)),
+                                                   tooltip=[alt.Tooltip("tgl:T", title=_sb_lbl, format="%Y" if _thn_b else "%B %Y"), alt.Tooltip("harga_ton:Q", title="Harga rata-rata incl. PPN (Rp/ton)", format=",.0f"),
+                                                            alt.Tooltip("ton:Q", title="Volume (ton)", format=",.0f")])
                                       .properties(height=260))
                             st.altair_chart(_grf_b, width="stretch")
                             _ak_b = _g_b.iloc[-1]
-                            _ket_b = f"Bulan terakhir ({_ak_b['tgl']:%m-%Y}): Rp {_ak_b['harga_ton']:,.0f} per ton (termasuk PPN)".replace(",", ".")
+                            _lbl_b = f"{_ak_b['tgl']:%Y}" if _thn_b else f"{_ak_b['tgl']:%m-%Y}"
+                            _ket_b = f"{_sb_lbl} terakhir ({_lbl_b}): Rp {_ak_b['harga_ton']:,.0f} per ton (termasuk PPN)".replace(",", ".")
                             if len(_g_b) > 1:
                                 _sb_b = _g_b.iloc[-2]["harga_ton"]
-                                _ket_b += f", {(_ak_b['harga_ton'] / _sb_b - 1) * 100:+.1f}% dibanding bulan sebelumnya".replace(".", ",")
-                            st.caption(_ket_b + ". Rata-rata tertimbang: total nilai kwitansi dibagi total kg surat jalan yang sudah berkwitansi pada bulan itu (tanggal DO), 24 bulan terakhir.")
+                                _ket_b += f", {(_ak_b['harga_ton'] / _sb_b - 1) * 100:+.1f}% dibanding {_sb_lbl.lower()} sebelumnya".replace(".", ",")
+                            _tambah_b = " Tahun berjalan baru sampai data terakhir." if _thn_b else ""
+                            st.caption(_ket_b + ". Rata-rata tertimbang: total nilai kwitansi dibagi total kg surat jalan yang sudah berkwitansi pada " + ("tahun" if _thn_b else "bulan") + " itu (tanggal DO)." + _tambah_b)
             except Exception as e_:   # noqa: BLE001  grafik tidak boleh merusak Beranda
                 st.caption(f"Grafik harga jual belum bisa ditampilkan: {type(e_).__name__}")
 
