@@ -596,7 +596,7 @@ def info_sinkron():
         if umur_ > timedelta(hours=4 if kerja_ else 16):
             st.error(teks_ + ". Sudah lebih dari " + str(int(umur_.total_seconds() // 3600)) + " jam tanpa kabar; cek komputer pengunggah.")
         else:
-            st.caption(teks_)
+            st.markdown(f"<div style='font-size:11px;color:#888;line-height:1.2;margin:-6px 0 -6px 0'>{teks_}</div>", unsafe_allow_html=True)
 
 
 def tombol_muat_ulang(kunci):
