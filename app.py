@@ -5168,7 +5168,7 @@ if tab_dokumen is not None:
                 else:
                     n_d = st.session_state.get("n_dok", 0)
                     if _rahasia("anthropic_api_key"):
-                        st.radio("Model pembaca dokumen", ["Sonnet (lebih akurat)", "Haiku (lebih hemat)"], horizontal=True, key="dok_model",
+                        st.radio("Model pembaca dokumen", ["Haiku (lebih hemat)", "Sonnet (lebih akurat)"], horizontal=True, key="dok_model",
                                  help="Haiku jauh lebih murah per dokumen, tetapi lebih mudah keliru membaca angka atau nomor pada dokumen yang buram. "
                                       "Selalu periksa isian sebelum disimpan.")
                     berkas_list = st.file_uploader(
@@ -5188,7 +5188,7 @@ if tab_dokumen is not None:
                         banyak = len(files) > 1
                         tok = sha256_hex("".join(sorted(shas)).encode())[:10]
                         mode_baca, ai, model_ai = siapkan_ai()
-                        if str(st.session_state.get("dok_model", "")).startswith("Haiku"):
+                        if not str(st.session_state.get("dok_model", "Haiku")).startswith("Sonnet"):
                             model_ai = "claude-haiku-5-5"
                             tok += "h"   # hasil baca disimpan terpisah per model
                         if banyak:
