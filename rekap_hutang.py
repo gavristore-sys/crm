@@ -3,6 +3,7 @@ Data otomatis (SJ, kwitansi, pembayaran) dari siklus penagihan; TOP, batas cek, 
 diisi manual dan disimpan di tab 'HutangCustomer' dan 'HutangSJ'. Logika hitung tanpa Streamlit agar mudah diuji."""
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
+import re
 
 import gspread
 from sheets_io import pastikan_kolom
@@ -149,6 +150,46 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
                           "piutang_jt": piutang if lewat else 0.0,
                           "sisa_cek": (habis - hari_ini).days if habis and piutang > 1000 else None, "habis_cek": habis,
                           "status": "Lunas" if piutang <= 1000 else ("Jatuh tempo" if lewat else "Belum jatuh tempo")})
+    # Kwitansi lama yang surat jalannya tidak ada di data SJ (mis. sebelum 2026) tetapi masih ada piutang
+    sudah = {r["no_kwt"] for r in hasil if r["no_kwt"]}
+    kcus = {_s(kw[x_].get("k_cus")) for x_ in sudah if x_ in kw and _s(kw[x_].get("k_cus"))}
+    def _no6(x_):
+        m_ = re.search(r"(\d{6,})", x_)
+        return int(m_.group(1)) if m_ else None
+    lebih = {}   # kelebihan bayar suatu kwitansi dikompensasikan ke kwitansi customer yang sama bernomor berurutan
+    for nk, k in kw.items():
+        if _s(k.get("k_cus")) in kcus and _s(k.get("type_kwt")).upper() != "U":
+            sel = bayar.get(nk, 0.0) - _n(k.get("nil_kwt"))
+            if sel > 1000 and _no6(nk) is not None:
+                for nk2, k2 in sorted(kw.items()):
+                    if sel > 0.5 and _s(k2.get("k_cus")) == _s(k.get("k_cus")) and _no6(nk2) is not None and abs(_no6(nk2) - _no6(nk)) == 1:
+                        sisa2 = _n(k2.get("nil_kwt")) - bayar.get(nk2, 0.0) - lebih.get(nk2, 0.0)
+                        if sisa2 > 0.5:
+                            ambil = min(sel, sisa2)
+                            lebih[nk2] = lebih.get(nk2, 0.0) + ambil
+                            sel -= ambil
+    for nk, k in sorted(kw.items()):
+        if nk in sudah or _s(k.get("k_cus")) not in kcus or _s(k.get("type_kwt")).upper() == "U":
+            continue
+        nilai, tk = _n(k.get("nil_kwt")), _tgl(k.get("tgl_kwt"))
+        piutang = max(nilai - bayar.get(nk, 0.0) - lebih.get(nk, 0.0), 0.0)
+        if not tk or piutang <= 1000:
+            continue
+        peta = per_kwt.get(nk, {})
+        no = sorted(peta)[0] if peta else nk
+        inf = info_sj.get(no, {})
+        tb = tgl_bayar.get(nk)
+        umur = (hari_ini - tk).days
+        lewat = umur >= top
+        habis = _tgl(inf.get("tgl_cek")) + timedelta(days=cek_hari) if _tgl(inf.get("tgl_cek")) else None
+        hasil.append({"po": ref.get((no, nk)) or ref.get(no) or "", "no_do": no, "tgl_do": None, "kg": sum(peta.values()),
+                      "jenis": _s(inf.get("jenis")), "no_cek": _s(inf.get("no_cek")), "tgl_cek": _tgl(inf.get("tgl_cek")),
+                      "nilai_cek": _n(inf.get("nilai_cek")), "paket": _s(inf.get("paket")),
+                      "no_kwt": nk, "tgl_kwt": tk, "nilai_kwt": nilai, "tgl_bayar": tb, "bayar": nilai - piutang,
+                      "piutang": piutang, "umur": umur, "jatuh_tempo": tk + timedelta(days=top),
+                      "piutang_jt": piutang if lewat else 0.0,
+                      "sisa_cek": (habis - hari_ini).days if habis else None, "habis_cek": habis,
+                      "status": "Jatuh tempo" if lewat else "Belum jatuh tempo"})
     hasil.sort(key=lambda r: (r["tgl_kwt"] or date.max, r["no_do"], r["no_kwt"]))
     return hasil
 
