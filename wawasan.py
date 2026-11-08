@@ -199,27 +199,182 @@ def baca_berkas(data, nama, ai=None, model=None):
     return "", "tidak terbaca", "Jenis file belum didukung."
 
 
+# ------------------------------------------------------------------ ekstraksi isian otomatis
+FAKTA_KOLOM = ["produk", "harga", "satuan", "wilayah", "tanggal_berlaku", "pihak", "volume", "keterangan"]
+PROMPT_EKSTRAK = (
+    "Anda membantu admin perusahaan aspal curah mencatat info pasar dari sebuah dokumen. Keluarkan HANYA satu objek JSON "
+    "dengan kunci berikut (kosongkan atau null bila tidak ada di dokumen; jangan mengarang):\n"
+    '"tanggal" (YYYY-MM-DD; tanggal dokumen/info), "judul" (maks 100 karakter), '
+    '"kategori" (salah satu dari: ' + "; ".join(KATEGORI) + '), "sumber" (penerbit atau pihak pengirim dokumen), '
+    '"ringkasan" (3-5 kalimat bahasa Indonesia, hanya dari isi dokumen), '
+    '"fakta" (daftar objek, satu per butir harga/pasokan, kunci: produk, harga (angka saja tanpa pemisah ribuan), satuan, wilayah, '
+    "tanggal_berlaku (YYYY-MM-DD atau null), pihak, volume (teks), keterangan), "
+    '"ragu" (daftar nama kunci di atas yang tebakannya tidak pasti).')
+BULAN_ID = {"januari": 1, "februari": 2, "maret": 3, "april": 4, "mei": 5, "juni": 6, "juli": 7, "agustus": 8, "september": 9,
+            "oktober": 10, "november": 11, "desember": 12, "january": 1, "february": 2, "march": 3, "may": 5, "june": 6, "july": 7,
+            "august": 8, "october": 10, "december": 12}
+
+
+def _tgl_iso(x):
+    s = str(x or "").strip()[:10]
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _angka(x):
+    """'17.500' -> 17500; '17.250,5' -> 17250.5; '17,5' -> 17.5; 'Rp 17,500' -> 17500."""
+    if x is None or x == "":
+        return None
+    if isinstance(x, (int, float)):
+        return float(x)
+    t = re.sub(r"[^\d,.\-]", "", str(x))
+    if not re.search(r"\d", t):
+        return None
+    if "." in t and "," in t:
+        desimal = "." if t.rfind(".") > t.rfind(",") else ","
+        t = t.replace("," if desimal == "." else ".", "")
+        t = t.replace(desimal, ".")
+    else:
+        for sep in (",", "."):
+            if sep in t:
+                bagian = t.split(sep)
+                ribuan = len(bagian) > 2 or (len(bagian[-1]) == 3 and 1 <= len(bagian[0].lstrip("-")) <= 3)
+                t = t.replace(sep, "") if ribuan else t.replace(sep, ".")
+                break
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _heuristik(teks, nama):
+    """Tebakan sederhana tanpa AI: judul = baris pertama, tanggal = tanggal pertama yang ditemukan."""
+    baris = [b.strip() for b in (teks or "").splitlines() if len(b.strip()) >= 6]
+    judul = (baris[0][:100] if baris else nama.rsplit(".", 1)[0][:100])
+    tgl = None
+    m = re.search(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(20\d{2})\b", teks or "")
+    if m and m.group(2).lower() in BULAN_ID:
+        try:
+            tgl = date(int(m.group(3)), BULAN_ID[m.group(2).lower()], int(m.group(1)))
+        except ValueError:
+            tgl = None
+    if tgl is None:
+        m = re.search(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})\b", teks or "")
+        if m:
+            try:
+                tgl = date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            except ValueError:
+                tgl = None
+    ring = " ".join(baris[:6])[:500]
+    return {"tanggal": tgl, "judul": judul, "kategori": None, "sumber": "", "ringkasan": ring, "fakta": [],
+            "ragu": ["tanggal", "kategori", "sumber"], "metode_ekstrak": "tebakan sederhana (tanpa AI)"}
+
+
+def _bersihkan_hasil(d):
+    kat = d.get("kategori")
+    fakta = []
+    for f in d.get("fakta") or []:
+        if not isinstance(f, dict):
+            continue
+        baris = {k: ("" if f.get(k) is None else f.get(k)) for k in FAKTA_KOLOM}
+        baris["harga"] = _angka(f.get("harga"))
+        baris["tanggal_berlaku"] = str(f.get("tanggal_berlaku") or "")[:10]
+        if any(str(v).strip() for v in baris.values() if v is not None):
+            fakta.append(baris)
+    return {"tanggal": _tgl_iso(d.get("tanggal")), "judul": str(d.get("judul") or "").strip()[:100],
+            "kategori": kat if kat in KATEGORI else None, "sumber": str(d.get("sumber") or "").strip(),
+            "ringkasan": str(d.get("ringkasan") or "").strip(), "fakta": fakta,
+            "ragu": [k for k in (d.get("ragu") or []) if isinstance(k, str)]}
+
+
+def ekstrak(data, nama, ai=None, model=None, lokal_saja=False):
+    """Baca satu file lalu isi isian: {teks, metode_baca, catatan, tanggal, judul, kategori, sumber, ringkasan, fakta, ragu, metode_ekstrak}.
+    lokal_saja=True: isi file tidak dikirim ke Claude."""
+    pakai_ai = ai is not None and not lokal_saja
+    teks, metode, cat = baca_berkas(data, nama, None, None)     # baca lokal dulu (gratis)
+    hasil = None
+    if pakai_ai:
+        try:
+            from baca_dokumen import ambil_json, siapkan_berkas
+            if len(teks) >= 200:
+                isi = [{"type": "text", "text": "DOKUMEN (" + nama + "):\n" + teks[:30000] + "\n\n" + PROMPT_EKSTRAK}]
+                maks = 1800
+            else:   # scan / foto: kirim file; minta juga transkrip
+                isi = [siapkan_berkas(data, nama), {"type": "text", "text": PROMPT_EKSTRAK + ' Tambahkan kunci "teks_lengkap": salinan seluruh teks yang terbaca.'}]
+                maks = 4000
+            resp = ai.messages.create(model=model, max_tokens=maks, messages=[{"role": "user", "content": isi}])
+            balasan = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
+            mentah = ambil_json(balasan)
+            hasil = _bersihkan_hasil(mentah)
+            hasil["metode_ekstrak"] = "Claude"
+            if len(teks) < 200 and mentah.get("teks_lengkap"):
+                teks, metode = str(mentah["teks_lengkap"]), "Claude (scan/gambar)"
+        except Exception as e:   # noqa: BLE001
+            cat = (cat + " " if cat else "") + f"Claude gagal ({str(e)[:90]}); dipakai tebakan sederhana."
+    if hasil is None:
+        if len(teks) < 200 and str(nama).rsplit(".", 1)[-1].lower() in ("jpg", "jpeg", "png", "pdf") and not teks:
+            teks, metode2, cat2 = baca_berkas(data, nama, None, None)
+            cat = (cat + " " + cat2).strip()
+        hasil = _heuristik(teks, nama)
+    hasil.update({"teks": (teks or "")[:MAKS_TEKS], "metode_baca": metode, "catatan": cat})
+    return hasil
+
+
 # ------------------------------------------------------------------ menyimpan info internal
+def _isi_dokumen(catatan, isi_file, fakta):
+    bagian = [catatan or ""]
+    if fakta:
+        bagian.append("Fakta: " + "; ".join(
+            ", ".join(f"{k} {f[k]}" for k in FAKTA_KOLOM if f.get(k) not in (None, "")) for f in fakta))
+    bagian.append((isi_file or "")[:20000])
+    return "\n\n".join(x for x in bagian if x.strip())
+
+
+def _tulis_dokumen(cur, id_, tgl, judul, catatan, isi_file, fakta, kategori, sumber, keyakinan, nama_file):
+    meta = {"keyakinan": keyakinan, "kategori": kategori, "info_id": id_, "lampiran": nama_file, "fakta": fakta}
+    cur.execute("insert into pasar.dokumen (kunci, jenis, tanggal, judul, isi, topik, sumber, tautan, meta) "
+                "values (%s,'internal',%s,%s,%s,%s,%s,NULL,%s::jsonb) on conflict (kunci) do update set "
+                "tanggal = excluded.tanggal, judul = excluded.judul, isi = excluded.isi, topik = excluded.topik, "
+                "sumber = excluded.sumber, meta = excluded.meta",
+                (f"info:{id_}", tgl, judul, _isi_dokumen(catatan, isi_file, fakta) or judul, kategori, sumber or "internal",
+                 json.dumps(meta, default=str)))
+
+
 def simpan_info(dsn, rec, berkas, oleh):
-    """rec: tanggal, judul, kategori, sumber, keyakinan, catatan. berkas: [(nama, data, teks, metode)]. Mengembalikan id."""
-    isi_file = "\n\n".join(f"[{n}]\n{t}" for n, _, t, _ in berkas if t)[:MAKS_TEKS * 2]
+    """rec: tanggal, judul, kategori, sumber, keyakinan, catatan, fakta. berkas: [(nama, data, teks, metode, hasil)]. Mengembalikan id."""
+    import psycopg2
+    isi_file = "\n\n".join(f"[{b[0]}]\n{b[2]}" for b in berkas if b[2])[:MAKS_TEKS * 2]
     with _sambung(dsn) as con, con.cursor() as cur:
-        cur.execute("insert into pasar.info (tanggal, judul, kategori, sumber, keyakinan, catatan, isi_file, dibuat_oleh) "
-                    "values (%s,%s,%s,%s,%s,%s,%s,%s) returning id",
-                    (rec["tanggal"], rec["judul"], rec["kategori"], rec["sumber"], rec["keyakinan"], rec["catatan"], isi_file, oleh))
+        cur.execute("insert into pasar.info (tanggal, judul, kategori, sumber, keyakinan, catatan, isi_file, fakta, dibuat_oleh) "
+                    "values (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s) returning id",
+                    (rec["tanggal"], rec["judul"], rec["kategori"], rec["sumber"], rec["keyakinan"], rec["catatan"], isi_file,
+                     json.dumps(rec.get("fakta") or [], default=str), oleh))
         id_ = cur.fetchone()[0]
-        import psycopg2
-        for nama, data, teks, metode in berkas:
-            cur.execute("insert into pasar.lampiran (info_id, nama_file, tipe, ukuran, sha256, metode_baca, isi) values (%s,%s,%s,%s,%s,%s,%s)",
-                        (id_, nama, nama.rsplit(".", 1)[-1].lower(), len(data), hashlib.sha256(data).hexdigest(), metode, psycopg2.Binary(data)))
-        isi_dok = "\n\n".join(x for x in (rec["catatan"], isi_file[:20000]) if x) or rec["judul"]
-        meta = {"keyakinan": rec["keyakinan"], "kategori": rec["kategori"], "info_id": id_, "lampiran": [b[0] for b in berkas]}
-        cur.execute("insert into pasar.dokumen (kunci, jenis, tanggal, judul, isi, topik, sumber, tautan, meta) "
-                    "values (%s,'internal',%s,%s,%s,%s,%s,NULL,%s::jsonb) on conflict (kunci) do update set "
-                    "tanggal = excluded.tanggal, judul = excluded.judul, isi = excluded.isi, topik = excluded.topik, "
-                    "sumber = excluded.sumber, meta = excluded.meta",
-                    (f"info:{id_}", rec["tanggal"], rec["judul"], isi_dok, rec["kategori"], rec["sumber"] or "internal", json.dumps(meta)))
+        for nama, data, teks, metode, hasil in berkas:
+            cur.execute("insert into pasar.lampiran (info_id, nama_file, tipe, ukuran, sha256, metode_baca, isi, hasil) "
+                        "values (%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
+                        (id_, nama, nama.rsplit(".", 1)[-1].lower(), len(data), hashlib.sha256(data).hexdigest(), metode,
+                         psycopg2.Binary(data), json.dumps(hasil or {}, default=str)))
+        _tulis_dokumen(cur, id_, rec["tanggal"], rec["judul"], rec["catatan"], isi_file, rec.get("fakta") or [],
+                       rec["kategori"], rec["sumber"], rec["keyakinan"], [b[0] for b in berkas])
     return id_
+
+
+def perbarui_hasil(dsn, id_, isi_file, fakta, catatan_baru=None):
+    """Terapkan hasil baca ulang: perbarui teks file dan fakta (catatan hanya bila catatan_baru diberikan) lalu sinkronkan ke pasar.dokumen."""
+    with _sambung(dsn) as con, con.cursor() as cur:
+        if catatan_baru is not None:
+            cur.execute("update pasar.info set isi_file = %s, fakta = %s::jsonb, catatan = %s where id = %s",
+                        (isi_file, json.dumps(fakta, default=str), catatan_baru, id_))
+        else:
+            cur.execute("update pasar.info set isi_file = %s, fakta = %s::jsonb where id = %s", (isi_file, json.dumps(fakta, default=str), id_))
+        cur.execute("select tanggal, judul, catatan, kategori, sumber, keyakinan from pasar.info where id = %s", (id_,))
+        tgl, judul, catatan, kat, sumber, yak = cur.fetchone()
+        cur.execute("select nama_file from pasar.lampiran where info_id = %s order by id", (id_,))
+        nama = [r[0] for r in cur.fetchall()]
+        _tulis_dokumen(cur, id_, tgl, judul, catatan, isi_file, fakta, kat, sumber, yak, nama)
 
 
 def hapus_info(dsn, id_):
@@ -315,58 +470,175 @@ def _tab_berita(dsn):
         st.caption("Hanya 120 berita teratas yang ditampilkan. Persempit dengan filter.")
 
 
+def _pakai(i):
+    """Callback tombol: isi form dari hasil baca file ke-i (harus lewat callback agar nilai widget boleh diubah)."""
+    h = st.session_state["wa_hasil"][i]
+    e = h["ekstrak"]
+    s = st.session_state
+    if e.get("tanggal"):
+        s["wa_tgl"] = e["tanggal"]
+    if e.get("judul"):
+        s["wa_judul"] = e["judul"]
+    if e.get("kategori") in KATEGORI:
+        s["wa_kat"] = e["kategori"]
+    if e.get("sumber"):
+        s["wa_sumber"] = e["sumber"]
+    s["wa_catatan"] = e.get("ringkasan") or s.get("wa_catatan", "")
+    s["wa_fakta"] = e.get("fakta") or []
+    s["wa_fv"] = s.get("wa_fv", 0) + 1
+    s["wa_ragu"] = e.get("ragu") or []
+    s["wa_dari"] = h["nama"]
+
+
+def _reset_form():
+    s = st.session_state
+    for k in ("wa_hasil", "wa_fakta", "wa_ragu", "wa_dari", "wa_judul", "wa_sumber", "wa_catatan", "wa_kat", "wa_yak", "wa_tgl"):
+        s.pop(k, None)
+    s["wa_up_n"] = s.get("wa_up_n", 0) + 1
+    s["wa_fv"] = s.get("wa_fv", 0) + 1
+
+
 def _form_info(dsn, pengguna, ai, model):
-    with st.form("wa_form_info", clear_on_submit=True):
-        c1, c2 = st.columns([1, 2])
-        tgl = c1.date_input("Tanggal info", value=date.today(), format="DD/MM/YYYY")
-        judul = c2.text_input("Judul")
-        c3, c4 = st.columns(2)
-        kategori = c3.selectbox("Kategori", KATEGORI)
-        keyakinan = c4.selectbox("Tingkat keyakinan", KEYAKINAN)
-        sumber = st.text_input("Sumber info (siapa/dari mana)", placeholder="contoh: Pak Andi, Pertamina Cilacap / surat edaran / grup WA")
-        catatan = st.text_area("Catatan / isi info", height=140)
-        files = st.file_uploader(f"Lampiran (opsional; maks. {MAKS_MB} MB per file)", type=JENIS_FILE, accept_multiple_files=True)
-        kirim = st.form_submit_button("Simpan info", type="primary")
+    s = st.session_state
+    s.setdefault("wa_up_n", 0)
+    s.setdefault("wa_fv", 0)
+    s.setdefault("wa_tgl", date.today())
+    s.setdefault("wa_kat", KATEGORI[-1])
+    s.setdefault("wa_yak", KEYAKINAN[1])
+    s.setdefault("wa_lokal", True)   # bawaan aman: tidak dikirim ke Claude
+    st.markdown("**1. Unggah file (opsional) lalu baca otomatis**")
+    files = st.file_uploader(f"Lampiran (maks. {MAKS_MB} MB per file; boleh beberapa)", type=JENIS_FILE, accept_multiple_files=True,
+                             key=f"wa_files_{s['wa_up_n']}")
+    c1, c2 = st.columns([2, 1])
     if ai is None:
-        st.caption("Pembacaan scan dan foto dengan Claude tidak aktif (kunci belum diisi atau pembaca = lokal): dipakai OCR lokal.")
-    if not kirim:
-        return
-    if not judul.strip():
-        st.error("Judul wajib diisi.")
-        return
-    if not catatan.strip() and not files:
-        st.error("Isi catatan atau unggah minimal satu file.")
-        return
-    berkas, peringatan = [], []
-    for f in files or []:
-        data = f.getvalue()
-        if len(data) > MAKS_MB * 1024 * 1024:
-            peringatan.append(f"{f.name}: lebih dari {MAKS_MB} MB, dilewati.")
-            continue
-        ada = _sudah_ada(dsn, hashlib.sha256(data).hexdigest())
-        if ada:
-            peringatan.append(f"{f.name}: file yang sama sudah ada di info #{ada['id']} ({ada['judul']}), dilewati.")
-            continue
-        with st.spinner(f"Membaca {f.name} ..."):
-            teks, metode, cat = baca_berkas(data, f.name, ai, model)
-        if cat:
-            peringatan.append(f"{f.name}: {cat}")
-        berkas.append((f.name, data, (teks or "")[:MAKS_TEKS], metode))
-    try:
-        id_ = simpan_info(dsn, {"tanggal": tgl, "judul": judul.strip(), "kategori": kategori, "sumber": sumber.strip(),
-                                "keyakinan": keyakinan, "catatan": catatan.strip()}, berkas, (pengguna or {}).get("username", ""))
-    except Exception as e:   # noqa: BLE001
-        st.error(f"Gagal menyimpan: {e}")
-        return
-    st.success(f"Info #{id_} tersimpan" + (f" dengan {len(berkas)} lampiran." if berkas else "."))
-    for b in berkas:
-        n_kar = len(b[2])
-        st.caption(f"{b[0]}: {b[3]}, {n_kar:,} karakter terbaca".replace(",", "."))
-    for p in peringatan:
-        st.warning(p)
+        c1.caption("Claude tidak aktif (kunci belum diisi atau pembaca = lokal): file dibaca lokal, isian ditebak sederhana.")
+        s["wa_lokal"] = True
+    lokal = c1.checkbox("Baca lokal saja (isi file tidak dikirim ke Claude)", key="wa_lokal", disabled=ai is None)
+    if c2.button("Baca & isi otomatis", disabled=not files, key="wa_baca"):
+        hasil = []
+        for f in files:
+            data = f.getvalue()
+            if len(data) > MAKS_MB * 1024 * 1024:
+                hasil.append({"nama": f.name, "data": None, "ekstrak": {"teks": "", "metode_baca": "-", "catatan": f"Lebih dari {MAKS_MB} MB, dilewati."}})
+                continue
+            with st.spinner(f"Membaca {f.name} ..."):
+                e = ekstrak(data, f.name, ai, model, lokal_saja=lokal)
+            hasil.append({"nama": f.name, "data": data, "ekstrak": e})
+        s["wa_hasil"] = hasil
+        if hasil and hasil[0]["data"] is not None:
+            _pakai(0)   # isi otomatis dari file pertama; bisa diganti lewat tombol di bawah
+    for i, h in enumerate(s.get("wa_hasil", [])):
+        e = h["ekstrak"]
+        with st.expander(f"📎 {h['nama']} · dibaca: {e.get('metode_baca', '-')} · isian: {e.get('metode_ekstrak', '-')}", expanded=len(s["wa_hasil"]) > 1):
+            if e.get("catatan"):
+                st.warning(e["catatan"])
+            if h["data"] is not None:
+                st.write(f"**Judul:** {e.get('judul') or '-'}  \n**Tanggal:** {e.get('tanggal') or '-'}  \n"
+                         f"**Kategori:** {e.get('kategori') or '-'}  \n**Sumber:** {e.get('sumber') or '-'}")
+                st.write(e.get("ringkasan") or "")
+                st.caption(f"{len(e.get('fakta') or [])} fakta ditemukan · {len(e.get('teks', '')):,} karakter terbaca".replace(",", "."))
+                st.button("Pakai hasil ini untuk isian form", key=f"wa_pakai_{i}", on_click=_pakai, args=(i,))
+    st.markdown("**2. Periksa dan lengkapi isian**")
+    if s.get("wa_dari"):
+        st.caption(f"Isian berasal dari file: {s['wa_dari']}.")
+    if s.get("wa_ragu"):
+        st.warning("Periksa dengan teliti (tebakan ragu): " + ", ".join(s["wa_ragu"]))
+    a, b = st.columns([1, 2])
+    a.date_input("Tanggal info", key="wa_tgl", format="DD/MM/YYYY")
+    b.text_input("Judul", key="wa_judul")
+    c, d = st.columns(2)
+    c.selectbox("Kategori", KATEGORI, key="wa_kat")
+    d.selectbox("Tingkat keyakinan", KEYAKINAN, key="wa_yak")
+    st.text_input("Sumber info (siapa/dari mana)", key="wa_sumber", placeholder="contoh: Pertamina Patra Niaga / Pak Andi / grup WA")
+    st.text_area("Catatan / ringkasan", key="wa_catatan", height=140)
+    st.markdown("**Fakta berstruktur** (harga, volume, wilayah; boleh diubah atau ditambah)")
+    kosong = pd.DataFrame(s.get("wa_fakta") or [], columns=FAKTA_KOLOM)
+    fakta_df = st.data_editor(kosong, num_rows="dynamic", hide_index=True, width="stretch", key=f"wa_fakta_ed_{s['wa_fv']}",
+                              column_config={"harga": st.column_config.NumberColumn("harga", format="%.2f"),
+                                             "tanggal_berlaku": st.column_config.TextColumn("tanggal_berlaku", help="YYYY-MM-DD")})
+    if st.button("Simpan info", type="primary", key="wa_simpan"):
+        if not s.get("wa_judul", "").strip():
+            st.error("Judul wajib diisi.")
+            return
+        if not s.get("wa_catatan", "").strip() and not files:
+            st.error("Isi catatan atau unggah minimal satu file.")
+            return
+        hasil_map = {h["nama"]: h for h in s.get("wa_hasil", []) if h["data"] is not None}
+        berkas, peringatan = [], []
+        for f in files or []:
+            data = f.getvalue()
+            if len(data) > MAKS_MB * 1024 * 1024:
+                peringatan.append(f"{f.name}: lebih dari {MAKS_MB} MB, dilewati.")
+                continue
+            ada = _sudah_ada(dsn, hashlib.sha256(data).hexdigest())
+            if ada:
+                peringatan.append(f"{f.name}: file yang sama sudah ada di info #{ada['id']} ({ada['judul']}), dilewati.")
+                continue
+            h = hasil_map.get(f.name)
+            if h is None:   # belum dibaca: baca lokal sekarang
+                e = ekstrak(data, f.name, None, None, lokal_saja=True)
+            else:
+                e = h["ekstrak"]
+            if e.get("catatan"):
+                peringatan.append(f"{f.name}: {e['catatan']}")
+            ringkas = {k: (str(v) if isinstance(v, date) else v) for k, v in e.items() if k not in ("teks",)}
+            berkas.append((f.name, data, e.get("teks", ""), e.get("metode_baca", ""), ringkas))
+        fakta = []
+        for r in fakta_df.fillna("").to_dict("records"):
+            if any(str(v).strip() for v in r.values()):
+                r["harga"] = _angka(r.get("harga"))
+                fakta.append({k: ("" if r.get(k) is None else r.get(k)) for k in FAKTA_KOLOM})
+        try:
+            id_ = simpan_info(dsn, {"tanggal": s["wa_tgl"], "judul": s["wa_judul"].strip(), "kategori": s["wa_kat"], "sumber": s.get("wa_sumber", "").strip(),
+                                    "keyakinan": s["wa_yak"], "catatan": s.get("wa_catatan", "").strip(), "fakta": fakta}, berkas,
+                              (pengguna or {}).get("username", ""))
+        except Exception as e:   # noqa: BLE001
+            st.error(f"Gagal menyimpan: {e}")
+            return
+        _reset_form()
+        s["pesan"] = f"Info #{id_} tersimpan" + (f" dengan {len(berkas)} lampiran." if berkas else ".") + (" " + " ".join(peringatan) if peringatan else "")
+        st.rerun()
 
 
-def _daftar_info(dsn):
+def _baca_ulang(dsn, id_, lamp, ai, model, pilih):
+    """Baca ulang semua lampiran satu info dengan Claude (hanya atas permintaan), lalu tawarkan menerapkan hasilnya."""
+    kunci = f"wa_ulang_{id_}"
+    st.markdown("**Baca ulang dengan Claude**")
+    if ai is None:
+        st.caption("Claude tidak aktif (kunci belum diisi atau pembaca = lokal).")
+        return
+    st.caption("Memakai saldo API dan mengirim isi file ke Claude.")
+    ya = st.checkbox("Saya paham, kirim file info ini ke Claude", key=f"wa_ulang_ya_{id_}")
+    if st.button("Baca ulang", disabled=not ya or not lamp, key=f"wa_ulang_btn_{id_}"):
+        hasil = []
+        for l in lamp:
+            with _sambung(dsn) as con, con.cursor() as cur:
+                cur.execute("select isi from pasar.lampiran where id = %s", (l["id"],))
+                data = bytes(cur.fetchone()[0])
+            with st.spinner(f"Membaca {l['nama_file']} ..."):
+                hasil.append({"nama": l["nama_file"], "ekstrak": ekstrak(data, l["nama_file"], ai, model, lokal_saja=False)})
+        st.session_state[kunci] = hasil
+    hasil = st.session_state.get(kunci)
+    if not hasil:
+        return
+    for h in hasil:
+        e = h["ekstrak"]
+        st.write(f"**{h['nama']}** · isian: {e.get('metode_ekstrak', '-')} · {len(e.get('fakta') or [])} fakta")
+        if e.get("catatan"):
+            st.warning(e["catatan"])
+        st.write(e.get("ringkasan") or "")
+    sumber = st.selectbox("Pakai fakta dari file", [h["nama"] for h in hasil], key=f"wa_ulang_pil_{id_}")
+    ganti = st.checkbox("Ganti catatan dengan ringkasan file ini", key=f"wa_ulang_cat_{id_}")
+    if st.button("Terapkan ke info ini", key=f"wa_ulang_ok_{id_}"):
+        pilihan = next(h for h in hasil if h["nama"] == sumber)["ekstrak"]
+        isi = "\n\n".join(f"[{h['nama']}]\n{h['ekstrak'].get('teks', '')}" for h in hasil if h["ekstrak"].get("teks"))[:MAKS_TEKS * 2]
+        perbarui_hasil(dsn, id_, isi, pilihan.get("fakta") or [], pilihan.get("ringkasan") if ganti else None)
+        st.session_state.pop(kunci, None)
+        st.session_state["pesan"] = f"Info #{id_} diperbarui."
+        st.rerun()
+
+
+def _daftar_info(dsn, ai=None, model=None):
     c1, c2, c3 = st.columns([1, 1, 2])
     kat = c1.selectbox("Kategori", ["Semua"] + KATEGORI, key="wa_i_kat")
     yak = c2.selectbox("Keyakinan", ["Semua"] + KEYAKINAN, key="wa_i_yak")
@@ -390,8 +662,11 @@ def _daftar_info(dsn):
                f"dicatat oleh {pilih['dibuat_oleh'] or '-'}")
     if pilih["catatan"]:
         st.write(pilih["catatan"])
-    lamp = _ambil(dsn, "select id, nama_file, ukuran, metode_baca, length(coalesce((select isi_file from pasar.info where id = info_id), '')) as n "
-                       "from pasar.lampiran where info_id = %s order by id", (pilih["id"],))
+    det = _ambil(dsn, "select isi_file, fakta from pasar.info where id = %s", (pilih["id"],))[0]
+    if det["fakta"]:
+        st.markdown("**Fakta berstruktur**")
+        st.dataframe(pd.DataFrame(det["fakta"]), hide_index=True, width="stretch")
+    lamp = _ambil(dsn, "select id, nama_file, ukuran, metode_baca from pasar.lampiran where info_id = %s order by id", (pilih["id"],))
     for l in lamp:
         a, b = st.columns([3, 1])
         a.write(f"📎 {l['nama_file']} · {l['ukuran'] / 1024:,.0f} KB · dibaca: {l['metode_baca'] or '-'}".replace(",", "."))
@@ -399,11 +674,12 @@ def _daftar_info(dsn):
             cur.execute("select isi from pasar.lampiran where id = %s", (l["id"],))
             data = bytes(cur.fetchone()[0])
         b.download_button("Unduh", data, file_name=l["nama_file"], key=f"wa_dl_{l['id']}")
+    if lamp and det["isi_file"]:
+        with st.expander("Teks yang terbaca dari file"):
+            st.text(det["isi_file"][:20000])
     if lamp:
-        isi = _ambil(dsn, "select isi_file from pasar.info where id = %s", (pilih["id"],))[0]["isi_file"]
-        if isi:
-            with st.expander("Teks yang terbaca dari file"):
-                st.text(isi[:20000])
+        with st.expander("Baca ulang dengan Claude"):
+            _baca_ulang(dsn, pilih["id"], lamp, ai, model, pilih)
     with st.expander("Hapus info ini"):
         ya = st.checkbox("Saya yakin, hapus info dan semua lampirannya (tidak bisa dibatalkan)", key=f"wa_hapus_ya_{pilih['id']}")
         if st.button("Hapus", disabled=not ya, key=f"wa_hapus_{pilih['id']}"):
@@ -469,9 +745,9 @@ def tampil(pengguna, ai=None, model=None):
         with t2:
             _tab_berita(dsn)
         with t3:
-            with st.expander("➕ Tambah info", expanded=False):
+            with st.expander("➕ Tambah info", expanded=st.session_state.get("wa_hasil") is not None):
                 _form_info(dsn, pengguna, ai, model)
-            _daftar_info(dsn)
+            _daftar_info(dsn, ai, model)
         with t4:
             _tab_ringkasan(dsn)
     except Exception as e:   # noqa: BLE001
