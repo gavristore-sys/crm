@@ -505,15 +505,17 @@ def _form_info(dsn, pengguna, ai, model):
     s.setdefault("wa_tgl", date.today())
     s.setdefault("wa_kat", KATEGORI[-1])
     s.setdefault("wa_yak", KEYAKINAN[1])
-    s.setdefault("wa_lokal", True)   # bawaan aman: tidak dikirim ke Claude
+    s.setdefault("wa_mode", "Lokal (isi file tidak dikirim ke Claude)")
     st.markdown("**1. Unggah file (opsional) lalu baca otomatis**")
     files = st.file_uploader(f"Lampiran (maks. {MAKS_MB} MB per file; boleh beberapa)", type=JENIS_FILE, accept_multiple_files=True,
                              key=f"wa_files_{s['wa_up_n']}")
     c1, c2 = st.columns([2, 1])
     if ai is None:
         c1.caption("Claude tidak aktif (kunci belum diisi atau pembaca = lokal): file dibaca lokal, isian ditebak sederhana.")
-        s["wa_lokal"] = True
-    lokal = c1.checkbox("Baca lokal saja (isi file tidak dikirim ke Claude)", key="wa_lokal", disabled=ai is None)
+        s["wa_mode"] = "Lokal (isi file tidak dikirim ke Claude)"
+    mode_pilih = c1.radio("Cara membaca", ["Lokal (isi file tidak dikirim ke Claude)", "Otomatis dengan AI (Claude, lebih akurat)"],
+                          key="wa_mode", disabled=ai is None, horizontal=False)
+    lokal = ai is None or mode_pilih.startswith("Lokal")
     if c2.button("Baca & isi otomatis", disabled=not files, key="wa_baca"):
         hasil = []
         for f in files:
