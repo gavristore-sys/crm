@@ -248,18 +248,15 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     cfg = cfg_c.get(kunci, {})
     top = int(_n(cfg.get("top_hari")) or TOP_BAWAAN)
     cek_hari = int(_n(cfg.get("cek_hari")) or CEK_BAWAAN)
-    plafon = _n(cfg.get("plafon")) or plafon_dari(kunci) or 0.0
+    plafon = plafon_dari(kunci) or 0.0   # plafon = data limit di tabel pelanggan
 
-    with st.expander(f"Pengaturan {nama}: TOP {top} hari · batas cek {cek_hari} hari · plafon {plafon:,.0f}".replace(",", ".")):
-        a, b, c = st.columns(3)
+    with st.expander(f"Pengaturan {nama}: TOP {top} hari · batas cek {cek_hari} hari · plafon {plafon:,.0f} (dari data pelanggan)".replace(",", ".")):
+        a, b = st.columns(2)
         n_top = a.number_input("TOP (hari, dihitung dari tanggal kwitansi)", 0, 365, top, key=f"rh_top_{kunci}",
                                disabled=not bisa_edit)
         n_cek = b.number_input("Batas berlaku cek (hari)", 0, 365, cek_hari, key=f"rh_cek_{kunci}", disabled=not bisa_edit)
-        n_plf = c.number_input("Plafon (Rp), 0 = pakai data limit", 0.0, 1e13, float(_n(cfg.get("plafon"))), step=1e6,
-                               key=f"rh_plf_{kunci}", disabled=not bisa_edit)
         if bisa_edit and st.button("Simpan pengaturan", key=f"rh_simpan_c_{kunci}"):
-            simpan_customer(ws_c, {kunci: {"customer": nama, "top_hari": int(n_top), "cek_hari": int(n_cek),
-                                           "plafon": n_plf or ""}}, pengguna["username"])
+            simpan_customer(ws_c, {kunci: {"customer": nama, "top_hari": int(n_top), "cek_hari": int(n_cek)}}, pengguna["username"])
             st.session_state["pesan"] = "Pengaturan disimpan."
             st.rerun()
 
