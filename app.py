@@ -2037,7 +2037,7 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
 # Tugas Internal dipindah jadi bagian di menu Aktivitas (tidak lagi jadi menu sendiri)
 _MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi", "Keluhan")   # tidak lagi menu sendiri; jadi bagian di menu Aktivitas
 nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
-            + (["Wawasan", "Pengguna"] if pengguna["peran"] == "admin" else []))
+            + (["Wawasan", "Asisten", "Pengguna"] if pengguna["peran"] == "admin" else []))
 # Piutang dan Rencana vs realisasi: menu sendiri (hak aksesnya ikut menu Penjualan & Pengiriman); isinya tetap dari blok Penjualan & Pengiriman
 MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi")
 if "Penjualan & Pengiriman" in nama_tab:
@@ -2048,7 +2048,7 @@ _MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Kelua
 nama_tab = [m for m in _MENU_ATAS if m in nama_tab] + [m for m in nama_tab if m not in _MENU_ATAS]
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
-IKON_MENU = {"Wawasan": ":material/insights:", "Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
+IKON_MENU = {"Wawasan": ":material/insights:", "Asisten": ":material/smart_toy:", "Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
              "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
              "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Pengguna": ":material/admin_panel_settings:"}
@@ -5456,3 +5456,12 @@ if tab_wawasan is not None:
         import wawasan
         _mode_w, _ai_w, _model_w = siapkan_ai()
         wawasan.tampil(pengguna, _ai_w, _model_w)
+
+
+# Menu Asisten (khusus admin): chatbot yang menjawab dari seluruh data di database.
+tab_asisten = _tab_menu.get("Asisten")
+if tab_asisten is not None:
+    with tab_asisten:
+        import chatbot
+        _mode_b, _ai_b, _model_b = siapkan_ai()
+        chatbot.tampil(pengguna, _ai_b, _model_b)
