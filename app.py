@@ -2663,10 +2663,18 @@ def _tugas_terbuka_customer():
 
 
 
-def _tabel_data_aktivitas(d, kunci_cari, nama_kunci, key):
-    """Tabel semua data satu jenis aktivitas, dengan kolom pencarian."""
+def _tabel_data_aktivitas(d, kolom_filter, key):
+    """Tabel semua data satu jenis aktivitas: pencarian bebas + filter per kolom."""
     d = d.drop(columns=[c for c in ("kunci", "_rank", "_n", "tempo", "nilai_n") if c in d.columns])
     cari = st.text_input("Cari", key=f"da_cari_{key}", placeholder="Ketik untuk mencari di semua kolom...").strip().lower()
+    kolom_filter = [c for c in kolom_filter if c in d.columns]
+    if kolom_filter:
+        cols_ = st.columns(len(kolom_filter))
+        for c_, k_ in zip(cols_, kolom_filter):
+            opsi_ = sorted({str(v).strip() for v in d[k_] if str(v).strip()})
+            pilih_ = c_.multiselect(k_.replace("_", " ").capitalize(), opsi_, key=f"da_f_{key}_{k_}")
+            if pilih_:
+                d = d[d[k_].astype(str).str.strip().isin(pilih_)]
     if cari:
         gabung = d.astype(str).apply(lambda r_: " ".join(r_.values).lower(), axis=1)
         d = d[gabung.str.contains(cari, regex=False)]
@@ -2688,12 +2696,12 @@ def _data_aktivitas():
         return d[ok_]
 
     t_int, t_tgs, t_kon, t_kel, t_pel = st.tabs(["Interaksi", "Tugas", "Kontak", "Keluhan", "Peluang"])
-    for tab_, nama_, muat_, interna_ in (
-        (t_int, "interaksi", muat_interaksi, False),
-        (t_tgs, "tugas", muat_tugas, "Tugas Internal" in menu_ok),
-        (t_kon, "kontak", muat_kontak, False),
-        (t_kel, "keluhan", muat_keluhan, False),
-        (t_pel, "peluang", muat_deal, False),
+    for tab_, nama_, muat_, interna_, filter_ in (
+        (t_int, "interaksi", muat_interaksi, False, ["nama_customer", "jenis", "dicatat_oleh"]),
+        (t_tgs, "tugas", muat_tugas, "Tugas Internal" in menu_ok, ["nama_customer", "status", "ditugaskan_ke"]),
+        (t_kon, "kontak", muat_kontak, False, ["nama_customer", "jabatan", "aktif"]),
+        (t_kel, "keluhan", muat_keluhan, False, ["nama_customer", "status", "prioritas"]),
+        (t_pel, "peluang", muat_deal, False, ["nama_customer", "tahap"]),
     ):
         with tab_:
             try:
@@ -2703,7 +2711,7 @@ def _data_aktivitas():
                 continue
             if nama_ == "tugas" and not (admin_ or interna_):
                 d_ = d_[d_["nama_customer"].astype(str).str.strip() != ""]
-            _tabel_data_aktivitas(d_, None, None, nama_)
+            _tabel_data_aktivitas(d_, filter_, nama_)
 
 
 _akt_utama = "Per customer"
