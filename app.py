@@ -3342,7 +3342,7 @@ if tab_sj is not None:
                             tampil_u.insert(0, "no", [str(i_ + 1) for i_ in range(len(tu))] + [""])
                             rp_cfg = lambda judul: st.column_config.NumberColumn(judul, format="localized")
                             selp = st.dataframe(
-                                tampil_u.style.apply(_sorot_gt, axis=1), hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="pi_tbl",
+                                tampil_u.style.apply(_sorot_gt, axis=1).format(na_rep="", subset=["terlama"]), hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="pi_tbl",
                                 column_config={"no": st.column_config.TextColumn("No", width="small"), "customer": "Customer", "limit": rp_cfg("Limit kredit"), "awal": rp_cfg("Saldo awal"),
                                                "dibuka": rp_cfg("Kwitansi dibuka"), "pembayaran": rp_cfg("Pembayaran"), "adm": rp_cfg("Adm biaya"),
                                                "total_bayar": rp_cfg("Total bayar"), "total": rp_cfg("Saldo akhir"),
