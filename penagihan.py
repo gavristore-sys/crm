@@ -127,9 +127,14 @@ def _sel(jenis, kolom, v):
 
 
 def ganti_isi(ws, jenis, recs):
-    """Gantikan seluruh isi tab dengan `recs` (salinan dari sistem internal, tidak ada kolom milik CRM di sini)."""
+    """Gantikan seluruh isi tab dengan recs (salinan dari sistem internal, tidak ada kolom milik CRM di sini).
+    Di PostgreSQL: hapus + isi dalam SATU transaksi (kolom tidak dibuang), sehingga proses yang terputus tidak pernah
+    meninggalkan tabel kosong atau setengah terisi."""
     kolom = TABEL[jenis]["kolom"]
     nilai = [kolom] + [[_sel(jenis, k, r.get(k, "")) for k in kolom] for r in recs]
+    if hasattr(ws, "ganti_isi"):
+        ws.ganti_isi(nilai if not ws.row_values(1) else nilai[1:])
+        return len(recs)
     ws.clear()
     ws.resize(rows=max(len(nilai) + 20, 100), cols=len(kolom))
     ws.update(range_name="A1", values=nilai, value_input_option="RAW")
@@ -137,9 +142,15 @@ def ganti_isi(ws, jenis, recs):
 
 
 def gabung_isi(ws, jenis, recs):
-    """Gabungkan `recs` ke isi tab tanpa menghapus baris lain: baris dengan kunci sama diperbarui, yang baru ditambahkan.
+    """Seperti gabung_isi_hapus tanpa penghapusan. Mengembalikan (baru, diperbarui, sama, total_baris_tab)."""
+    return gabung_isi_hapus(ws, jenis, recs)[:4]
+
+
+def gabung_isi_hapus(ws, jenis, recs, hapus=None):
+    """Gabungkan recs ke isi tab tanpa menghapus baris lain: baris dengan kunci sama diperbarui, yang baru ditambahkan.
+    hapus = himpunan kunci (tuple teks) yang sudah tidak ada di berkas sumber: barisnya dihapus dari tab.
     Pembayaran (satu kwitansi bisa banyak baris): semua baris lama sebuah no_kwt diganti oleh baris no_kwt itu di berkas baru.
-    Mengembalikan (baru, diperbarui, sama, total_baris_tab)."""
+    Mengembalikan (baru, diperbarui, sama, total_baris_tab, dihapus)."""
     t = TABEL[jenis]
     kolom, kunci = t["kolom"], t["kunci"]
     mentah = baca(ws)
@@ -147,6 +158,11 @@ def gabung_isi(ws, jenis, recs):
     perlu_angka = any(isinstance(r.get(k), str) and r.get(k).strip() != "" for r in mentah for k in t.get("angka", []))
     lama = [{k: _teks(r.get(k, "")) for k in kolom} for r in mentah]
     kunci_r = lambda r: tuple(r[k].strip() for k in kunci)
+    n_hapus = 0
+    if hapus:
+        sebelum = len(lama)
+        lama = [r for r in lama if kunci_r(r) not in hapus]
+        n_hapus = sebelum - len(lama)
     if t.get("kelompok"):
         baru_k = {kunci_r(r) for r in recs}
         sisa = [r for r in lama if kunci_r(r) not in baru_k]
@@ -175,9 +191,9 @@ def gabung_isi(ws, jenis, recs):
                 lama[i] = r
                 n_ubah += 1
         hasil = lama
-    if n_baru or n_ubah or perlu_angka:
+    if n_baru or n_ubah or n_hapus or perlu_angka:
         ganti_isi(ws, jenis, hasil)
-    return n_baru, n_ubah, sama, len(hasil)
+    return n_baru, n_ubah, sama, len(hasil), n_hapus
 
 
 # ---------- siklus penagihan ----------
