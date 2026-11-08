@@ -906,13 +906,13 @@ def _cek_token(ws_p, t):
 
 
 def _pulihkan_login(ws_p):
-    """Ingat login + menu terakhir: token bertanda tangan (1 hari) dan menu terakhir disimpan di localStorage browser.
+    """Ingat login + menu terakhir: token bertanda tangan (1 hari) dan menu terakhir disimpan di sessionStorage tab (hilang saat tab ditutup).
     Saat halaman dibuka ulang, skrip kecil mengisikannya ke kotak teks tersembunyi; server memeriksa tanda tangannya.
     Selama pemeriksaan ini hanya tampil 'Memuat', jadi halaman login tidak berkedip."""
     import json as _json
     import streamlit.components.v1 as komponen
     from urllib.parse import unquote
-    hapus = "<script>try{parent.localStorage.removeItem('crm_login');}catch(e){}</script>"
+    hapus = "<script>try{parent.sessionStorage.removeItem('crm_login');try{parent.localStorage.removeItem('crm_login');}catch(e){}}catch(e){}</script>"
     if st.session_state.get("_keluar"):
         komponen.html(hapus, height=0)
         return None
@@ -941,8 +941,8 @@ def _pulihkan_login(ws_p):
     st.text_input("tok", key="_tok_masuk", label_visibility="collapsed")
     st.caption("Memuat...")
     st.button("Tampilkan halaman login", key="_tok_lewati", on_click=lambda: st.session_state.update(_tok_masuk="-"))
-    komponen.html("<script>(function(){try{var t=parent.localStorage.getItem('crm_login')||'-';"
-                  "var m=parent.localStorage.getItem('crm_menu')||'';var n=0;"
+    komponen.html("<script>(function(){try{var t=parent.sessionStorage.getItem('crm_login')||'-';"
+                  "var m=parent.sessionStorage.getItem('crm_menu')||'';var n=0;"
                   "(function go(){var i=parent.document.querySelector('input[aria-label=tok]');"
                   "if(!i){if(n++<40)setTimeout(go,150);return;}"
                   "var s=Object.getOwnPropertyDescriptor(parent.HTMLInputElement.prototype,'value').set;"
@@ -956,7 +956,7 @@ def _simpan_menu(menu, sub):
     import json as _json
     import streamlit.components.v1 as komponen
     j = _json.dumps([str(menu), str(sub)]).replace("</", "<\\/")
-    komponen.html("<script>try{parent.localStorage.setItem('crm_menu'," + _json.dumps(j) + ");}catch(e){}</script>", height=0)
+    komponen.html("<script>try{parent.sessionStorage.setItem('crm_menu'," + _json.dumps(j) + ");}catch(e){}</script>", height=0)
 
 
 def _pasang_cookie_login(ws_p, pengguna):
@@ -971,7 +971,7 @@ def _pasang_cookie_login(ws_p, pengguna):
             t = None
     if t:
         st.session_state["_tok_cookie"] = t
-        komponen.html(f"<script>try{{parent.localStorage.setItem('crm_login','{t}');}}catch(e){{}}</script>", height=0)
+        komponen.html(f"<script>try{{parent.sessionStorage.setItem('crm_login','{t}');}}catch(e){{}}</script>", height=0)
 
 
 def halaman_masuk(ws_p):
