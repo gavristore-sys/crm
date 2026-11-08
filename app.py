@@ -585,6 +585,7 @@ def info_sinkron():
     from datetime import datetime, timedelta, timezone
     wib_ = timezone(timedelta(hours=7))
     sekarang_ = datetime.now(wib_)
+    biasa_ = []
     for kom_, lok_, ok_, jalan_ in _sinkron_terakhir():
         if ok_ is None:
             st.warning(f"Unggahan DBF dari {kom_} ({lok_}) belum pernah berhasil.")
@@ -596,7 +597,9 @@ def info_sinkron():
         if umur_ > timedelta(hours=4 if kerja_ else 16):
             st.error(teks_ + ". Sudah lebih dari " + str(int(umur_.total_seconds() // 3600)) + " jam tanpa kabar; cek komputer pengunggah.")
         else:
-            st.markdown(f"<div style='font-size:11px;color:#888;line-height:1.2;margin:-6px 0 -6px 0'>{teks_}</div>", unsafe_allow_html=True)
+            biasa_.append(f"{ok_:%d-%m-%Y %H:%M} WIB ({kom_}: {lok_})")
+    if biasa_:
+        st.markdown("<div style='font-size:11px;color:#888;line-height:1.2;margin:-6px 0 -6px 0'>Data DBF terakhir masuk: " + ", ".join(biasa_) + "</div>", unsafe_allow_html=True)
 
 
 def tombol_muat_ulang(kunci):
