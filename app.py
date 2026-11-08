@@ -3127,12 +3127,13 @@ if tab_sj is not None:
             n_batal = sum(1 for s in sj_list if sj_batal(s))
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
             tombol_muat_ulang("sj_muat_ulang")
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Surat jalan", len(sj_list) - n_batal)
-            m2.metric("Belum dicocokkan", n_belum)
-            m3.metric("PO tercatat", len(pos))
-            m4.metric("Batal", n_batal)
             tampil = pilih_menu if pilih_menu in MENU_PISAH else st.session_state["nav_sub"]   # dipilih lewat submenu di sidebar
+            if tampil != "Piutang":
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Surat jalan", len(sj_list) - n_batal)
+                m2.metric("Belum dicocokkan", n_belum)
+                m3.metric("PO tercatat", len(pos))
+                m4.metric("Batal", n_batal)
             st.subheader(tampil)
 
             if tampil == "Cocokkan":
@@ -3294,13 +3295,14 @@ if tab_sj is not None:
                     um_l = [u_ for u_ in um_l if lolos(u_["customer"], u_["no_kwt"])]
                     bel = [p_ for p_ in piu if not p_["lunas"]]
                     um_belum = [u_ for u_ in um_l if u_["status"] != "Penuh"]
-                    m1_, m2_, m3_, m4_ = st.columns(4)
-                    m1_.metric("Total piutang (saldo akhir)", rp(sum(p_["sisa"] for p_ in bel)))
-                    m2_.metric("Kwitansi belum lunas", len(bel))
-                    m3_.metric("Lewat jatuh tempo", rp(sum(p_["sisa"] for p_ in bel if p_["lewat"])))
-                    m4_.metric("Uang muka belum direalisasi", rp(sum(u_["sisa"] for u_ in um_belum if u_["sisa"] > 0)))
                     awal_b = sd.replace(day=1)
                     sw, sdb, stb = (sum(p_[k_] for p_ in piu) for k_ in ("awal", "dibuka", "total_bayar"))
+                    m1_, m2_, m3_, m4_, m5_ = st.columns(5)
+                    m1_.metric("Total penjualan", rp(sdb))
+                    m2_.metric("Total pembayaran", rp(stb))
+                    m3_.metric("Total piutang (saldo akhir)", rp(sum(p_["sisa"] for p_ in bel)))
+                    m4_.metric("Piutang > 90 hari", rp(sum(p_["sisa"] for p_ in bel if p_["umur_kwt"] > 90)))
+                    m5_.metric("Kwitansi belum lunas", len(bel))
                     st.caption(f"Periode {awal_b.strftime('%d-%m-%Y')} s.d. {sd.strftime('%d-%m-%Y')}: saldo awal {rp(sw)} + kwitansi dibuka {rp(sdb)} "
                                f"- total bayar {rp(stb)} = saldo akhir {rp(sw + sdb - stb)}. Saldo awal = sisa kwitansi sebelum {awal_b.strftime('%d-%m-%Y')}; "
                                "kwitansi dibuka = kwitansi bertanggal dalam bulan ini sampai tanggal di atas; pembayaran dihitung dari tanggal bayar. "
