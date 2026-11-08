@@ -4724,7 +4724,7 @@ if tab_beranda is not None:
                             _pj_b = _pj_b[_pj_b["kategori"] == (pjl.TUNAI if _kat_b == "Tunai" else pjl.KREDIT)]
                         _pj_b["periode"] = _pj_b["bulan"].str[:4] if _thn_b else _pj_b["bulan"]
                         _g_b = _pj_b.groupby("periode", as_index=False).agg(nilai=("nilai", "sum"), kg=("kg", "sum"))
-                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values("periode").tail(10 if _thn_b else 24).copy()
+                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values("periode").tail(10 if _thn_b else 12).copy()
                         if len(_g_b):
                             _g_b["harga_ton"] = _g_b["nilai"] / _g_b["kg"] * 1000
                             _g_b["ton"] = _g_b["kg"] / 1000
