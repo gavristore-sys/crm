@@ -472,7 +472,6 @@ def ke_pdf(nama, baris, hari_ini):
 
 def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini):
     """Halaman Streamlit. siklus sudah disaring sesuai hak akses pengguna; plafon_dari(kunci) memberi plafon bawaan."""
-    st.subheader("Rekap hutang customer")
     st.caption("Urutan: PO → surat jalan → kwitansi → pembayaran → info cek (jaminan kredit) → nama paket pekerjaan. "
                "Data cek dan nama paket tidak ada di sistem DBF, jadi diisi manual langsung di tabel.")
     cus = {}
