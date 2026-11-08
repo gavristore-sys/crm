@@ -759,6 +759,71 @@ def riwayat_hapus(dsn, pemilik, rid):
     _db(dsn, "delete from crm.asisten_riwayat where id = %s and pemilik = %s", (rid, pemilik))
 
 
+# ------------------------------------------------------------------ PDF
+def _x(t):
+    """Teks aman untuk reportlab: escape XML, **tebal** jadi <b>, `kode` jadi font mono, buang karakter di luar Latin-1."""
+    import html
+    t = html.escape(str(t), quote=False)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+    t = re.sub(r"`([^`]+)`", r"<font face='Courier'>\1</font>", t)
+    return t.encode("latin-1", "ignore").decode("latin-1")
+
+
+def buat_pdf(judul, bagian):
+    """bagian = [(label, markdown), ...] -> bytes PDF (A4). Mendukung judul #, daftar -, tabel | dan **tebal**."""
+    import io
+    from datetime import datetime
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    ss = getSampleStyleSheet()
+    n = ParagraphStyle("n", parent=ss["Normal"], fontName="Helvetica", fontSize=9.5, leading=13)
+    h = ParagraphStyle("h", parent=n, fontName="Helvetica-Bold", fontSize=12, leading=16, spaceBefore=6, spaceAfter=3)
+    lb = ParagraphStyle("lb", parent=n, fontName="Helvetica-Bold", textColor=colors.HexColor("#555555"), spaceBefore=8)
+    cell = ParagraphStyle("c", parent=n, fontSize=8, leading=10)
+    out = [Paragraph(_x(judul), ParagraphStyle("t", parent=h, fontSize=15, leading=19)),
+           Paragraph(_x("PT Jaya Trade Indonesia - Cilacap | " + datetime.now().strftime("%d-%m-%Y %H:%M")), cell), Spacer(1, 8)]
+    lebar = A4[0] - 3.6 * cm
+    for label, md in bagian:
+        if label:
+            out.append(Paragraph(_x(label), lb))
+        tab = []
+        def tutup():
+            if not tab:
+                return
+            baris = [[Paragraph(_x(c), cell) for c in r] for r in tab]
+            k = max(len(r) for r in baris)
+            baris = [r + [Paragraph("", cell)] * (k - len(r)) for r in baris]
+            t = Table(baris, colWidths=[lebar / k] * k, repeatRows=1)
+            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eeeeee")),
+                                   ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+            out.extend([t, Spacer(1, 5)])
+            tab.clear()
+        for ln in str(md).splitlines():
+            st_ = ln.strip()
+            if st_.startswith("|") and st_.endswith("|") and len(st_) > 1:
+                sel = [c.strip() for c in st_.strip("|").split("|")]
+                if not all(re.fullmatch(r":?-{2,}:?", c) for c in sel):
+                    tab.append(sel)
+                continue
+            tutup()
+            if not st_:
+                out.append(Spacer(1, 4))
+            elif st_.startswith("#"):
+                out.append(Paragraph(_x(st_.lstrip("#").strip()), h))
+            elif re.match(r"^[-*] ", st_):
+                out.append(Paragraph("&bull; " + _x(st_[2:]), ParagraphStyle("li", parent=n, leftIndent=12, firstLineIndent=-8)))
+            else:
+                out.append(Paragraph(_x(st_), n))
+        tutup()
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=1.8 * cm, rightMargin=1.8 * cm, topMargin=1.6 * cm, bottomMargin=1.6 * cm,
+                      title=judul[:80], author="Asisten CRM").build(out)
+    return buf.getvalue()
+
+
 CONTOH = ["Berapa total piutang customer saat ini, dan siapa lima terbesar?",
           "Rekap pengiriman (surat jalan) bulan ini per customer.",
           "Berapa total biaya kendaraan tahun ini per kategori?",
@@ -775,6 +840,15 @@ def _tampil_log(log):
                        + (f" · ERROR: {l['error']}" if l.get("error") else ""))
             if l.get("query"):
                 st.code(l["query"], language="sql")
+
+
+def _tombol_pdf(kunci, judul, bagian, teks):
+    try:
+        data = buat_pdf(judul, bagian)
+    except Exception as e:   # noqa: BLE001
+        st.caption(f"PDF gagal dibuat: {str(e).splitlines()[0][:100]}")
+        return
+    st.download_button(teks, data, file_name=re.sub(r"[^A-Za-z0-9]+", "_", judul)[:40].strip("_").lower() + ".pdf", mime="application/pdf", key=kunci)
 
 
 def tampil(pengguna, ai=None, model=None):
@@ -825,12 +899,16 @@ def tampil(pengguna, ai=None, model=None):
     pilih = st.radio("Model", ["Hemat (Haiku): lebih murah, cocok untuk pertanyaan sehari-hari", "Akurat (Sonnet): lebih mahal, untuk pertanyaan rumit"],
                      key="bot_model", horizontal=False)
     model_pakai = MODEL_HEMAT if pilih.startswith("Hemat") else model
-    for t, j, log in s["bot_riwayat"]:
+    for i, (t, j, log) in enumerate(s["bot_riwayat"]):
         with st.chat_message("user"):
             st.write(t)
         with st.chat_message("assistant"):
             st.markdown(j)
             _tampil_log(log)
+            _tombol_pdf(f"bot_pdf_{i}", t, [("Pertanyaan", t), ("Jawaban", j)], "📄 Unduh PDF")
+    if len(s["bot_riwayat"]) > 1:
+        _tombol_pdf("bot_pdf_semua", s["bot_riwayat"][0][0], [(f"{i}. {t}", j) for i, (t, j, _) in enumerate(s["bot_riwayat"], 1)],
+                    "📄 Unduh seluruh percakapan (PDF)")
     if not s["bot_riwayat"]:
         st.markdown("**Contoh pertanyaan**")
         for i, c in enumerate(CONTOH):
