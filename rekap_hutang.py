@@ -472,12 +472,24 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
         tampil_b = [r for r in tampil_b if r["piutang_jt"] > 0]
 
     rk = ringkas(baris, plafon, hari_ini)
-    m = st.columns(4)
     rp = lambda x: "-" if x is None else f"Rp {x:,.0f}".replace(",", ".")
-    m[0].metric("Total piutang", rp(rk["total_piutang"]))
-    m[1].metric("Piutang jatuh tempo", rp(rk["piutang_jt"]))
-    m[2].metric("Sisa plafon", rp(rk["sisa_plafon"]) if plafon else "plafon belum diisi")
-    m[3].metric("Perkiraan sisa tangki", "-" if rk["tangki_sisa"] is None else f"{rk['tangki_sisa']:.1f}")
+    th_ini = hari_ini.year
+    pj_ini = sum(r["piutang"] for r in baris if r["tgl_kwt"] and r["tgl_kwt"].year >= th_ini)
+    pj_lama = sum(r["piutang"] for r in baris if r["tgl_kwt"] and r["tgl_kwt"].year < th_ini)
+    pj_90 = sum(r["piutang"] for r in baris if r["piutang"] > 0 and (r["umur"] or 0) > 90)
+    jual_t = sum(r["nilai_kwt"] for r in tampil_b)
+    bayar_t = sum(r["bayar"] for r in tampil_b)
+    m = st.columns(4)
+    m[0].metric("Plafon", rp(plafon) if plafon else "plafon belum diisi")
+    m[1].metric("Penjualan", rp(jual_t))
+    m[2].metric("Pembayaran", rp(bayar_t))
+    m[3].metric(f"Piutang tahun berjalan ({th_ini})", rp(pj_ini))
+    m2 = st.columns(4)
+    m2[0].metric(f"Piutang lama (sebelum {th_ini})", rp(pj_lama))
+    m2[1].metric("Piutang > 90 hari", rp(pj_90))
+    m2[2].metric("Sisa plafon", rp(rk["sisa_plafon"]) if plafon else "plafon belum diisi")
+    m2[3].metric("Perkiraan sisa tangki", "-" if rk["tangki_sisa"] is None else f"{rk['tangki_sisa']:.1f}")
+    st.caption("Penjualan dan pembayaran mengikuti filter tahun kwitansi; piutang dihitung dari semua kwitansi customer.")
 
     df = pd.DataFrame([{"No": i_ + 1, "PO": r["po"], "No SJ": r["no_do"], "Tgl kirim": r["tgl_do"], "Kg": r["kg"],
                         "Tgl kwt": r["tgl_kwt"], "No kwt": r["no_kwt"], "Nilai kwt": r["nilai_kwt"],
