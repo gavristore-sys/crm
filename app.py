@@ -4365,7 +4365,7 @@ if tab_kalk is not None:
                 st.error(str(e))
             except Exception as e:
                 st.error(f"Sheet kalkulasi tidak bisa dibaca: {e}")
-            tk1, tk2, tk_biaya, tk_ong, tk_lain, tk_pert, tk2b, tk3 = st.tabs(["Kalkulasi", "Harga aspal", "Biaya per ton", "Ongkos angkut per rit", "Pengaturan lain", "Harga publish Pertamina", "Kas jalan", "Riwayat"])
+            tk1, tk2b, tk3, tk2, tk_biaya, tk_ong, tk_lain, tk_pert = st.tabs(["Kalkulasi", "Kas jalan", "Data kalkulasi", "Harga aspal", "Biaya per ton", "Ongkos angkut per rit", "Pengaturan lain", "Harga publish Pertamina"])
             with tk2b:
                 kalk_ui.panel_kas_jalan(buka_sheet(), klk, muat_sumber_kalk.clear, pengguna["peran"] == "admin")
             if src:
