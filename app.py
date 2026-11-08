@@ -2023,7 +2023,7 @@ _MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi", "Keluhan")   # tidak l
 nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
             + (["Pengguna"] if pengguna["peran"] == "admin" else []))
 # Piutang dan Rencana vs realisasi: menu sendiri (hak aksesnya ikut menu Penjualan & Pengiriman); isinya tetap dari blok Penjualan & Pengiriman
-MENU_PISAH = ("Piutang", "Rencana vs realisasi")
+MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi")
 if "Penjualan & Pengiriman" in nama_tab:
     _ip = nama_tab.index("Penjualan & Pengiriman") + 1
     nama_tab[_ip:_ip] = list(MENU_PISAH)
@@ -3249,6 +3249,14 @@ if tab_sj is not None:
                                                     "Terbayar": st.column_config.NumberColumn(format="Rp %d")})
                         st.download_button("Unduh CSV", tsk.to_csv(index=False).encode("utf-8-sig"), "siklus_penagihan.csv", "text/csv")
 
+            elif tampil == "Rekap Hutang":
+                import rekap_hutang as rh_
+                kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+                sik_rh = bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini())
+                plf_rh = dict(zip(df["nama_customer"].map(kunci_nama), df["plafon"]))
+                rh_.tampil(st, pd, buka_sheet(), sik_rh, mhn_l, kwt_l, byr_l, kunci_nama,
+                           lambda i_: label_po(peta_po[i_]) if i_ in peta_po else "",
+                           lambda k_: plf_rh.get(k_, 0), pengguna, bisa_edit, hari_ini())
             elif tampil == "Piutang":
                 kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
                 if not kwt_l:
