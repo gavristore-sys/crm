@@ -188,7 +188,7 @@ def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
     ws["A1"] = f"REKAP HUTANG {nama}"
     ws["A1"].font = Font(bold=True, size=13)
     ws["A2"] = f"Per {hari_ini:%d-%m-%Y} · TOP {top} hari · batas cek {cek_hari} hari"
-    kep = ["No PO", "No SJ", "Tgl kirim", "Kg", "Tgl kwitansi", "No kwitansi", "Nilai kwitansi", "Tgl bayar",
+    kep = ["No", "No PO", "No SJ", "Tgl kirim", "Kg", "Tgl kwitansi", "No kwitansi", "Nilai kwitansi", "Tgl bayar",
            "Nilai bayar", "Piutang", "Umur (hari)", "Jatuh tempo", "Piutang jatuh tempo", "Jenis", "No cek", "Tgl cek",
            "Nilai cek", "Batas cek", "Sisa hari cek", "Nama paket pekerjaan", "Status"]
     for j, h in enumerate(kep, 1):
@@ -200,7 +200,7 @@ def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
     for i, r in enumerate(baris):
         isi_w = (PatternFill("solid", fgColor="E5E7EB") if r["status"] == "Lunas"
                  else PatternFill("solid", fgColor="FBCFE8") if r["status"] == "Jatuh tempo" else None)
-        v = [r["po"], r["no_do"], r["tgl_do"], r["kg"], r["tgl_kwt"], r["no_kwt"], r["nilai_kwt"], r["tgl_bayar"],
+        v = [i + 1, r["po"], r["no_do"], r["tgl_do"], r["kg"], r["tgl_kwt"], r["no_kwt"], r["nilai_kwt"], r["tgl_bayar"],
              r["bayar"], r["piutang"], r["umur"], r["jatuh_tempo"], r["piutang_jt"], r["jenis"], r["no_cek"], r["tgl_cek"],
              r["nilai_cek"] or None, r["habis_cek"], r["sisa_cek"], r["paket"], r["status"]]
         for j, x in enumerate(v, 1):
@@ -209,21 +209,21 @@ def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
                 c.fill = isi_w
             if isinstance(x, date):
                 c.number_format = "dd-mm-yyyy"
-            elif j in (7, 9, 10, 13, 17):
+            elif j in (8, 10, 11, 14, 18):
                 c.number_format = "#,##0"
     n = r0 + len(baris) + 1
     for th in sorted(rk["per_tahun"]):
         t = rk["per_tahun"][th]
-        ws.cell(row=n, column=1, value=f"TOTAL {th}").font = Font(bold=True)
-        for j, k in ((4, "kg"), (7, "nilai_kwt"), (9, "bayar"), (10, "piutang")):
+        ws.cell(row=n, column=2, value=f"TOTAL {th}").font = Font(bold=True)
+        for j, k in ((5, "kg"), (8, "nilai_kwt"), (10, "bayar"), (11, "piutang")):
             c = ws.cell(row=n, column=j, value=t[k])
             c.number_format = "#,##0"
             c.font = Font(bold=True)
         n += 1
-    ws.cell(row=n, column=1, value="GRAND TOTAL").font = Font(bold=True)
-    for j, x_ in ((4, sum(r["kg"] for r in baris if r["nilai_kwt"])), (7, sum(r["nilai_kwt"] for r in baris)),
-                  (9, sum(r["bayar"] for r in baris)), (10, sum(r["piutang"] for r in baris)),
-                  (13, sum(r["piutang_jt"] for r in baris))):
+    ws.cell(row=n, column=2, value="GRAND TOTAL").font = Font(bold=True)
+    for j, x_ in ((5, sum(r["kg"] for r in baris if r["nilai_kwt"])), (8, sum(r["nilai_kwt"] for r in baris)),
+                  (10, sum(r["bayar"] for r in baris)), (11, sum(r["piutang"] for r in baris)),
+                  (14, sum(r["piutang_jt"] for r in baris))):
         c = ws.cell(row=n, column=j, value=x_)
         c.number_format = "#,##0"
         c.font = Font(bold=True)
@@ -231,13 +231,13 @@ def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
     for lab, val in (("Total piutang", rk["total_piutang"]), ("Piutang jatuh tempo", rk["piutang_jt"]),
                      ("Plafon", rk["plafon"]), ("Sisa plafon", rk["sisa_plafon"]),
                      (f"Perkiraan sisa tangki ({KG_TANGKI:,} kg)".replace(",", "."), rk["tangki_sisa"])):
-        ws.cell(row=n, column=1, value=lab).font = Font(bold=True)
-        c = ws.cell(row=n, column=7, value=val)
+        ws.cell(row=n, column=2, value=lab).font = Font(bold=True)
+        c = ws.cell(row=n, column=8, value=val)
         c.number_format = "#,##0.0" if "tangki" in lab else "#,##0"
         n += 1
-    for j, w in enumerate([22, 16, 11, 9, 12, 16, 15, 11, 15, 15, 9, 12, 15, 8, 14, 11, 14, 11, 9, 30, 18], 1):
+    for j, w in enumerate([5, 22, 16, 11, 9, 12, 16, 15, 11, 15, 15, 9, 12, 15, 8, 14, 11, 14, 11, 9, 30, 18], 1):
         ws.column_dimensions[chr(64 + j)].width = w
-    ws.freeze_panes = "C5"
+    ws.freeze_panes = "D5"
     b = BytesIO()
     wb.save(b)
     return b.getvalue()
@@ -429,18 +429,18 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     m[2].metric("Sisa plafon", rp(rk["sisa_plafon"]) if plafon else "plafon belum diisi")
     m[3].metric("Perkiraan sisa tangki", "-" if rk["tangki_sisa"] is None else f"{rk['tangki_sisa']:.1f}")
 
-    df = pd.DataFrame([{"PO": r["po"], "No SJ": r["no_do"], "Tgl kirim": r["tgl_do"], "Kg": r["kg"],
+    df = pd.DataFrame([{"No": i_ + 1, "PO": r["po"], "No SJ": r["no_do"], "Tgl kirim": r["tgl_do"], "Kg": r["kg"],
                         "Tgl kwt": r["tgl_kwt"], "No kwt": r["no_kwt"], "Nilai kwt": r["nilai_kwt"],
                         "Tgl bayar": r["tgl_bayar"], "Nilai bayar": r["bayar"], "Piutang": r["piutang"],
                         "Umur": r["umur"], "Jatuh tempo": r["jatuh_tempo"], "Piutang JT": r["piutang_jt"],
                         "Jenis": r["jenis"] or None, "No cek": r["no_cek"], "Tgl cek": r["tgl_cek"],
                         "Nilai cek": r["nilai_cek"] or None, "Sisa hari cek": r["sisa_cek"], "Nama paket": r["paket"],
-                        "Status": r["status"]} for r in tampil_b])
+                        "Status": r["status"]} for i_, r in enumerate(tampil_b)])
     st.caption("Abu-abu = sudah lunas · merah muda = piutang sudah lewat TOP")
     kc = st.column_config
     rpf = dict(format="localized", width=140)
     tg_ = dict(format="DD-MM-YYYY", width=110)
-    cfg_kol = {"PO": kc.TextColumn(width=190), "No SJ": kc.TextColumn(width=100), "Tgl kirim": kc.DateColumn(**tg_),
+    cfg_kol = {"No": kc.NumberColumn(format="%d", width=55), "PO": kc.TextColumn(width=190), "No SJ": kc.TextColumn(width=100), "Tgl kirim": kc.DateColumn(**tg_),
                "Kg": kc.NumberColumn(format="localized", width=90), "Tgl kwt": kc.DateColumn(**tg_),
                "No kwt": kc.TextColumn(width=200), "Nilai kwt": kc.NumberColumn(**rpf), "Tgl bayar": kc.DateColumn(**tg_),
                "Nilai bayar": kc.NumberColumn(**rpf), "Piutang": kc.NumberColumn(**rpf), "Umur": kc.NumberColumn(width=70),
