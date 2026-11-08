@@ -462,7 +462,8 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     gt = pd.DataFrame([{"PO": "GRAND TOTAL", "Kg": sum(r["kg"] for r in tampil_b if r["nilai_kwt"]),
                         "Nilai kwt": sum(r["nilai_kwt"] for r in tampil_b), "Nilai bayar": sum(r["bayar"] for r in tampil_b),
                         "Piutang": sum(r["piutang"] for r in tampil_b), "Piutang JT": sum(r["piutang_jt"] for r in tampil_b)}]).reindex(columns=df.columns)
-    st.dataframe(gt.style.apply(lambda r_: ["background-color:#fde68a;color:#111827;font-weight:bold"] * len(r_), axis=1), hide_index=True, width="stretch",
+    st.dataframe(gt.style.apply(lambda r_: ["background-color:#fde68a;color:#111827;font-weight:bold"] * len(r_), axis=1)
+                 .format(na_rep="", subset=[c_ for c_ in gt.columns if gt[c_].isna().all()]), hide_index=True, width="stretch",
                  column_config=cfg_kol)
     if bisa_edit:
         ubah = {}
