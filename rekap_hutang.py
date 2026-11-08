@@ -441,7 +441,7 @@ def ke_pdf(nama, baris, hari_ini):
         data.append([i, r["no_do"], str(r["po"] or "")[:28], tg(r["tgl_do"]), fmt(r["kg"]) if r["kg"] else "",
                      tg(r["tgl_kwt"]), r["no_kwt"] or "", fmt(r["nilai_kwt"]) if r["nilai_kwt"] else "",
                      tg(r["tgl_bayar"]), fmt(r["bayar"]) if r["bayar"] else "", fmt(r["piutang"]),
-                     "" if r["umur"] in (None, "") else f"{r['umur']:.0f}", tg(r["jatuh_tempo"]),
+                     str(max((hari_ini - r["tgl_kwt"]).days, 0)) if r["tgl_kwt"] else "", tg(r["jatuh_tempo"]),
                      fmt(r["piutang_jt"]) if r["piutang_jt"] else ""])
     n = len(data)
     data.append(["", "GRAND TOTAL", "", "", fmt(sum(r["kg"] for r in baris if r["nilai_kwt"])), "", "",
