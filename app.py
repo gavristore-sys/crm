@@ -2663,9 +2663,52 @@ def _tugas_terbuka_customer():
 
 
 
+def _tabel_data_aktivitas(d, kunci_cari, nama_kunci, key):
+    """Tabel semua data satu jenis aktivitas, dengan kolom pencarian."""
+    d = d.drop(columns=[c for c in ("kunci", "_rank", "_n", "tempo", "nilai_n") if c in d.columns])
+    cari = st.text_input("Cari", key=f"da_cari_{key}", placeholder="Ketik untuk mencari di semua kolom...").strip().lower()
+    if cari:
+        gabung = d.astype(str).apply(lambda r_: " ".join(r_.values).lower(), axis=1)
+        d = d[gabung.str.contains(cari, regex=False)]
+    st.caption(f"{len(d)} data")
+    st.dataframe(d, hide_index=True, width="stretch")
+
+
+def _data_aktivitas():
+    """Bagian 'Data aktivitas': tabel semua interaksi, tugas, kontak, keluhan, dan peluang."""
+    kunci_boleh = set(df["nama_customer"].map(kunci_nama))
+    admin_ = pengguna["peran"] == "admin"
+
+    def _batasi(d, boleh_internal=False):
+        if admin_ or "kunci" not in d.columns:
+            return d
+        ok_ = d["kunci"].isin(kunci_boleh)
+        if boleh_internal:
+            ok_ = ok_ | (d["nama_customer"].astype(str).str.strip() == "")
+        return d[ok_]
+
+    t_int, t_tgs, t_kon, t_kel, t_pel = st.tabs(["Interaksi", "Tugas", "Kontak", "Keluhan", "Peluang"])
+    for tab_, nama_, muat_, interna_ in (
+        (t_int, "interaksi", muat_interaksi, False),
+        (t_tgs, "tugas", muat_tugas, "Tugas Internal" in menu_ok),
+        (t_kon, "kontak", muat_kontak, False),
+        (t_kel, "keluhan", muat_keluhan, False),
+        (t_pel, "peluang", muat_deal, False),
+    ):
+        with tab_:
+            try:
+                d_ = _batasi(muat_(), interna_)
+            except Exception as e_:
+                st.warning(f"Data {nama_} gagal dimuat: {e_}")
+                continue
+            if nama_ == "tugas" and not (admin_ or interna_):
+                d_ = d_[d_["nama_customer"].astype(str).str.strip() != ""]
+            _tabel_data_aktivitas(d_, None, None, nama_)
+
+
 _akt_utama = "Per customer"
 if tab_akt is not None:
-    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else []) + (["Keluhan"] if "Keluhan" in menu_ok else [])
+    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else []) + (["Keluhan"] if "Keluhan" in menu_ok else []) + ["Data aktivitas"]
     with tab_akt:
         if len(_opsi_akt) > 1:
             _akt_utama = st.radio("Bagian aktivitas", _opsi_akt, horizontal=True, label_visibility="collapsed", key="akt_utama")
@@ -2675,6 +2718,8 @@ if tab_akt is not None:
             tab_tugas = st.container()   # isi halaman Tugas Internal (blok di bawah) tampil di sini
         if _akt_utama == "Keluhan":
             tab_keluhan = st.container()   # isi halaman Keluhan (blok di bawah) tampil di sini
+        if _akt_utama == "Data aktivitas":
+            _data_aktivitas()
 
 if tab_akt is not None and _akt_utama == "Per customer":
     with tab_akt:
