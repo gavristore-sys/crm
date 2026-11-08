@@ -19,7 +19,7 @@ MAKS_PUTARAN = 12         # alat yang boleh dipanggil per pertanyaan
 MAKS_RIWAYAT = 8          # pasang tanya-jawab sebelumnya yang dikirim ulang
 TOKEN_JAWAB = 2500
 
-TABEL_BLOKIR = ("pengguna", "tandatangan", "lampiran", "mentah")
+TABEL_BLOKIR = ("pengguna", "tandatangan", "lampiran", "mentah", "asisten_riwayat")
 KATA_BLOKIR = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|call|do|execute|vacuum|analyze|reindex|"
     r"set|reset|listen|notify|lock|into|merge|refresh|comment|security|pg_sleep|lo_import|lo_export|dblink|"
@@ -705,6 +705,52 @@ def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dok
     return "(Selesai.)", log
 
 
+# ------------------------------------------------------------------ histori percakapan (crm.asisten_riwayat)
+def _pemilik(pengguna):
+    return str((pengguna or {}).get("username") or (pengguna or {}).get("nama") or "admin")
+
+
+def _db(dsn, sql, par=(), ambil=False):
+    import psycopg2
+    con = psycopg2.connect(dsn, connect_timeout=15)
+    try:
+        con.autocommit = True
+        with con.cursor() as cur:
+            cur.execute(sql, par)
+            return cur.fetchall() if ambil else None
+    finally:
+        con.close()
+
+
+def riwayat_daftar(dsn, pemilik, batas=30):
+    return _db(dsn, "select id, judul, diperbarui from crm.asisten_riwayat where pemilik = %s order by diperbarui desc limit %s",
+               (pemilik, batas), True)
+
+
+def riwayat_muat(dsn, pemilik, rid):
+    r = _db(dsn, "select isi from crm.asisten_riwayat where id = %s and pemilik = %s", (rid, pemilik), True)
+    if not r:
+        return []
+    isi = r[0][0]
+    isi = json.loads(isi) if isinstance(isi, str) else isi
+    return [(x.get("t", ""), x.get("j", ""), x.get("log") or []) for x in isi]
+
+
+def riwayat_simpan(dsn, pemilik, rid, pesan):
+    """Simpan (buat baru bila rid None). Mengembalikan id."""
+    isi = json.dumps([{"t": t, "j": j, "log": [{k: (str(v)[:600] if isinstance(v, str) else v) for k, v in l.items()} for l in (lg or [])]}
+                      for t, j, lg in pesan], ensure_ascii=False, default=str)
+    if rid:
+        _db(dsn, "update crm.asisten_riwayat set isi = %s::jsonb, diperbarui = now() where id = %s and pemilik = %s", (isi, rid, pemilik))
+        return rid
+    judul = " ".join(pesan[0][0].split())[:80] if pesan else "Percakapan"
+    return _db(dsn, "insert into crm.asisten_riwayat (pemilik, judul, isi) values (%s, %s, %s::jsonb) returning id", (pemilik, judul, isi), True)[0][0]
+
+
+def riwayat_hapus(dsn, pemilik, rid):
+    _db(dsn, "delete from crm.asisten_riwayat where id = %s and pemilik = %s", (rid, pemilik))
+
+
 CONTOH = ["Berapa total piutang customer saat ini, dan siapa lima terbesar?",
           "Rekap pengiriman (surat jalan) bulan ini per customer.",
           "Berapa total biaya kendaraan tahun ini per kategori?",
@@ -740,9 +786,29 @@ def tampil(pengguna, ai=None, model=None):
     c1, c2 = st.columns([4, 1])
     c1.caption("Tanya apa saja tentang data di aplikasi: penjualan, piutang, pengiriman, biaya, aktivitas, harga pasar, info internal. "
                "Asisten hanya membaca data (tidak mengubah) dan mengirim potongan hasil query ke Claude untuk disusun jadi jawaban.")
+    pemilik = _pemilik(pengguna)
     if c2.button("Percakapan baru", key="bot_baru", disabled=not s["bot_riwayat"]):
-        s["bot_riwayat"] = []
+        s["bot_riwayat"], s["bot_id"] = [], None
         st.rerun()
+    try:
+        daftar = riwayat_daftar(dsn, pemilik)
+    except Exception as e:   # noqa: BLE001
+        daftar = []
+        st.caption(f"Histori tidak bisa dibaca: {str(e).splitlines()[0][:120]}")
+    if daftar:
+        with st.expander(f"🕘 Histori percakapan ({len(daftar)})"):
+            for rid, judul, waktu in daftar:
+                k1, k2, k3 = st.columns([6, 1.4, 1])
+                k1.caption(f"**{judul}** · {waktu.astimezone().strftime('%d-%m-%Y %H:%M') if hasattr(waktu, 'astimezone') else waktu}"
+                           + (" · sedang dibuka" if rid == s.get("bot_id") else ""))
+                if k2.button("Buka", key=f"bot_buka_{rid}"):
+                    s["bot_riwayat"], s["bot_id"] = riwayat_muat(dsn, pemilik, rid), rid
+                    st.rerun()
+                if k3.button("🗑", key=f"bot_hapus_{rid}", help="Hapus percakapan ini"):
+                    riwayat_hapus(dsn, pemilik, rid)
+                    if s.get("bot_id") == rid:
+                        s["bot_riwayat"], s["bot_id"] = [], None
+                    st.rerun()
     try:
         ringkasan_skema(dsn)
     except Exception as e:   # noqa: BLE001
@@ -776,3 +842,8 @@ def tampil(pengguna, ai=None, model=None):
             st.markdown(jawab)
             _tampil_log(log)
         s["bot_riwayat"].append((q, jawab, log))
+        try:
+            s["bot_id"] = riwayat_simpan(dsn, pemilik, s.get("bot_id"), s["bot_riwayat"])
+        except Exception as e:   # noqa: BLE001
+            st.caption(f"Percakapan belum tersimpan ke histori: {str(e).splitlines()[0][:120]}")
+        st.rerun()
