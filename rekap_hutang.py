@@ -458,6 +458,8 @@ def ke_pdf(nama, baris, hari_ini):
     for i, r in enumerate(baris, 1):
         if r["piutang"] <= 1000:
             gaya.append(("TEXTCOLOR", (0, i), (-1, i), colors.HexColor("#6b7280")))
+            if r["nilai_kwt"]:
+                gaya.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#e5e7eb")))
         elif r["piutang_jt"] > 0:
             gaya.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#fce7f3")))
     t.setStyle(TableStyle(gaya))
