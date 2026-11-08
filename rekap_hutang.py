@@ -219,6 +219,9 @@ def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
             c = ws.cell(row=n, column=j, value=t[k])
             c.number_format = "#,##0"
             c.font = Font(bold=True)
+        for jj in range(1, 23):
+            ws.cell(row=n, column=jj).fill = PatternFill("solid", fgColor="DBEAFE")
+            ws.cell(row=n, column=jj).font = Font(bold=True)
         n += 1
     ws.cell(row=n, column=2, value="GRAND TOTAL").font = Font(bold=True)
     for j, x_ in ((5, sum(r["kg"] for r in baris if r["nilai_kwt"])), (8, sum(r["nilai_kwt"] for r in baris)),
