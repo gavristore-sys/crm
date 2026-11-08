@@ -15,6 +15,8 @@ def _html():
         data = json.load(f)
     with open(os.path.join(_DIR, "konten_dashboard.html"), encoding="utf-8") as f:
         html = f.read()
+    for _v in data.get("docs", {}).values():
+        _v.pop("videoId", None)  # video diputar lewat pemutar CRM di bawah, bukan di iframe
     js = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     return html.replace("/*__DATA__*/{}", js, 1), data.get("disalin", "")
 
