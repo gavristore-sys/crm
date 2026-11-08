@@ -198,11 +198,15 @@ def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
         c.alignment = Alignment(horizontal="center", wrap_text=True)
     r0 = 5
     for i, r in enumerate(baris):
+        isi_w = (PatternFill("solid", fgColor="E5E7EB") if r["status"] == "Lunas"
+                 else PatternFill("solid", fgColor="FBCFE8") if r["status"] == "Jatuh tempo" else None)
         v = [r["po"], r["no_do"], r["tgl_do"], r["kg"], r["tgl_kwt"], r["no_kwt"], r["nilai_kwt"], r["tgl_bayar"],
              r["bayar"], r["piutang"], r["umur"], r["jatuh_tempo"], r["piutang_jt"], r["jenis"], r["no_cek"], r["tgl_cek"],
              r["nilai_cek"] or None, r["habis_cek"], r["sisa_cek"], r["paket"], r["status"]]
         for j, x in enumerate(v, 1):
             c = ws.cell(row=r0 + i, column=j, value=x)
+            if isi_w:
+                c.fill = isi_w
             if isinstance(x, date):
                 c.number_format = "dd-mm-yyyy"
             elif j in (7, 9, 10, 13, 17):
@@ -358,6 +362,14 @@ def impor_excel_ui(st, pd, siklus, kunci_nama, ws_c, ws_s, cfg_c, info_sj, pengg
             st.rerun()
 
 
+WARNA_LUNAS, WARNA_JT = "#e5e7eb", "#fbcfe8"   # abu-abu = lunas, merah muda = lewat TOP
+
+
+def _warna(row):
+    w = WARNA_LUNAS if row["Status"] == "Lunas" else (WARNA_JT if row["Status"] == "Jatuh tempo" else "")
+    return [f"background-color: {w}; color: #111827" if w else ""] * len(row)
+
+
 def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini):
     """Halaman Streamlit. siklus sudah disaring sesuai hak akses pengguna; plafon_dari(kunci) memberi plafon bawaan."""
     st.subheader("Rekap hutang customer")
@@ -424,6 +436,7 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
                         "Jenis": r["jenis"] or None, "No cek": r["no_cek"], "Tgl cek": r["tgl_cek"],
                         "Nilai cek": r["nilai_cek"] or None, "Sisa hari cek": r["sisa_cek"], "Nama paket": r["paket"],
                         "Status": r["status"]} for r in tampil_b])
+    st.caption("Abu-abu = sudah lunas · merah muda = piutang sudah lewat TOP")
     kc = st.column_config
     rpf = dict(format="localized", width=140)
     tg_ = dict(format="DD-MM-YYYY", width=110)
@@ -437,7 +450,7 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
                "Sisa hari cek": kc.NumberColumn(width=120), "Nama paket": kc.TextColumn(width=380),
                "Status": kc.TextColumn(width=150)}
     ed = st.data_editor(
-        df, hide_index=True, width="stretch", key=f"rh_ed_{kunci}_{hanya}_{len(tampil_b)}",
+        df.style.apply(_warna, axis=1), hide_index=True, width="stretch", key=f"rh_ed_{kunci}_{hanya}_{len(tampil_b)}",
         disabled=True if not bisa_edit else [c for c in df.columns if c not in ("Jenis", "No cek", "Tgl cek", "Nilai cek", "Nama paket")],
         column_config=cfg_kol)
     gt = pd.DataFrame([{"PO": "GRAND TOTAL", "Kg": sum(r["kg"] for r in tampil_b if r["nilai_kwt"]),
