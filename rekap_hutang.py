@@ -227,6 +227,9 @@ def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
         c = ws.cell(row=n, column=j, value=x_)
         c.number_format = "#,##0"
         c.font = Font(bold=True)
+    for jj in range(1, 23):
+        ws.cell(row=n, column=jj).fill = PatternFill("solid", fgColor="FDE68A")
+        ws.cell(row=n, column=jj).font = Font(bold=True)
     n += 2
     for lab, val in (("Total piutang", rk["total_piutang"]), ("Piutang jatuh tempo", rk["piutang_jt"]),
                      ("Plafon", rk["plafon"]), ("Sisa plafon", rk["sisa_plafon"]),
@@ -456,7 +459,7 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     gt = pd.DataFrame([{"PO": "GRAND TOTAL", "Kg": sum(r["kg"] for r in tampil_b if r["nilai_kwt"]),
                         "Nilai kwt": sum(r["nilai_kwt"] for r in tampil_b), "Nilai bayar": sum(r["bayar"] for r in tampil_b),
                         "Piutang": sum(r["piutang"] for r in tampil_b), "Piutang JT": sum(r["piutang_jt"] for r in tampil_b)}]).reindex(columns=df.columns)
-    st.dataframe(gt, hide_index=True, width="stretch",
+    st.dataframe(gt.style.apply(lambda r_: ["background-color:#fde68a;color:#111827;font-weight:bold"] * len(r_), axis=1), hide_index=True, width="stretch",
                  column_config=cfg_kol)
     if bisa_edit:
         ubah = {}
