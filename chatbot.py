@@ -436,16 +436,10 @@ def kas_jalan_resmi(customer=None):
             "judul": judul, "jumlah": len(ongkos), "data": ongkos[:30]}
 
 
-def kalkulasi_harga_resmi(harga_incl_ppn=None, customer=None, angkutan=None, bulan_bayar=None, usd=None, kurs=None,
-                          provisi=None, bea_masuk=None, target_persen=None, riwayat=False):
-    """Kalkulasi harga jual per ton (menu Kalkulasi Harga): laba kotor/operasi dan harga minimum, rumus kalkulasi.py."""
+def _kalk_siapkan(customer, angkutan, bulan_bayar, usd, kurs, provisi, bea_masuk):
+    """Masukan perhitungan kalkulasi harga: USD/kurs dari kedatangan terbaru, parameter biaya, angkutan dari kas jalan. -> dict atau {'error'}."""
     import kalkulasi as K
     sh = _sheet()
-    if riwayat:
-        rows = _baca_tab(sh, "KalkulasiHarga")
-        return {"definisi": "Hasil kalkulasi yang pernah disimpan di menu Kalkulasi Harga (terbaru di atas).", "jumlah": len(rows),
-                "data": [{k: r.get(k) for k in ("tanggal", "customer", "harga_incl_ppn", "laba_operasi_persen", "dibuat_oleh")}
-                         for r in sorted(rows, key=lambda r: str(r.get("tanggal", "")), reverse=True)[:15]]}
     asumsi = []
     h = K.harga_terbaru(K.harga_dari_db(sh) or []) or {}
     if usd is None and h.get("usd") not in (None, ""):
@@ -455,25 +449,43 @@ def kalkulasi_harga_resmi(harga_incl_ppn=None, customer=None, angkutan=None, bul
     if usd is None or kurs is None:
         return {"error": "Harga aspal beli (USD dan kurs) belum ada di database; sebutkan usd dan kurs."}
     P = K.param_dict(_baca_tab(sh, "ParamBiaya"), K.biaya_dari_db(sh) or {})
+    rute = None
     if angkutan is None and customer:
         ongkos, _ = K.ongkos_dari_db(sh)
         cocok = [r for r in ongkos if _sama(customer, f"{r.get('customer', '')} {r.get('amp', '')}")]
         if len(cocok) != 1:
             return {"error": f"Customer '{customer}' cocok dengan {len(cocok)} rute: "
                              f"{[(r.get('customer'), r.get('amp')) for r in cocok[:8]]}. Sebutkan satu rute atau isi angkutan (Rp/ton)."}
-        angkutan = K.angkutan_per_ton(float(cocok[0]["rit_1718"]), P)
-        asumsi.append(f"angkutan {angkutan:,.0f} Rp/ton dari kas jalan rute {cocok[0].get('customer')} - {cocok[0].get('amp')} (muatan 17-18 ton)")
+        rute = cocok[0]
+        angkutan = K.angkutan_per_ton(float(rute["rit_1718"]), P)
+        asumsi.append(f"angkutan {angkutan:,.0f} Rp/ton dari kas jalan rute {rute.get('customer')} - {rute.get('amp')} (muatan 17-18 ton)")
     if angkutan is None:
         angkutan = 0.0; asumsi.append("angkutan 0 (tidak diberikan; harga franco/ambil sendiri)")
     if bulan_bayar is None:
         bulan_bayar = 1; asumsi.append("bulan pembayaran 1")
-    provisi, bea_masuk = float(provisi or 0), float(bea_masuk or 0)
+    return {"K": K, "P": P, "usd": usd, "kurs": kurs, "angkutan": float(angkutan), "bulan_bayar": bulan_bayar,
+            "provisi": float(provisi or 0), "bea_masuk": float(bea_masuk or 0), "asumsi": asumsi, "rute": rute}
+
+
+def kalkulasi_harga_resmi(harga_incl_ppn=None, customer=None, angkutan=None, bulan_bayar=None, usd=None, kurs=None,
+                          provisi=None, bea_masuk=None, target_persen=None, riwayat=False):
+    """Kalkulasi harga jual per ton (menu Kalkulasi Harga): laba kotor/operasi dan harga minimum, rumus kalkulasi.py."""
+    if riwayat:
+        rows = _baca_tab(_sheet(), "KalkulasiHarga")
+        return {"definisi": "Hasil kalkulasi yang pernah disimpan di menu Kalkulasi Harga (terbaru di atas).", "jumlah": len(rows),
+                "data": [{k: r.get(k) for k in ("tanggal", "customer", "harga_incl_ppn", "laba_operasi_persen", "dibuat_oleh")}
+                         for r in sorted(rows, key=lambda r: str(r.get("tanggal", "")), reverse=True)[:15]]}
+    m = _kalk_siapkan(customer, angkutan, bulan_bayar, usd, kurs, provisi, bea_masuk)
+    if m.get("error"):
+        return m
+    K, P = m["K"], m["P"]
     out = {"definisi": "Penjualan = harga/(1+PPN); HPP = USD x kurs; biaya tetap per ton (sewa terminal, retribusi, kendaraan, bongkar kapal) + RC + OC + angkutan; "
                        "laba kotor = penjualan - sub HPP; laba operasi = laba kotor - provisi - bunga - overhead (karyawan+operasional). Semua Rp per ton.",
-           "masukan": {"usd": usd, "kurs": kurs, "bulan_bayar": bulan_bayar, "angkutan_rp_ton": round(angkutan), "provisi": provisi, "bea_masuk": bea_masuk},
-           "parameter_biaya": {k: P[k] for k in sorted(P)}, "asumsi": asumsi}
+           "masukan": {"usd": m["usd"], "kurs": m["kurs"], "bulan_bayar": m["bulan_bayar"], "angkutan_rp_ton": round(m["angkutan"]),
+                       "provisi": m["provisi"], "bea_masuk": m["bea_masuk"]},
+           "parameter_biaya": {k: P[k] for k in sorted(P)}, "asumsi": m["asumsi"]}
     if harga_incl_ppn:
-        r = K.hitung(float(harga_incl_ppn), usd, kurs, bulan_bayar, angkutan, P, provisi, bea_masuk)
+        r = K.hitung(float(harga_incl_ppn), m["usd"], m["kurs"], m["bulan_bayar"], m["angkutan"], P, m["provisi"], m["bea_masuk"])
         out["harga_incl_ppn"] = float(harga_incl_ppn)
         out["hasil"] = {k: (round(v, 4) if isinstance(v, float) and abs(v) < 5 else (round(v) if isinstance(v, float) else v))
                         for k, v in r.items() if k != "baris"}
@@ -481,7 +493,7 @@ def kalkulasi_harga_resmi(harga_incl_ppn=None, customer=None, angkutan=None, bul
     if target_persen:
         t = float(target_persen)
         t = t / 100 if t > 1 else t
-        out["harga_minimum_incl_ppn"] = round(K.harga_minimum(t, usd, kurs, bulan_bayar, angkutan, P, provisi, bea_masuk))
+        out["harga_minimum_incl_ppn"] = round(K.harga_minimum(t, m["usd"], m["kurs"], m["bulan_bayar"], m["angkutan"], P, m["provisi"], m["bea_masuk"]))
         out["target_laba_operasi"] = t
     if not harga_incl_ppn and not target_persen:
         out["catatan"] = "Isi harga_incl_ppn untuk menghitung laba, atau target_persen untuk harga minimum."
@@ -525,10 +537,129 @@ def ban_resmi(dari_bulan=None, sampai_bulan=None, nopol=None):
                          "keterangan": r["keterangan"][:60]} for r in sorted(det, key=lambda r: r["tgl"], reverse=True)[:40]]}
 
 
+# ------------------------------------------------------------------ PDF memakai format menu yang sudah ada
+TTD_BAWAAN = ("Ika Fitriana", "General Manager")   # penandatangan surat penawaran bila tidak disebut
+FORMAT_PDF = {
+    "rekap_piutang_customer": {
+        "nama": "Rekap piutang customer", "menu": "Rekap Hutang (tombol PDF per customer)",
+        "kata": ("piutang", "hutang", "tagih", "rekap", "tunggak", "outstanding"),
+        "isi": "Daftar surat jalan, kwitansi, pembayaran, umur dan piutang jatuh tempo satu customer; tanpa data internal (plafon, info cek). Siap diberikan ke customer.",
+        "perlu": "customer (nama; harus cocok dengan satu customer)"},
+    "lembar_kalkulasi": {
+        "nama": "Lembar kalkulasi harga jual", "menu": "Kalkulasi Harga (lembar cetak)",
+        "kata": ("kalkulasi", "harga jual", "laba", "hpp", "margin", "harga minimum"),
+        "isi": "Rincian pendapatan, HPP, angkutan, biaya lain, overhead, laba kotor dan laba operasi per ton, dengan kotak tanda tangan Mengetahui dan Dibuat Oleh.",
+        "perlu": "harga_incl_ppn (Rp/ton); opsional customer (untuk angkutan dari kas jalan), angkutan, bulan_bayar, usd, kurs, provisi, bea_masuk"},
+    "surat_penawaran": {
+        "nama": "Surat penawaran harga", "menu": "Surat penawaran (kop PT Jaya Trade Indonesia)",
+        "kata": ("penawaran", "surat", "quotation", "offer", "harga aspal"),
+        "isi": "Surat resmi penawaran harga per ton dengan ketentuan pembayaran (cash before delivery atau kredit) dan tanda tangan.",
+        "perlu": "kepada (nama perusahaan), produk [{nama, harga}] harga per ton; opsional perihal, syarat (Cash before delivery / Kredit), hari (tempo kredit), amp, nomor surat, up, ttd_nama, ttd_jabatan"},
+    "ringkasan_asisten": {
+        "nama": "Ringkasan Asisten (tabel sederhana)", "menu": "Format bawaan Asisten (bukan dari menu)",
+        "kata": (), "isi": "Judul, teks, daftar dan tabel dari jawaban Asisten, A4 portrait. Cocok untuk topik yang tidak punya format PDF di menu.",
+        "perlu": "judul, isi (markdown: teks, daftar, tabel)"},
+}
+
+
+def daftar_format_pdf(topik=None):
+    t = str(topik or "").lower()
+    cocok = [k for k, v in FORMAT_PDF.items() if k != "ringkasan_asisten" and any(w in t for w in v["kata"])]
+    pilihan = cocok + ["ringkasan_asisten"]
+    return {"format_tersedia": [{"kode": k, **{x: FORMAT_PDF[k][x] for x in ("nama", "menu", "isi", "perlu")}} for k in pilihan],
+            "ada_format_menu": bool(cocok),
+            "instruksi": "Tampilkan pilihan ini kepada pengguna sebagai daftar bernomor (nama, menu asalnya, isi singkat), lalu BERHENTI dan tunggu pengguna memilih. "
+                         "Jangan memanggil buat_pdf_format sebelum pengguna memilih. "
+                         + ("" if cocok else "Tidak ada format di menu untuk topik ini; sebutkan itu dan tawarkan Ringkasan Asisten.")}
+
+
+def _baris_rekap(customer):
+    """Baris rekap hutang satu customer (rumus menu Rekap Hutang) untuk PDF. -> (nama, baris) atau (None, pesan_error)."""
+    import penagihan as P
+    import rekap_hutang as RH
+    from crm_data import kunci_nama
+    d = _muat_dasar()
+    hari = _hari_ini()
+    sik = P.bangun_siklus(d["sj"], d["mhn"], d["kwt"], d["byr"], d["ttk"], hari)
+    nama = {}
+    for s_ in sik:
+        if s_.get("n_cus") and _sama(customer, s_["n_cus"]):
+            nama.setdefault(kunci_nama(s_["n_cus"]), s_["n_cus"])
+    if len(nama) != 1:
+        return None, f"Customer '{customer}' cocok dengan {len(nama)} nama: {sorted(nama.values())[:8]}. Sebutkan nama lengkap."
+    k, nm = next(iter(nama.items()))
+    cfg = {RH._s(r.get("kunci")): r for r in d["hcus"]}
+    info_sj = {RH._s(r.get("no_do")): r for r in d["hsj"]}
+    c = cfg.get(k, {})
+    top = int(RH._n(c.get("top_hari")) or RH.TOP_BAWAAN)
+    cek = int(RH._n(c.get("cek_hari")) or RH.CEK_BAWAAN)
+    baris = RH.bangun_rekap([x for x in sik if x.get("n_cus") and kunci_nama(x["n_cus"]) == k], d["mhn"], d["kwt"], d["byr"], info_sj, top, cek, hari, None)
+    return nm, baris
+
+
+def buat_pdf_format(format=None, customer=None, harga_incl_ppn=None, angkutan=None, bulan_bayar=None, usd=None, kurs=None, provisi=None,
+                    bea_masuk=None, kepada=None, produk=None, perihal=None, syarat=None, hari=None, amp=None, nomor=None, up=None,
+                    ttd_nama=None, ttd_jabatan=None, judul=None, isi=None):
+    """Buat PDF dengan generator yang sama seperti menu. Berkas masuk antrean unduhan di layar Asisten."""
+    if format not in FORMAT_PDF:
+        return {"error": f"Format '{format}' tidak dikenal. Pilihan: {list(FORMAT_PDF)}"}
+    h = _hari_ini()
+    if format == "rekap_piutang_customer":
+        if not customer:
+            return {"error": "customer wajib diisi."}
+        import rekap_hutang as RH
+        nm, baris = _baris_rekap(customer)
+        if nm is None:
+            return {"error": baris}
+        if not baris:
+            return {"error": f"Tidak ada data rekap untuk {nm}."}
+        data, nama = RH.ke_pdf(nm, baris, h), f"rekap_piutang_{re.sub(r'[^A-Za-z0-9]+', '_', nm).strip('_').lower()}_{h:%Y%m%d}.pdf"
+        tot = f"{round(sum(r['piutang'] for r in baris)):,}".replace(",", ".")
+        ket = f"Rekap piutang {nm}: {len(baris)} baris, total piutang Rp {tot}"
+    elif format == "lembar_kalkulasi":
+        if not harga_incl_ppn:
+            return {"error": "harga_incl_ppn (Rp per ton, termasuk PPN) wajib diisi."}
+        import kalkulasi_pdf as KP
+        m = _kalk_siapkan(customer, angkutan, bulan_bayar, usd, kurs, provisi, bea_masuk)
+        if m.get("error"):
+            return m
+        hs = m["K"].hitung(float(harga_incl_ppn), m["usd"], m["kurs"], m["bulan_bayar"], m["angkutan"], m["P"], m["provisi"], m["bea_masuk"])
+        r = m["rute"] or {}
+        data = KP.buat_pdf({"bulan": m["bulan_bayar"], "kurs": m["kurs"], "usd": m["usd"], "customer": customer or r.get("customer") or "-",
+                            "lokasi": r.get("amp") or amp or "", "hs": hs, "harga_incl": float(harga_incl_ppn), "bea_masuk": m["bea_masuk"],
+                            "provisi": m["provisi"], "bunga": m["P"].get("bunga_bulanan", 0.0075), "tanggal": h})
+        nama = f"kalkulasi_harga_{h:%Y%m%d}.pdf"
+        hrg = f"{float(harga_incl_ppn):,.0f}".replace(",", ".")
+        ket = f"Lembar kalkulasi: harga Rp {hrg}/ton, laba operasi {hs['persen_laba_operasi'] * 100:.2f}%. Asumsi: " + "; ".join(m["asumsi"])
+    elif format == "surat_penawaran":
+        import surat_pdf as SP
+        if not kepada or not produk:
+            return {"error": "kepada dan produk ([{nama, harga}]) wajib diisi."}
+        try:
+            prod = [(str(p["nama"]), float(p["harga"])) for p in produk]
+        except (KeyError, TypeError, ValueError):
+            return {"error": "produk harus berupa daftar {nama, harga} dengan harga angka (Rp per ton)."}
+        data = SP.buat_pdf({"tanggal": h, "kota": "Cilacap", "nomor": nomor or "............", "lampiran": "-", "perihal": perihal or "Penawaran Harga",
+                            "kepada": kepada, "up": up or "", "produk": prod, "ketentuan": SP.ketentuan_bawaan(syarat or "Cash before delivery", hari or 0, amp or ""),
+                            "ttd_nama": ttd_nama or TTD_BAWAAN[0], "ttd_jabatan": ttd_jabatan or TTD_BAWAAN[1]})
+        nama = f"penawaran_{re.sub(r'[^A-Za-z0-9]+', '_', kepada).strip('_').lower()[:30]}_{h:%Y%m%d}.pdf"
+        ket = f"Surat penawaran kepada {kepada}, {len(prod)} produk. Nomor surat {'diisi ' + nomor if nomor else 'dikosongkan (isi manual)'}; tanda tangan digital tidak disertakan."
+    else:
+        if not isi:
+            return {"error": "isi (markdown) wajib diisi."}
+        j = judul or "Laporan Asisten"
+        data, nama = buat_pdf(j, [("", isi)]), re.sub(r"[^A-Za-z0-9]+", "_", j).strip("_").lower()[:40] + ".pdf"
+        ket = f"Ringkasan Asisten '{j}'."
+    st.session_state.setdefault("bot_pdf_antri", []).append((nama, data))
+    return {"ok": True, "berkas": nama, "ukuran_kb": round(len(data) / 1024), "keterangan": ket,
+            "catatan": "Tombol unduh muncul di bawah jawaban ini. Beri tahu pengguna berkas sudah siap."}
+
+
 ALAT_RESMI = {
     "piutang_resmi": piutang_resmi, "rekap_hutang_resmi": rekap_hutang_resmi, "penjualan_resmi": penjualan_resmi,
     "pengiriman_resmi": pengiriman_resmi, "stok_keluar_resmi": stok_keluar_resmi, "biaya_armada_resmi": biaya_armada_resmi,
     "kas_jalan_resmi": kas_jalan_resmi, "kalkulasi_harga_resmi": kalkulasi_harga_resmi, "ban_resmi": ban_resmi,
+    "daftar_format_pdf": daftar_format_pdf, "buat_pdf_format": buat_pdf_format,
 }
 
 
@@ -589,6 +720,7 @@ ALAT:
   * kas_jalan_resmi: kas jalan/ongkos angkut per rute.
   * kalkulasi_harga_resmi: laba kotor/operasi per ton dari harga jual, harga minimum untuk target laba, kalkulasi tersimpan (riwayat).
   * ban_resmi: pembelian ban per mobil (vulkanisir/baru), jumlah, Rp, rincian.
+  * PDF: bila pengguna meminta membuat PDF/laporan cetak/surat, JANGAN langsung membuatnya. Panggil daftar_format_pdf dulu, tampilkan pilihan format yang sudah ada di menu terkait (nama, menu asalnya) ditambah Ringkasan Asisten, lalu berhenti dan tunggu pengguna memilih. Setelah dipilih, kumpulkan data yang kurang (tanya singkat bila perlu), lalu panggil buat_pdf_format. Untuk ringkasan_asisten, tulis isi markdown lengkap (angka dari alat resmi). Jangan menulis nomor surat atau tanda tangan sendiri; nomor surat kosong bila pengguna tidak menyebut.
   Bila pertanyaan menyangkut piutang dan tidak jelas menu mana, jelaskan bahwa ada dua definisi (posisi piutang di menu Piutang dan Rekap Hutang per customer) dan sebut yang kamu pakai; bila pengguna menanyakan "piutang" tanpa konteks customer, pakai piutang_resmi.
 - cari_dokumen: pencarian teks pada info internal, berita, dan dokumen pasar (pasar.dokumen). Pakai untuk pertanyaan tentang kabar, tender, regulasi, isi file/surat.
 
@@ -631,6 +763,8 @@ ALAT = [
     {"name": "kas_jalan_resmi", "description": "Kas jalan/ongkos angkut per rute dan customer dari parameter rute + harga Dexlite berlaku.", "input_schema": {"type": "object", "properties": {"customer": {"type": "string", "description": "Sebagian nama customer/AMP."}}}},
     {"name": "kalkulasi_harga_resmi", "description": "Kalkulasi harga jual per ton menurut rumus menu Kalkulasi Harga: laba kotor, laba operasi (Rp dan %) dari harga jual, atau harga minimum untuk target laba operasi; riwayat=true menampilkan hasil kalkulasi yang pernah disimpan. USD/kurs otomatis dari kedatangan aspal terbaru.", "input_schema": {"type": "object", "properties": {"harga_incl_ppn": {"type": "number", "description": "Harga jual Rp per ton, termasuk PPN."}, "customer": {"type": "string", "description": "Sebagian nama customer/AMP untuk angkutan dari kas jalan (muatan 17-18 ton)."}, "angkutan": {"type": "number", "description": "Angkutan Rp per ton (menimpa customer)."}, "bulan_bayar": {"type": "number", "description": "Lama kredit (bulan), bawaan 1."}, "usd": {"type": "number", "description": "USD per ton (bawaan: kedatangan terbaru)."}, "kurs": {"type": "number", "description": "Kurs (bawaan: kedatangan terbaru)."}, "provisi": {"type": "number", "description": "Provisi sebagai pecahan dari HPP, mis. 0.01."}, "bea_masuk": {"type": "number", "description": "Bea masuk Rp per ton."}, "target_persen": {"type": "number", "description": "Target laba operasi %, untuk harga minimum."}, "riwayat": {"type": "boolean", "description": "Tampilkan kalkulasi tersimpan."}}}},
     {"name": "ban_resmi", "description": "Pembelian ban per mobil menurut rumus menu Pembelian ban: jumlah ban dan Rp vulkanisir/baru, terakhir beli, volume, ritase, km, rincian transaksi.", "input_schema": {"type": "object", "properties": {"dari_bulan": {"type": "string", "description": "YYYY-MM"}, "sampai_bulan": {"type": "string", "description": "YYYY-MM"}, "nopol": {"type": "string", "description": "Sebagian nopol."}}}},
+    {"name": "daftar_format_pdf", "description": "WAJIB dipanggil lebih dulu setiap pengguna meminta membuat PDF/laporan cetak. Mengembalikan format PDF yang sudah ada di menu aplikasi untuk topik itu, untuk ditawarkan ke pengguna.", "input_schema": {"type": "object", "properties": {"topik": {"type": "string", "description": "Topik PDF dengan kata pengguna, mis. 'rekap piutang PT X', 'kalkulasi harga', 'penawaran'."}}}},
+    {"name": "buat_pdf_format", "description": "Buat PDF memakai format pilihan pengguna (setelah daftar_format_pdf ditampilkan dan pengguna memilih). Berkas muncul sebagai tombol unduh.", "input_schema": {"type": "object", "properties": {"format": {"type": "string", "enum": ["rekap_piutang_customer", "lembar_kalkulasi", "surat_penawaran", "ringkasan_asisten"]}, "customer": {"type": "string", "description": "Nama customer (rekap piutang; atau rute angkutan kalkulasi)."}, "harga_incl_ppn": {"type": "number", "description": "Harga jual Rp per ton termasuk PPN (lembar kalkulasi)."}, "angkutan": {"type": "number", "description": "Angkutan Rp per ton (lembar kalkulasi)."}, "bulan_bayar": {"type": "number"}, "usd": {"type": "number"}, "kurs": {"type": "number"}, "provisi": {"type": "number", "description": "Pecahan dari HPP, mis. 0.01."}, "bea_masuk": {"type": "number"}, "kepada": {"type": "string", "description": "Penerima surat penawaran."}, "produk": {"type": "array", "items": {"type": "object", "properties": {"nama": {"type": "string"}, "harga": {"type": "number", "description": "Rp per ton"}}, "required": ["nama", "harga"]}}, "perihal": {"type": "string"}, "syarat": {"type": "string", "description": "Cash before delivery atau Kredit"}, "hari": {"type": "integer", "description": "Tempo kredit (hari)."}, "amp": {"type": "string"}, "nomor": {"type": "string", "description": "Nomor surat bila pengguna menyebut."}, "up": {"type": "string"}, "ttd_nama": {"type": "string"}, "ttd_jabatan": {"type": "string"}, "judul": {"type": "string", "description": "Judul (ringkasan_asisten)."}, "isi": {"type": "string", "description": "Isi markdown (ringkasan_asisten)."}}, "required": ["format"]}},
     {"name": "cari_dokumen", "description": "Cari teks pada info internal, berita, dan dokumen pasar (pasar.dokumen).",
      "input_schema": {"type": "object", "properties": {"kata": {"type": "string", "description": "Kata kunci, dipisah spasi."},
                                                        "jenis": {"type": "string", "description": "Opsional: filter kolom jenis."}},
@@ -870,7 +1004,7 @@ def tampil(pengguna, ai=None, model=None):
                "Asisten hanya membaca data (tidak mengubah) dan mengirim potongan hasil query ke Claude untuk disusun jadi jawaban.")
     pemilik = _pemilik(pengguna)
     if c2.button("Percakapan baru", key="bot_baru", disabled=not s["bot_riwayat"]):
-        s["bot_riwayat"], s["bot_id"] = [], None
+        s["bot_riwayat"], s["bot_id"], s["bot_pdf_map"] = [], None, {}
         st.rerun()
     try:
         daftar = riwayat_daftar(dsn, pemilik)
@@ -884,12 +1018,12 @@ def tampil(pengguna, ai=None, model=None):
                 k1.caption(f"**{judul}** · {_wib(waktu)}"
                            + (" · sedang dibuka" if rid == s.get("bot_id") else ""))
                 if k2.button("Buka", key=f"bot_buka_{rid}"):
-                    s["bot_riwayat"], s["bot_id"] = riwayat_muat(dsn, pemilik, rid), rid
+                    s["bot_riwayat"], s["bot_id"], s["bot_pdf_map"] = riwayat_muat(dsn, pemilik, rid), rid, {}
                     st.rerun()
                 if k3.button("🗑", key=f"bot_hapus_{rid}", help="Hapus percakapan ini"):
                     riwayat_hapus(dsn, pemilik, rid)
                     if s.get("bot_id") == rid:
-                        s["bot_riwayat"], s["bot_id"] = [], None
+                        s["bot_riwayat"], s["bot_id"], s["bot_pdf_map"] = [], None, {}
                     st.rerun()
     try:
         ringkasan_skema(dsn)
@@ -905,7 +1039,9 @@ def tampil(pengguna, ai=None, model=None):
         with st.chat_message("assistant"):
             st.markdown(j)
             _tampil_log(log)
-            _tombol_pdf(f"bot_pdf_{i}", t, [("Pertanyaan", t), ("Jawaban", j)], "📄 Unduh PDF")
+            for n_, (nm_, data_) in enumerate(s.get("bot_pdf_map", {}).get(i, [])):
+                st.download_button(f"📄 {nm_}", data_, file_name=nm_, mime="application/pdf", key=f"bot_pdfx_{i}_{n_}")
+            _tombol_pdf(f"bot_pdf_{i}", t, [("Pertanyaan", t), ("Jawaban", j)], "📄 Unduh jawaban ini (PDF ringkas)")
     if len(s["bot_riwayat"]) > 1:
         _tombol_pdf("bot_pdf_semua", s["bot_riwayat"][0][0], [(f"{i}. {t}", j) for i, (t, j, _) in enumerate(s["bot_riwayat"], 1)],
                     "📄 Unduh seluruh percakapan (PDF)")
@@ -927,6 +1063,9 @@ def tampil(pengguna, ai=None, model=None):
                     jawab, log = f"Maaf, terjadi kesalahan: {e}", []
             st.markdown(jawab)
             _tampil_log(log)
+        antri = s.pop("bot_pdf_antri", [])
+        if antri:
+            s.setdefault("bot_pdf_map", {})[len(s["bot_riwayat"])] = antri
         s["bot_riwayat"].append((q, jawab, log))
         try:
             s["bot_id"] = riwayat_simpan(dsn, pemilik, s.get("bot_id"), s["bot_riwayat"])
