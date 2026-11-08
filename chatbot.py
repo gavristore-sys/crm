@@ -14,7 +14,7 @@ import streamlit as st
 MAKS_BARIS = 100          # baris hasil query yang dikembalikan ke Claude
 MAKS_SEL = 220            # panjang satu sel
 MAKS_HASIL = 14000        # panjang JSON hasil per query
-MAKS_PUTARAN = 10         # alat yang boleh dipanggil per pertanyaan
+MAKS_PUTARAN = 12         # alat yang boleh dipanggil per pertanyaan
 MAKS_RIWAYAT = 8          # pasang tanya-jawab sebelumnya yang dikirim ulang
 TOKEN_JAWAB = 2500
 
@@ -167,6 +167,81 @@ def cari_dokumen(dsn, kata, jenis=None, batas=8):
             con.close()
 
 
+def _tabel_crm(cur, nama):
+    cur.execute(f'select * from crm."{nama}"')
+    kol = [d[0] for d in cur.description]
+    return [dict(zip(kol, r)) for r in cur.fetchall()]
+
+
+def ringkas_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, customer=None, detail=False, top=15):
+    """Pakai rumus resmi menu Piutang (penagihan.bangun_piutang + ringkas_umur_piutang). Tanpa database, mudah diuji."""
+    import penagihan as P
+    piu, _ = P.bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd)
+    ring = P.ringkas_umur_piutang(piu, P.DASAR_KWITANSI)
+    kunci = (customer or "").strip().lower()
+    if kunci:
+        ring = [g for g in ring if kunci in str(g["customer"]).lower()]
+        piu = [p for p in piu if kunci in str(p["customer"]).lower()]
+    bucket = {b: 0.0 for b in P.BUCKET + [P.BELUM_TTK]}
+    for g in ring:
+        for b in bucket:
+            bucket[b] += g.get(b, 0.0)
+    out = {"definisi": "Posisi piutang resmi menu Piutang (tiruan laporan Analisa Posisi Piutang): kwitansi tipe P tidak batal, "
+                       "saldo awal + kwitansi dibuka - pembayaran; umur dari tanggal kwitansi; kelebihan bayar dikompensasikan sesuai aturan aplikasi.",
+           "sampai_tanggal": str(sd), "total_piutang": round(sum(g["total"] for g in ring)),
+           "total_jatuh_tempo": round(sum(g["lewat_tempo"] for g in ring)),
+           "jumlah_kwitansi_belum_lunas": sum(g["kwitansi"] for g in ring),
+           "per_umur_hari": {b: round(v) for b, v in bucket.items() if abs(v) > 0.5},
+           "jumlah_customer_dengan_saldo": sum(1 for g in ring if g["total"] > 1000),
+           "customer_terbesar": [{"customer": g["customer"], "total": round(g["total"]), "jatuh_tempo": round(g["lewat_tempo"]),
+                                  "kwitansi_belum_lunas": g["kwitansi"], "umur_terlama_hari_sejak_tanda_terima": g["terlama"],
+                                  "per_umur": {b: round(g.get(b, 0)) for b in bucket if abs(g.get(b, 0)) > 0.5}}
+                                 for g in ring[:top] if g["total"] > 1000]}
+    if detail or kunci:
+        out["kwitansi_belum_lunas"] = [{"no_kwt": p["no_kwt"], "customer": p["customer"], "tgl_kwt": p["tgl_kwt"], "nilai": round(p["nilai"]),
+                                         "sisa": round(p["sisa"]), "umur_hari": p["umur_kwt"], "jatuh_tempo": p["jatuh_tempo"] or None}
+                                        for p in sorted(piu, key=lambda x: -x["sisa"]) if not p["lunas"]][:40]
+    return out
+
+
+def piutang_resmi(dsn, sampai=None, customer=None, detail=False):
+    """Piutang menurut rumus aplikasi. sampai: YYYY-MM-DD (bawaan hari ini WIB)."""
+    from datetime import datetime, timedelta, timezone
+    import psycopg2
+    try:
+        sd = date.fromisoformat(str(sampai)[:10]) if sampai else (datetime.now(timezone(timedelta(hours=7))).date())
+    except ValueError:
+        return {"error": "Format tanggal harus YYYY-MM-DD."}
+    con = None
+    try:
+        con = psycopg2.connect(dsn, connect_timeout=15)
+        con.set_session(readonly=True, autocommit=False)
+        cur = con.cursor()
+        cur.execute("set local statement_timeout = 30000")
+        kwt, byr, ttk = _tabel_crm(cur, "kwitansi"), _tabel_crm(cur, "pembayaran"), _tabel_crm(cur, "tandaterima")
+        sj, pel = _tabel_crm(cur, "suratjalan"), _tabel_crm(cur, "pelanggan")
+        nama = {**{str(r["k_cus"]): r["n_cus"] for r in sj if r.get("k_cus")},
+                **{str(r["id"]): r["nama_customer"] for r in pel if r.get("id")}}
+        jt = {}
+        for r in pel:
+            try:
+                v = int(float(str(r.get("jt_tempo")).strip()))
+                if v > 0:
+                    jt[str(r["id"])] = v
+            except (ValueError, TypeError):
+                pass
+        return ringkas_piutang(kwt, byr, ttk, nama, jt, sd, customer, detail)
+    except Exception as e:   # noqa: BLE001
+        return {"error": str(e).strip().splitlines()[0][:400] if str(e).strip() else type(e).__name__}
+    finally:
+        if con is not None:
+            try:
+                con.rollback()
+            except Exception:   # noqa: BLE001
+                pass
+            con.close()
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def ringkasan_skema(dsn):
     """Daftar tabel + kolom + jumlah baris (tanpa tabel sensitif/biner) sebagai petunjuk untuk Claude."""
@@ -204,6 +279,7 @@ Hari ini {date.today():%A, %d-%m-%Y}. Jawab dalam bahasa Indonesia, ringkas, lan
 SUMBER JAWABAN: hanya hasil alat. Jangan menebak angka. Untuk pertanyaan data, SELALU jalankan query dulu. Bila hasil kosong, katakan apa adanya dan sebutkan filter yang dipakai.
 ALAT:
 - sql: satu query SELECT/WITH baca-saja ke database PostgreSQL (nama tabel selalu diawali schema, mis. crm.kwitansi). Maks {MAKS_BARIS} baris; pakai agregasi (sum/count/group by), filter, dan LIMIT.
+- piutang_resmi: posisi piutang customer MENURUT RUMUS RESMI aplikasi (sama dengan menu Piutang). WAJIB dipakai untuk semua pertanyaan tentang piutang, hutang customer, jatuh tempo, umur piutang, atau customer penunggak. JANGAN menghitung piutang sendiri dari crm.kwitansi dikurangi crm.pembayaran: aturan resminya (kwitansi uang muka, kwitansi batal, kompensasi kelebihan bayar, kwitansi dinyatakan lunas manual) tidak bisa ditiru lewat SQL. Sebutkan tanggal posisi dan definisinya saat menjawab.
 - cari_dokumen: pencarian teks pada info internal, berita, dan dokumen pasar (pasar.dokumen). Pakai untuk pertanyaan tentang kabar, tender, regulasi, isi file/surat.
 
 CATATAN DATA:
@@ -223,6 +299,10 @@ ALAT = [
      "input_schema": {"type": "object", "properties": {"query": {"type": "string", "description": "Query SQL PostgreSQL."},
                                                        "tujuan": {"type": "string", "description": "Satu kalimat: apa yang dicari."}},
                       "required": ["query"]}},
+    {"name": "piutang_resmi", "description": "Posisi piutang customer menurut rumus resmi aplikasi (menu Piutang): total, jatuh tempo, per umur, customer terbesar, dan rincian kwitansi bila customer disebut.",
+     "input_schema": {"type": "object", "properties": {"sampai": {"type": "string", "description": "Tanggal posisi YYYY-MM-DD (bawaan hari ini)."},
+                                                       "customer": {"type": "string", "description": "Opsional: sebagian nama customer untuk menyaring dan menampilkan rincian kwitansi."},
+                                                       "detail": {"type": "boolean", "description": "Tampilkan rincian kwitansi belum lunas."}}}},
     {"name": "cari_dokumen", "description": "Cari teks pada info internal, berita, dan dokumen pasar (pasar.dokumen).",
      "input_schema": {"type": "object", "properties": {"kata": {"type": "string", "description": "Kata kunci, dipisah spasi."},
                                                        "jenis": {"type": "string", "description": "Opsional: filter kolom jenis."}},
@@ -235,7 +315,7 @@ def _teks(blok):
     return "".join(getattr(b, "text", "") for b in blok if getattr(b, "type", "") == "text").strip()
 
 
-def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dokumen):
+def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dokumen, piutang=piutang_resmi):
     """Satu pertanyaan -> (jawaban, log_alat). riwayat = [(tanya, jawab), ...] teks saja."""
     pesan = []
     for t, j in riwayat[-MAKS_RIWAYAT:]:
@@ -269,6 +349,11 @@ def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dok
                 out = cari(dsn, (b.input or {}).get("kata", ""), (b.input or {}).get("jenis"))
                 log.append({"alat": "cari_dokumen", "tujuan": (b.input or {}).get("kata", ""), "query": "",
                             "baris": out.get("jumlah"), "error": out.get("error")})
+            elif b.name == "piutang_resmi":
+                inp = b.input or {}
+                out = piutang(dsn, inp.get("sampai"), inp.get("customer"), bool(inp.get("detail")))
+                log.append({"alat": "piutang_resmi", "tujuan": f"posisi {inp.get('sampai') or 'hari ini'} {inp.get('customer') or ''}".strip(),
+                            "query": "", "baris": out.get("jumlah_customer_dengan_saldo"), "error": out.get("error")})
             else:
                 out = {"error": "Alat tidak dikenal."}
             hasil_alat.append({"type": "tool_result", "tool_use_id": b.id,
