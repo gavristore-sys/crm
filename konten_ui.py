@@ -30,3 +30,35 @@ def tampil():
                "Tampilan baca-saja: untuk menambah, review, dan unggah video, buka dashboard asli.")
     c2.link_button("Buka dashboard", URL_DASHBOARD, icon=":material/open_in_new:")
     components.html(html, height=1100, scrolling=True)
+    _pemutar()
+
+
+def _pemutar():
+    with open(os.path.join(_DIR, "konten_data.json"), encoding="utf-8") as f:
+        docs = json.load(f)["docs"]
+    daftar = sorted(((k, v) for k, v in docs.items() if v.get("videoId") or v.get("caption")),
+                    key=lambda kv: (kv[1].get("tanggal") or "9999", kv[0]))
+    st.markdown("#### Putar video & salin caption")
+    if not daftar:
+        st.info("Belum ada konten.")
+        return
+    label = {k: f'{v.get("tanggal") or "-"} · {v.get("judul") or k}' for k, v in daftar}
+    pilih = st.selectbox("Pilih konten", [k for k, _ in daftar], format_func=lambda k: label[k], key="kt_putar")
+    v = docs[pilih]
+    kiri, kanan = st.columns([1, 1])
+    with kiri:
+        vid = v.get("videoId")
+        berkas = os.path.join(_DIR, "videos", f"{vid}.mp4") if vid else ""
+        if vid and os.path.exists(berkas):
+            st.video(berkas)
+            st.caption(v.get("videoName") or "")
+        elif vid:
+            st.info("Video belum tersalin ke CRM. Akan muncul setelah sinkron berikutnya (maksimal 1 jam).")
+        else:
+            st.info("Konten ini belum punya video.")
+    with kanan:
+        st.markdown("**Caption** (klik ikon salin di pojok kanan atas kotak)")
+        st.code(v.get("caption") or "-", language=None, wrap_lines=True)
+        if v.get("naskah"):
+            st.markdown("**Naskah voiceover**")
+            st.code(v["naskah"], language=None, wrap_lines=True)
