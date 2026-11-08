@@ -239,6 +239,123 @@ def ke_excel(nama, baris, rk, top, cek_hari, hari_ini):
     return b.getvalue()
 
 
+def _mirip_cek(v):
+    s = str(v).strip()
+    return len(s) <= 22 and sum(c.isdigit() for c in s) >= 4 and len(s.split()) <= 3
+
+
+def _tgl_x(x):
+    if isinstance(x, (datetime, date)):
+        return _tgl(x)
+    s = _s(x)
+    if len(s) >= 10 and s[4:5] == "-" and s[7:8] == "-":
+        return _tgl(s)
+    return None
+
+
+def baca_excel(data):
+    """Baca file Rekap Hutang customer (satu sheet per customer, header di baris 1). Hasil: [{nama, top, rows}], rows berisi
+    sj, jenis, no_cek, tgl_cek, nilai_cek, paket. Teks pada kolom 'info cek' yang bukan nomor cek (asal dana, nama proyek)
+    dimasukkan ke nama paket."""
+    import openpyxl
+    wb = openpyxl.load_workbook(BytesIO(data), data_only=True)
+    hasil = []
+    for ws in wb.worksheets:
+        if ws.title.lower().startswith("copy of"):
+            continue
+        h = [_s(c.value).lower().replace("\n", " ") for c in ws[1]]
+
+        def ix(f):
+            return next((i for i, v in enumerate(h) if f(v)), None)
+        isj, icek, ipk, inil = ix(lambda v: v == "no sj"), ix(lambda v: v == "info cek"), ix(lambda v: "paket" in v), ix(lambda v: v == "nilai cek")
+        itk, itop = ix(lambda v: v == "tk"), ix(lambda v: v == "top")
+        if isj is None:
+            continue
+        top = None
+        if itop is not None:
+            tv = ws.cell(row=3, column=itop + 1).value
+            top = int(tv) if isinstance(tv, (int, float)) and tv > 0 else None
+        rows = []
+        for r in ws.iter_rows(min_row=3, values_only=True):
+            def g(i):
+                return r[i] if i is not None and i < len(r) else None
+            sj = g(isj)
+            if isinstance(sj, float):
+                sj = int(sj)
+            sj = _s(sj)
+            if not sj.isdigit() or len(sj) < 6:
+                continue
+            v, t = g(icek), g(icek + 1 if icek is not None else None)
+            no_cek, bagian = "", []
+            if _s(v) and _s(v) != "-":
+                if _mirip_cek(v):
+                    no_cek = str(int(v)) if isinstance(v, float) else _s(v)
+                else:
+                    bagian.append(_s(v))
+            tgl = _tgl_x(t)
+            if tgl is None and isinstance(t, str) and _s(t) and _s(t) != "-":
+                bagian.append(_s(t))
+            if _s(g(ipk)):
+                bagian.insert(0, _s(g(ipk)))
+            nil = g(inil)
+            nil = float(nil) if isinstance(nil, (int, float)) and not isinstance(nil, bool) else 0.0
+            paket = " · ".join(dict.fromkeys(bagian))
+            jenis = "Kredit" if (_s(g(itk)).upper() == "K" or no_cek) else ""
+            if no_cek or tgl or nil or paket or jenis:
+                rows.append({"sj": sj, "jenis": jenis, "no_cek": no_cek, "tgl_cek": tgl.isoformat() if tgl else "",
+                             "nilai_cek": nil or "", "paket": paket})
+        hasil.append({"nama": ws.title, "top": top, "rows": rows})
+    return hasil
+
+
+def impor_excel_ui(st, pd, siklus, kunci_nama, ws_c, ws_s, cfg_c, info_sj, pengguna):
+    """Isi awal info cek, nama paket, dan TOP dari file Excel. Hanya mengisi yang masih kosong (tidak menimpa isian manual)."""
+    with st.expander("Impor awal dari Excel Rekap Hutang (info cek, nama paket, TOP)"):
+        up = st.file_uploader("File Excel (satu sheet per customer)", type=["xlsx"], key="rh_up")
+        if not up:
+            return
+        data = up.getvalue()
+        kunci_c = (up.name, len(data))
+        if st.session_state.get("rh_up_k") != kunci_c:
+            st.session_state["rh_up_k"], st.session_state["rh_up_h"] = kunci_c, baca_excel(data)
+        sheets = st.session_state["rh_up_h"]
+        sj_cus = {s["no_do"]: kunci_nama(s["n_cus"]) for s in siklus if s.get("n_cus")}
+        nama_cus = {kunci_nama(s["n_cus"]): s["n_cus"] for s in siklus if s.get("n_cus")}
+        ringkas_t, sj_baru, top_baru, sudah = [], {}, {}, 0
+        for sh in sheets:
+            suara = {}
+            for r in sh["rows"]:
+                k = sj_cus.get(r["sj"])
+                if k:
+                    suara[k] = suara.get(k, 0) + 1
+            kc = max(suara, key=suara.get) if suara else None
+            cocok = [r for r in sh["rows"] if r["sj"] in sj_cus]
+            ringkas_t.append({"Sheet": sh["nama"], "Customer di sistem": nama_cus.get(kc, "(tidak ditemukan)"),
+                              "TOP": sh["top"], "SJ berisi data": len(sh["rows"]), "SJ cocok dengan sistem": len(cocok)})
+            if kc and sh["top"] and not _n(cfg_c.get(kc, {}).get("top_hari")):
+                top_baru[kc] = sh["top"]
+            for r in cocok:
+                if r["sj"] in sj_baru:
+                    continue
+                lama = info_sj.get(r["sj"], {})
+                isi = {k: r[k] for k in ("jenis", "no_cek", "tgl_cek", "nilai_cek", "paket") if r[k] != "" and not _s(lama.get(k))}
+                if isi:
+                    sj_baru[r["sj"]] = isi
+                else:
+                    sudah += 1
+        st.dataframe(pd.DataFrame(ringkas_t), hide_index=True, width="stretch")
+        st.caption(f"Akan diisi: {len(sj_baru)} surat jalan dan TOP untuk {len(top_baru)} customer. Isian yang sudah ada tidak ditimpa. "
+                   "Teks di kolom info cek yang bukan nomor cek (asal dana, nama proyek) masuk ke Nama paket.")
+        if (sj_baru or top_baru) and st.button("Terapkan ke database", type="primary", key="rh_terapkan"):
+            if sj_baru:
+                simpan_sj(ws_s, sj_baru, pengguna["username"])
+            if top_baru:
+                simpan_customer(ws_c, {k: {"customer": nama_cus.get(k, ""), "top_hari": v} for k, v in top_baru.items()},
+                                pengguna["username"])
+            st.session_state["pesan"] = f"Impor selesai: {len(sj_baru)} SJ, TOP {len(top_baru)} customer."
+            st.rerun()
+
+
 def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini):
     """Halaman Streamlit. siklus sudah disaring sesuai hak akses pengguna; plafon_dari(kunci) memberi plafon bawaan."""
     st.subheader("Rekap hutang customer")
@@ -271,6 +388,9 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
             st.session_state["pesan"] = "Pengaturan disimpan."
             st.rerun()
 
+    if bisa_edit:
+        impor_excel_ui(st, pd, siklus, kunci_nama, ws_c, ws_s, cfg_c, info_sj, pengguna)
+
     sik = [s for s in siklus if s.get("n_cus") and kunci_nama(s["n_cus"]) == kunci]
     baris = bangun_rekap(sik, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_po)
     if not baris:
@@ -302,22 +422,26 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
                         "Nilai cek": r["nilai_cek"] or None, "Sisa hari cek": r["sisa_cek"], "Nama paket": r["paket"],
                         "Status": r["status"]} for r in tampil_b])
     kc = st.column_config
-    rpf = dict(format="localized")
+    rpf = dict(format="localized", width=140)
+    tg_ = dict(format="DD-MM-YYYY", width=110)
+    cfg_kol = {"PO": kc.TextColumn(width=190), "No SJ": kc.TextColumn(width=100), "Tgl kirim": kc.DateColumn(**tg_),
+               "Kg": kc.NumberColumn(format="localized", width=90), "Tgl kwt": kc.DateColumn(**tg_),
+               "No kwt": kc.TextColumn(width=200), "Nilai kwt": kc.NumberColumn(**rpf), "Tgl bayar": kc.DateColumn(**tg_),
+               "Nilai bayar": kc.NumberColumn(**rpf), "Piutang": kc.NumberColumn(**rpf), "Umur": kc.NumberColumn(width=70),
+               "Jatuh tempo": kc.DateColumn(**tg_), "Piutang JT": kc.NumberColumn(**rpf),
+               "Jenis": kc.SelectboxColumn(options=["Tunai", "Kredit"], width=100), "No cek": kc.TextColumn(width=160),
+               "Tgl cek": kc.DateColumn(**tg_), "Nilai cek": kc.NumberColumn(format="localized", min_value=0, width=140),
+               "Sisa hari cek": kc.NumberColumn(width=120), "Nama paket": kc.TextColumn(width=380),
+               "Status": kc.TextColumn(width=150)}
     ed = st.data_editor(
         df, hide_index=True, width="stretch", key=f"rh_ed_{kunci}_{hanya}_{len(tampil_b)}",
         disabled=True if not bisa_edit else [c for c in df.columns if c not in ("Jenis", "No cek", "Tgl cek", "Nilai cek", "Nama paket")],
-        column_config={"Kg": kc.NumberColumn(**rpf), "Nilai kwt": kc.NumberColumn(**rpf), "Nilai bayar": kc.NumberColumn(**rpf),
-                       "Piutang": kc.NumberColumn(**rpf), "Piutang JT": kc.NumberColumn(**rpf),
-                       "Nilai cek": kc.NumberColumn(format="localized", min_value=0),
-                       "Jenis": kc.SelectboxColumn(options=["Tunai", "Kredit"]),
-                       "Tgl cek": kc.DateColumn(format="DD-MM-YYYY"), "Tgl kirim": kc.DateColumn(format="DD-MM-YYYY"),
-                       "Tgl kwt": kc.DateColumn(format="DD-MM-YYYY"), "Tgl bayar": kc.DateColumn(format="DD-MM-YYYY"),
-                       "Jatuh tempo": kc.DateColumn(format="DD-MM-YYYY")})
+        column_config=cfg_kol)
     gt = pd.DataFrame([{"PO": "GRAND TOTAL", "Kg": sum(r["kg"] for r in tampil_b if r["nilai_kwt"]),
                         "Nilai kwt": sum(r["nilai_kwt"] for r in tampil_b), "Nilai bayar": sum(r["bayar"] for r in tampil_b),
                         "Piutang": sum(r["piutang"] for r in tampil_b), "Piutang JT": sum(r["piutang_jt"] for r in tampil_b)}]).reindex(columns=df.columns)
     st.dataframe(gt, hide_index=True, width="stretch",
-                 column_config={k: kc.NumberColumn(format="localized") for k in ("Kg", "Nilai kwt", "Nilai bayar", "Piutang", "Piutang JT")})
+                 column_config=cfg_kol)
     if bisa_edit:
         ubah = {}
         for i in range(len(df)):
