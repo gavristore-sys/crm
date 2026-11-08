@@ -35,6 +35,53 @@ TOPIK_BERITA = {
 }
 
 
+_DSN = None   # diisi jalankan(); dipakai untuk membaca sumber tambahan dari menu Wawasan
+
+
+def sumber_tambahan(jenis):
+    """Sumber tambahan yang ditambah admin lewat menu Wawasan > Sumber data (pasar.sumber_tambahan). Gagal baca = daftar kosong."""
+    if not _DSN:
+        return []
+    try:
+        import psycopg2
+        con = psycopg2.connect(_DSN, connect_timeout=15)
+        try:
+            cur = con.cursor()
+            cur.execute(f"SELECT topik, kueri FROM {SKEMA}.sumber_tambahan WHERE aktif AND jenis = %s ORDER BY id", (jenis,))
+            return cur.fetchall()
+        finally:
+            con.close()
+    except Exception as e:   # noqa: BLE001
+        print(f" sumber tambahan ({jenis}): {type(e).__name__}: {e}", file=sys.stderr)
+        return []
+
+
+def baca_rss(isi, topik, per=10):
+    """RSS 2.0 (item) atau Atom (entry) -> [(tgl, judul, sumber, tautan, topik)]."""
+    akar = ET.fromstring(isi)
+    out = []
+    ns = "{http://www.w3.org/2005/Atom}"
+    butir = list(akar.iter("item")) or list(akar.iter(ns + "entry"))
+    for it in butir[:per]:
+        judul = unescape((it.findtext("title") or it.findtext(ns + "title") or "").strip())
+        tautan = (it.findtext("link") or "").strip()
+        if not tautan:
+            el = it.find(ns + "link")
+            tautan = (el.get("href") if el is not None else "") or ""
+        sumber = unescape((it.findtext("source") or "").strip())
+        raw = it.findtext("pubDate") or it.findtext(ns + "updated") or it.findtext(ns + "published")
+        try:
+            tgl = parsedate_to_datetime(raw).astimezone(timezone.utc)
+        except Exception:   # noqa: BLE001
+            try:
+                tgl = datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+            except Exception:   # noqa: BLE001
+                tgl = datetime.now(timezone.utc)
+        if judul and tautan:
+            out.append((tgl, judul, sumber, tautan, topik))
+    return out
+
+
 def ambil(url, tunggu=30, referer=None):
     h = {"User-Agent": UA, "Accept": "*/*", "Accept-Language": "en,id;q=0.8"}
     if referer:
@@ -334,6 +381,19 @@ def sumber_berita(contoh=None, per_kueri=8):
                         out.append((tgl, judul, sumber, tautan, topik))
             except Exception as e:   # noqa: BLE001
                 print(f"  berita '{q}': {type(e).__name__}: {e}", file=sys.stderr)
+    if contoh is None:   # sumber tambahan dari menu Wawasan: kata kunci Google News dan RSS
+        for topik, q in sumber_tambahan("berita"):
+            try:
+                url = "https://news.google.com/rss/search?q=" + urllib.parse.quote(q + " when:7d") + "&hl=id&gl=ID&ceid=ID:id"
+                out += baca_rss(ambil(url), topik, per_kueri)
+            except Exception as e:   # noqa: BLE001
+                print(f" berita tambahan '{q}': {type(e).__name__}: {e}", file=sys.stderr)
+        for topik, url in sumber_tambahan("rss"):
+            try:
+                host = urllib.parse.urlparse(url).netloc
+                out += [(t, j, s or host, l, tp) for t, j, s, l, tp in baca_rss(ambil(url), topik, per_kueri)]
+            except Exception as e:   # noqa: BLE001
+                print(f" rss '{url}': {type(e).__name__}: {e}", file=sys.stderr)
     if not out:
         raise ValueError("tidak ada berita terbaca")
     # hilangkan duplikat tautan (satu berita bisa muncul di beberapa kueri)
@@ -369,6 +429,10 @@ CREATE TABLE IF NOT EXISTS {SKEMA}.dokumen (
     dibuat timestamptz NOT NULL DEFAULT now(),
     cari tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(judul,'') || ' ' || isi)) STORED);
 CREATE INDEX IF NOT EXISTS pasar_dokumen_tgl ON {SKEMA}.dokumen (tanggal DESC, jenis);
+-- Sumber tambahan yang diisi admin lewat menu Wawasan > Sumber data (kata kunci berita Google News atau alamat RSS).
+CREATE TABLE IF NOT EXISTS {SKEMA}.sumber_tambahan (
+    id bigserial PRIMARY KEY, jenis text NOT NULL, topik text NOT NULL, kueri text NOT NULL, aktif boolean NOT NULL DEFAULT true,
+    dibuat_oleh text, dibuat timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS pasar_dokumen_cari ON {SKEMA}.dokumen USING gin (cari);
 """
 
@@ -441,6 +505,8 @@ def tulis(cur, jenis, rows):
 
 def jalankan(dsn=None, uji=False, cetak=print):
     """Ambil semua sumber; tulis ke database (kecuali uji). Mengembalikan daftar (nama, ok, baris, pesan)."""
+    global _DSN
+    _DSN = dsn
     hasil, paket, arsip = [], [], []
     for nama, fn, jenis in SUMBER:
         try:

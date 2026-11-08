@@ -771,6 +771,141 @@ def _tab_ringkasan(dsn):
                                     "Pesan": (s["pesan"] or "")[:80]} for s in stt]), hide_index=True, width="stretch")
 
 
+# ------------------------------------------------------------------ Sumber data (apa yang dikumpulkan, dari mana, dan tambahan dari admin)
+SUMBER_OTOMATIS = [
+    ("Kurs USD/IDR", "frankfurter.dev (kurs referensi ECB)"), ("Brent, WTI, gas alam", "tradingeconomics.com"),
+    ("Bunker Singapura VLSFO, MGO, HSFO", "shipandbunker.com"), ("Bitumen kontrak utama", "shfe.cn (bursa Shanghai)"),
+    ("Dexlite Jawa Tengah dan Jawa Barat", "API publik MyPertamina"), ("Inflasi dan PDB Indonesia", "worldbank.org"),
+    ("Berita 4 topik (aspal & infrastruktur, minyak & energi, ekonomi, politik & kebijakan)", "Google News RSS, 7 hari terakhir"),
+]
+
+
+def _rss_uji(url):
+    """Unduh dan baca RSS/Atom sekali untuk memastikan alamatnya benar. Mengembalikan jumlah butir berita."""
+    import urllib.request
+    import xml.etree.ElementTree as ET
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; CRM-Wawasan)"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        akar = ET.fromstring(r.read(2_000_000))
+    return len(list(akar.iter("item"))) or len(list(akar.iter("{http://www.w3.org/2005/Atom}entry")))
+
+
+def _tab_sumber(dsn, pengguna):
+    oleh = str((pengguna or {}).get("username") or "admin")
+    st.markdown("**Sumber otomatis** (diambil tiap hari pukul 06.00 WIB)")
+    st.dataframe(pd.DataFrame(SUMBER_OTOMATIS, columns=["Data", "Sumber"]), hide_index=True, width="stretch")
+    stat = data_status(dsn)
+    if stat:
+        st.markdown("**Hasil pengambilan terakhir per sumber**")
+        st.dataframe(pd.DataFrame([{
+            "Sumber": x["sumber"], "Status": "✅ berhasil" if x["ok"] else "❌ gagal", "Baris": x["baris"],
+            "Waktu (WIB)": pd.Timestamp(x["waktu"]).tz_convert("Asia/Jakarta").strftime("%d-%m-%Y %H:%M"),
+            "Pesan": "" if x["ok"] else (x["pesan"] or "")[:120]} for x in stat]), hide_index=True, width="stretch")
+        st.caption("Sumber berstatus gagal biasanya karena format halaman situs berubah. Data lama tetap tersimpan.")
+    seri = _ambil(dsn, "select s.seri, s.deskripsi, s.satuan, s.sumber, s.frekuensi, s.kelompok, max(h.tanggal) as terakhir, count(h.tanggal) as n "
+                       "from pasar.seri s left join pasar.harga h on h.seri = s.seri group by s.seri, s.deskripsi, s.satuan, s.sumber, s.frekuensi, s.kelompok "
+                       "order by s.kelompok, s.seri")
+    if seri:
+        st.markdown("**Seri harga yang tersimpan**")
+        st.dataframe(pd.DataFrame([{
+            "Seri": x["seri"], "Keterangan": x["deskripsi"], "Satuan": x["satuan"], "Sumber": x["sumber"], "Frekuensi": x["frekuensi"],
+            "Kelompok": KELOMPOK_NAMA.get(x["kelompok"], x["kelompok"]), "Data terakhir": x["terakhir"], "Jumlah hari": x["n"]} for x in seri]),
+            hide_index=True, width="stretch")
+    topik = _ambil(dsn, "select coalesce(topik, '-') as topik, count(*) as n, max(tgl) as terakhir from pasar.berita "
+                        "where tgl >= now() - interval '30 days' group by 1 order by 2 desc")
+    if topik:
+        st.markdown("**Berita 30 hari terakhir per topik**")
+        st.dataframe(pd.DataFrame([{"Topik": x["topik"], "Jumlah": x["n"], "Terbaru": pd.Timestamp(x["terakhir"]).tz_convert("Asia/Jakarta").strftime("%d-%m-%Y %H:%M")}
+                                   for x in topik]), hide_index=True, width="stretch")
+    st.divider()
+    st.markdown("### Sumber tambahan (dari Anda)")
+    try:
+        ekstra = _ambil(dsn, "select id, jenis, topik, kueri, aktif, dibuat_oleh, dibuat from pasar.sumber_tambahan order by id")
+    except Exception as e:   # noqa: BLE001
+        st.error("Tabel sumber tambahan belum ada. Jalankan SQL pembuatan tabel pasar.sumber_tambahan di Supabase. " + str(e).splitlines()[0][:120])
+        return
+    if ekstra:
+        for x in ekstra:
+            c1, c2, c3 = st.columns([6, 1.6, 1])
+            jenis = "Kata kunci berita" if x["jenis"] == "berita" else "RSS"
+            c1.caption(f"**{x['topik']}** · {jenis}: {x['kueri']}" + ("" if x["aktif"] else " · (nonaktif)"))
+            if c2.button("Nonaktifkan" if x["aktif"] else "Aktifkan", key=f"wa_sx_t_{x['id']}"):
+                _ambil_tulis(dsn, "update pasar.sumber_tambahan set aktif = not aktif where id = %s", (x["id"],))
+                st.rerun()
+            if c3.button("🗑", key=f"wa_sx_h_{x['id']}", help="Hapus sumber ini"):
+                _ambil_tulis(dsn, "delete from pasar.sumber_tambahan where id = %s", (x["id"],))
+                st.rerun()
+        st.caption("Sumber tambahan ikut diambil pada pengambilan harian berikutnya (06.00 WIB), hasilnya muncul di tab Berita.")
+    else:
+        st.caption("Belum ada sumber tambahan.")
+    topik_ada = sorted({x["topik"] for x in topik if x["topik"] != "-"} | {x["topik"] for x in ekstra})
+    with st.expander("➕ Tambah kata kunci berita"):
+        with st.form("wa_f_kunci", clear_on_submit=True):
+            t = st.text_input("Topik (pengelompokan di tab Berita)", placeholder="mis. Pesaing, Tender, Pelabuhan Cilacap")
+            q = st.text_input("Kata kunci pencarian berita", placeholder="mis. tender aspal curah Jawa Tengah")
+            if st.form_submit_button("Simpan kata kunci"):
+                if not t.strip() or not q.strip():
+                    st.error("Topik dan kata kunci wajib diisi.")
+                else:
+                    _ambil_tulis(dsn, "insert into pasar.sumber_tambahan (jenis, topik, kueri, dibuat_oleh) values ('berita', %s, %s, %s)", (t.strip(), q.strip(), oleh))
+                    st.success("Tersimpan. Diambil mulai pengambilan harian berikutnya.")
+                    st.rerun()
+        if topik_ada:
+            st.caption("Topik yang sudah ada: " + ", ".join(topik_ada))
+    with st.expander("➕ Tambah alamat RSS (situs berita, instansi, dll)"):
+        with st.form("wa_f_rss", clear_on_submit=True):
+            t = st.text_input("Topik", key="wa_rss_topik", placeholder="mis. Kementerian PU")
+            u = st.text_input("Alamat RSS / Atom (https://...)", key="wa_rss_url")
+            if st.form_submit_button("Uji dan simpan"):
+                u = u.strip()
+                if not t.strip() or not re.match(r"^https?://", u):
+                    st.error("Topik wajib diisi dan alamat harus diawali http:// atau https://.")
+                else:
+                    try:
+                        n = _rss_uji(u)
+                    except Exception as e:   # noqa: BLE001
+                        n = -1
+                        st.error(f"Alamat tidak bisa dibaca sebagai RSS/Atom: {type(e).__name__}. Tidak disimpan.")
+                    if n == 0:
+                        st.error("Alamat terbaca tetapi tidak berisi berita. Tidak disimpan.")
+                    elif n > 0:
+                        _ambil_tulis(dsn, "insert into pasar.sumber_tambahan (jenis, topik, kueri, dibuat_oleh) values ('rss', %s, %s, %s)", (t.strip(), u, oleh))
+                        st.success(f"Terbaca {n} berita. Tersimpan, diambil mulai pengambilan harian berikutnya.")
+                        st.rerun()
+    with st.expander("➕ Input harga manual (seri baru atau tambah nilai)"):
+        st.caption("Untuk data yang tidak bisa diambil otomatis (mis. harga dari pesan pemasok, harga pesaing). Satu baris per tanggal dan seri.")
+        with st.form("wa_f_manual", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            nama = c1.text_input("Nama seri", placeholder="mis. Harga pesaing Cilacap")
+            satuan = c2.text_input("Satuan", placeholder="mis. Rp/kg, USD/ton")
+            c3, c4 = st.columns(2)
+            tgl = c3.date_input("Tanggal", value=date.today(), key="wa_man_tgl")
+            nilai = c4.number_input("Nilai", value=0.0, format="%.2f", key="wa_man_nilai")
+            kel = st.selectbox("Kelompok", list(KELOMPOK_NAMA), format_func=lambda k: KELOMPOK_NAMA[k], index=len(KELOMPOK_NAMA) - 1, key="wa_man_kel")
+            desk = st.text_input("Keterangan (opsional)", key="wa_man_desk")
+            if st.form_submit_button("Simpan nilai"):
+                ada = _ambil(dsn, "select sumber from pasar.seri where seri = %s", (nama.strip(),))
+                if not nama.strip() or not satuan.strip():
+                    st.error("Nama seri dan satuan wajib diisi.")
+                elif ada and ada[0]["sumber"] != "input manual":
+                    st.error("Nama itu dipakai seri otomatis. Pakai nama lain.")
+                else:
+                    _ambil_tulis(dsn, "insert into pasar.seri (seri, deskripsi, satuan, sumber, frekuensi, kelompok) values (%s, %s, %s, 'input manual', 'manual', %s) "
+                                      "on conflict (seri) do update set deskripsi = coalesce(nullif(excluded.deskripsi, ''), pasar.seri.deskripsi), satuan = excluded.satuan, kelompok = excluded.kelompok",
+                                 (nama.strip(), desk.strip(), satuan.strip(), kel))
+                    _ambil_tulis(dsn, "insert into pasar.harga (tanggal, seri, nilai, satuan, sumber) values (%s, %s, %s, %s, 'input manual') "
+                                      "on conflict (tanggal, seri) do update set nilai = excluded.nilai, satuan = excluded.satuan, sumber = excluded.sumber, diambil = now()",
+                                 (tgl, nama.strip(), nilai, satuan.strip()))
+                    data_harga.clear()
+                    st.success("Tersimpan. Seri muncul di tab Pasar.")
+                    st.rerun()
+
+
+def _ambil_tulis(dsn, sql, params=()):
+    with _sambung(dsn) as con, con.cursor() as cur:
+        cur.execute(sql, params)
+
+
 def tampil(pengguna, ai=None, model=None):
     """Titik masuk dari app.py. Hanya admin."""
     if (pengguna or {}).get("peran") != "admin":
@@ -781,7 +916,7 @@ def tampil(pengguna, ai=None, model=None):
         return
     dsn = _dsn()
     st.caption("Data pasar eksternal (otomatis tiap hari) dan info internal. Info internal ikut menjadi bahan chatbot dan analisa harga/pasokan aspal.")
-    t1, t2, t3, t4 = st.tabs(["Pasar", "Berita", "Info internal", "Ringkasan"])
+    t1, t2, t3, t4, t5 = st.tabs(["Pasar", "Berita", "Info internal", "Ringkasan", "Sumber data"])
     try:
         with t1:
             _tab_pasar(dsn)
@@ -793,6 +928,8 @@ def tampil(pengguna, ai=None, model=None):
             _daftar_info(dsn, ai, model)
         with t4:
             _tab_ringkasan(dsn)
+        with t5:
+            _tab_sumber(dsn, pengguna)
     except Exception as e:   # noqa: BLE001
         st.error(f"Gagal membaca database: {e}")
         st.caption("Pastikan tabel sudah dibuat (buat_tabel_wawasan.sql) dan akun database_url boleh membaca schema pasar.")
