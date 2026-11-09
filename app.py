@@ -4121,9 +4121,13 @@ def batal_ubah_surat():
 
 if tab_surat is not None:
     with tab_surat:
-        st.subheader("Surat penawaran harga")
+        _sk_jenis = st.radio("Jenis surat", ["Surat penawaran harga", "Surat tugas perjalanan dinas"], horizontal=True, key="sk_jenis",
+                             label_visibility="collapsed")
         id_reg = _rahasia("drive_file_nomor_surat")
-        if not id_reg:
+        if _sk_jenis == "Surat tugas perjalanan dinas":
+            import perdin
+            perdin.tampil(st, buka_sheet(), pengguna, hari_ini())
+        elif not id_reg:
             st.info("Belum diatur. Isi `drive_file_nomor_surat` di Secrets dengan alamat berkas register nomor surat (NOMOR SURAT KELUAR.xlsx) di Google Drive. "
                     "Akun Google Drive yang dipakai aplikasi harus bisa mengubah berkas itu.")
         else:
