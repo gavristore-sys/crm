@@ -4093,6 +4093,7 @@ def mulai_ubah_surat(rec, isi):
     kid = str(daftar[idx - 1]["id"]) if idx else "0"
     ss[f"sk_ttd_{kid}"] = isi.get("ttd_nama", "")
     ss[f"sk_jab_{kid}"] = isi.get("ttd_jabatan", "")
+    ss["sk_bagian"] = "Input surat penawaran"
     ss["sk_edit"] = {"nomor": rec["nomor"], "baris": rec.get("baris_register", ""), "isi": isi, "ket": isi.get("ketentuan", ""),
                      "ctrl": _ctrl_ket(syarat, tempo, amp, cek), "customer_lama": rec.get("customer", "")}
     ss.pop("sk_hasil", None)
@@ -4111,221 +4112,225 @@ if tab_surat is not None:
                     "Akun Google Drive yang dipakai aplikasi harus bisa mengubah berkas itu.")
         else:
             id_reg = nsr.id_berkas(id_reg)
-            edit_s = st.session_state.get("sk_edit")
-            if edit_s:
-                st.warning(f"Mode ubah surat **{edit_s['nomor']}**. Nomor dan tanggal surat tetap. Perubahan disimpan ke riwayat dan nama customer di register "
-                           "ikut diperbarui.")
-                st.button("Batal ubah", on_click=batal_ubah_surat, key="sk_batal_ubah")
-            sk1, sk2 = st.columns(2)
-            tgl_s = sk1.date_input("Tanggal surat", value=hari_ini(), key="sk_tgl", disabled=bool(edit_s))
-            opsi_cus = [""] + sorted({str(n_).strip() for n_ in df["nama_customer"] if str(n_).strip()}, key=str.upper)
-            kepada_s = sk2.selectbox("Kepada Yth (pilih customer atau ketik nama baru)", opsi_cus, accept_new_options=True, key="sk_kepada")
-            slot_s = None
-            try:
-                slot_s = intip_nomor(id_reg, tgl_s.year)
-                if not edit_s:
-                    st.info(f"Nomor surat berikutnya: **{nsr.format_nomor(slot_s['nomor'], nsr.KODE_PENAWARAN, tgl_s)}** "
-                            f"(baris {slot_s['baris']} di sheet {tgl_s.year}). Nomor baru dipastikan saat tombol Buat surat ditekan.")
-            except (nsr.RegisterError, drive_io.DriveError) as e:
-                st.error(str(e))
-            except Exception as e:
-                st.error(f"Register nomor surat tidak bisa dibaca: {e}")
-            f1, f2, f3 = st.columns(3)
-            kota_s = f1.text_input("Kota", "Cilacap", key="sk_kota")
-            lamp_s = f2.text_input("Lampiran", "-", key="sk_lamp")
-            perihal_s = f3.text_input("Perihal", "Penawaran Harga", key="sk_perihal")
-            di_s, up_s = st.columns(2)
-            di_s = di_s.text_input("Di", "Tempat", key="sk_di")
-            up_s = up_s.text_input("Up (opsional)", "", key="sk_up", placeholder="mis. Bapak Deddy",
-                                   help="Bila diisi, muncul baris 'Up : ...' di bawah 'Di Tempat'.")
-            pembuka_s = st.text_area("Kalimat pembuka", surat_pdf.PEMBUKA_BAWAAN, height=90, key="sk_pembuka")
-            st.markdown("**Produk dan harga**")
-            if edit_s:
-                produk_awal = pd.DataFrame([{"Jenis produk": n_, "Harga per ton (Rp)": int(round(float(h_)))} for n_, h_ in edit_s["isi"].get("produk", [])]
-                                           or {"Jenis produk": [""], "Harga per ton (Rp)": [0]})
-            else:
-                produk_awal = pd.DataFrame({"Jenis produk": ["Aspal Curah Pen 60/70"], "Harga per ton (Rp)": [0]})
-            produk_s = st.data_editor(produk_awal, num_rows="dynamic",
-                                      hide_index=True, width="stretch", key=f"sk_produk_{edit_s['nomor']}" if edit_s else "sk_produk",
-                                      column_config={"Harga per ton (Rp)": st.column_config.NumberColumn(min_value=0, step=1000, format="localized")})
-            h1, h2, h3, h4 = st.columns([2, 1, 2, 2])
-            syarat_s = h1.radio("Syarat pembayaran", ["Cash before delivery", "Kredit"], horizontal=True, key="sk_syarat")
-            tempo_s = h2.number_input("Tempo (hari)", min_value=1, max_value=365, value=30, step=1, key="sk_tempo",
-                                      disabled=syarat_s != "Kredit")
-            amp_s = h3.text_input("Lokasi AMP tujuan", "", key="sk_amp", placeholder="mis. Sleman")
-            cek_s = h4.checkbox("Jaminan cek", value=True, key="sk_cek", disabled=syarat_s != "Kredit",
-                                help="Kredit tanpa jaminan cek: kalimatnya menjadi 'di transfer ke :'.")
-            st.caption("Teks Ketentuan di bawah mengikuti pilihan ini. Mengubah syarat, tempo, atau lokasi AMP akan menyusun ulang teksnya.")
-            ket_bawaan_s = surat_pdf.ketentuan_bawaan(syarat_s, tempo_s if syarat_s == "Kredit" else 0, amp_s, cek_s)
-            ctrl_s = _ctrl_ket(syarat_s, tempo_s, amp_s, cek_s)
-            if edit_s and ctrl_s == edit_s["ctrl"]:
-                ket_bawaan_s = edit_s["ket"]      # teks Ketentuan tersimpan (selama pengaturan di atas belum diubah)
-            ket_s = st.text_area("Ketentuan (satu baris satu poin; awali dengan > untuk baris tebal tanpa tanda strip)", ket_bawaan_s,
-                                 height=190, key=("sk_ket_e" + str(edit_s["nomor"]) + "_" if edit_s else "sk_ket_")
-                                 + f"{syarat_s}_{tempo_s if syarat_s == 'Kredit' else 0}_{amp_s.strip()}_{int(bool(cek_s))}")
-            penutup_s = st.text_area("Kalimat penutup", surat_pdf.PENUTUP_BAWAAN, height=70, key="sk_penutup")
-            try:
-                daftar_ttd = muat_ttd()
-            except Exception as e:
-                daftar_ttd = []
-                st.warning(f"Daftar tanda tangan tidak bisa dibaca: {e}")
-            pil_ttd = st.selectbox("Tanda tangan digital", range(len(daftar_ttd) + 1), key="sk_ttd_pil",
-                                   format_func=lambda i_: "(tanpa tanda tangan digital)" if i_ == 0
-                                   else f"{daftar_ttd[i_ - 1]['nama']} - {daftar_ttd[i_ - 1]['jabatan']}")
-            ent_ttd = daftar_ttd[pil_ttd - 1] if pil_ttd else None
-            kid_ttd = ent_ttd["id"] if ent_ttd else "0"
-            g1, g2, g3, g4 = st.columns(4)
-            ttd_n = g1.text_input("Penandatangan", ent_ttd["nama"] if ent_ttd else "Junior S", key=f"sk_ttd_{kid_ttd}")
-            ttd_j = g2.text_input("Jabatan", ent_ttd["jabatan"] if ent_ttd else "Marketing Manager", key=f"sk_jab_{kid_ttd}")
-            cp_n = g3.text_input("Contact person", "Junior", key="sk_cpn")
-            cp_h = g4.text_input("No. HP contact person", "081211112504", key="sk_cph")
-            pic_s = st.text_input("PIC di register", cp_n, key="sk_pic", help="Kolom PIC di register nomor surat.")
-            if edit_s:
-                simpan_ubah = st.button(f"Simpan perubahan surat {edit_s['nomor']}", type="primary", disabled=not bisa_input, key="sk_simpan_ubah")
-            if edit_s and simpan_ubah:
-                produk_ok = [(str(r_["Jenis produk"]).strip(), float(r_["Harga per ton (Rp)"] or 0)) for r_ in produk_s.to_dict("records")
-                             if str(r_["Jenis produk"]).strip() and str(r_["Jenis produk"]).strip().lower() != "nan"]
-                if not str(kepada_s).strip():
-                    st.error("Isi nama customer (Kepada Yth).")
-                elif not produk_ok or any(h_ <= 0 for _, h_ in produk_ok):
-                    st.error("Isi minimal satu produk dan harga per ton harus lebih dari 0.")
+            _sk_bag = st.radio("Bagian surat", ["Input surat penawaran", "Data surat penawaran"], horizontal=True,
+                               key="sk_bagian", label_visibility="collapsed")
+            if _sk_bag == "Input surat penawaran":
+                edit_s = st.session_state.get("sk_edit")
+                if edit_s:
+                    st.warning(f"Mode ubah surat **{edit_s['nomor']}**. Nomor dan tanggal surat tetap. Perubahan disimpan ke riwayat dan nama customer di register "
+                               "ikut diperbarui.")
+                    st.button("Batal ubah", on_click=batal_ubah_surat, key="sk_batal_ubah")
+                sk1, sk2 = st.columns(2)
+                tgl_s = sk1.date_input("Tanggal surat", value=hari_ini(), key="sk_tgl", disabled=bool(edit_s))
+                opsi_cus = [""] + sorted({str(n_).strip() for n_ in df["nama_customer"] if str(n_).strip()}, key=str.upper)
+                kepada_s = sk2.selectbox("Kepada Yth (pilih customer atau ketik nama baru)", opsi_cus, accept_new_options=True, key="sk_kepada")
+                slot_s = None
+                try:
+                    slot_s = intip_nomor(id_reg, tgl_s.year)
+                    if not edit_s:
+                        st.info(f"Nomor surat berikutnya: **{nsr.format_nomor(slot_s['nomor'], nsr.KODE_PENAWARAN, tgl_s)}** "
+                                f"(baris {slot_s['baris']} di sheet {tgl_s.year}). Nomor baru dipastikan saat tombol Buat surat ditekan.")
+                except (nsr.RegisterError, drive_io.DriveError) as e:
+                    st.error(str(e))
+                except Exception as e:
+                    st.error(f"Register nomor surat tidak bisa dibaca: {e}")
+                f1, f2, f3 = st.columns(3)
+                kota_s = f1.text_input("Kota", "Cilacap", key="sk_kota")
+                lamp_s = f2.text_input("Lampiran", "-", key="sk_lamp")
+                perihal_s = f3.text_input("Perihal", "Penawaran Harga", key="sk_perihal")
+                di_s, up_s = st.columns(2)
+                di_s = di_s.text_input("Di", "Tempat", key="sk_di")
+                up_s = up_s.text_input("Up (opsional)", "", key="sk_up", placeholder="mis. Bapak Deddy",
+                                       help="Bila diisi, muncul baris 'Up : ...' di bawah 'Di Tempat'.")
+                pembuka_s = st.text_area("Kalimat pembuka", surat_pdf.PEMBUKA_BAWAAN, height=90, key="sk_pembuka")
+                st.markdown("**Produk dan harga**")
+                if edit_s:
+                    produk_awal = pd.DataFrame([{"Jenis produk": n_, "Harga per ton (Rp)": int(round(float(h_)))} for n_, h_ in edit_s["isi"].get("produk", [])]
+                                               or {"Jenis produk": [""], "Harga per ton (Rp)": [0]})
                 else:
-                    lama = edit_s["isi"]
-                    isi_s = {**lama, "kota": kota_s, "lampiran": lamp_s, "perihal": perihal_s, "kepada": str(kepada_s).strip(), "di": di_s,
-                             "up": up_s.strip(), "pembuka": pembuka_s, "produk": produk_ok, "ketentuan": ket_s, "penutup": penutup_s,
-                             "ttd_nama": ttd_n, "ttd_jabatan": ttd_j, "cp_nama": cp_n, "cp_hp": cp_h, "ttd_id": str(kid_ttd), "pic": pic_s.strip(),
-                             "syarat": syarat_s, "tempo": int(tempo_s), "amp": amp_s.strip(), "cek": bool(cek_s)}
-                    tgl_lama = date.fromisoformat(lama["tanggal"]) if isinstance(lama["tanggal"], str) else lama["tanggal"]
-                    try:
-                        nsr.ubah_riwayat(sambung_surat(), edit_s["nomor"], str(kepada_s).strip(), perihal_s, isi_s, pengguna["username"],
-                                         sekarang().strftime("%Y-%m-%d %H:%M"))
-                    except Exception as e:
-                        st.error(f"Perubahan gagal disimpan: {e}")
+                    produk_awal = pd.DataFrame({"Jenis produk": ["Aspal Curah Pen 60/70"], "Harga per ton (Rp)": [0]})
+                produk_s = st.data_editor(produk_awal, num_rows="dynamic",
+                                          hide_index=True, width="stretch", key=f"sk_produk_{edit_s['nomor']}" if edit_s else "sk_produk",
+                                          column_config={"Harga per ton (Rp)": st.column_config.NumberColumn(min_value=0, step=1000, format="localized")})
+                h1, h2, h3, h4 = st.columns([2, 1, 2, 2])
+                syarat_s = h1.radio("Syarat pembayaran", ["Cash before delivery", "Kredit"], horizontal=True, key="sk_syarat")
+                tempo_s = h2.number_input("Tempo (hari)", min_value=1, max_value=365, value=30, step=1, key="sk_tempo",
+                                          disabled=syarat_s != "Kredit")
+                amp_s = h3.text_input("Lokasi AMP tujuan", "", key="sk_amp", placeholder="mis. Sleman")
+                cek_s = h4.checkbox("Jaminan cek", value=True, key="sk_cek", disabled=syarat_s != "Kredit",
+                                    help="Kredit tanpa jaminan cek: kalimatnya menjadi 'di transfer ke :'.")
+                st.caption("Teks Ketentuan di bawah mengikuti pilihan ini. Mengubah syarat, tempo, atau lokasi AMP akan menyusun ulang teksnya.")
+                ket_bawaan_s = surat_pdf.ketentuan_bawaan(syarat_s, tempo_s if syarat_s == "Kredit" else 0, amp_s, cek_s)
+                ctrl_s = _ctrl_ket(syarat_s, tempo_s, amp_s, cek_s)
+                if edit_s and ctrl_s == edit_s["ctrl"]:
+                    ket_bawaan_s = edit_s["ket"]      # teks Ketentuan tersimpan (selama pengaturan di atas belum diubah)
+                ket_s = st.text_area("Ketentuan (satu baris satu poin; awali dengan > untuk baris tebal tanpa tanda strip)", ket_bawaan_s,
+                                     height=190, key=("sk_ket_e" + str(edit_s["nomor"]) + "_" if edit_s else "sk_ket_")
+                                     + f"{syarat_s}_{tempo_s if syarat_s == 'Kredit' else 0}_{amp_s.strip()}_{int(bool(cek_s))}")
+                penutup_s = st.text_area("Kalimat penutup", surat_pdf.PENUTUP_BAWAAN, height=70, key="sk_penutup")
+                try:
+                    daftar_ttd = muat_ttd()
+                except Exception as e:
+                    daftar_ttd = []
+                    st.warning(f"Daftar tanda tangan tidak bisa dibaca: {e}")
+                pil_ttd = st.selectbox("Tanda tangan digital", range(len(daftar_ttd) + 1), key="sk_ttd_pil",
+                                       format_func=lambda i_: "(tanpa tanda tangan digital)" if i_ == 0
+                                       else f"{daftar_ttd[i_ - 1]['nama']} - {daftar_ttd[i_ - 1]['jabatan']}")
+                ent_ttd = daftar_ttd[pil_ttd - 1] if pil_ttd else None
+                kid_ttd = ent_ttd["id"] if ent_ttd else "0"
+                g1, g2, g3, g4 = st.columns(4)
+                ttd_n = g1.text_input("Penandatangan", ent_ttd["nama"] if ent_ttd else "Junior S", key=f"sk_ttd_{kid_ttd}")
+                ttd_j = g2.text_input("Jabatan", ent_ttd["jabatan"] if ent_ttd else "Marketing Manager", key=f"sk_jab_{kid_ttd}")
+                cp_n = g3.text_input("Contact person", "Junior", key="sk_cpn")
+                cp_h = g4.text_input("No. HP contact person", "081211112504", key="sk_cph")
+                pic_s = st.text_input("PIC di register", cp_n, key="sk_pic", help="Kolom PIC di register nomor surat.")
+                if edit_s:
+                    simpan_ubah = st.button(f"Simpan perubahan surat {edit_s['nomor']}", type="primary", disabled=not bisa_input, key="sk_simpan_ubah")
+                if edit_s and simpan_ubah:
+                    produk_ok = [(str(r_["Jenis produk"]).strip(), float(r_["Harga per ton (Rp)"] or 0)) for r_ in produk_s.to_dict("records")
+                                 if str(r_["Jenis produk"]).strip() and str(r_["Jenis produk"]).strip().lower() != "nan"]
+                    if not str(kepada_s).strip():
+                        st.error("Isi nama customer (Kepada Yth).")
+                    elif not produk_ok or any(h_ <= 0 for _, h_ in produk_ok):
+                        st.error("Isi minimal satu produk dan harga per ton harus lebih dari 0.")
                     else:
-                        peringatan = ""
-                        if str(kepada_s).strip() != str(edit_s.get("customer_lama", "")).strip():
-                            try:
-                                ok_reg = nsr.ubah_customer_register(sesi_drive(), id_reg, tgl_lama.year, int(edit_s["baris"]),
-                                                                    int(edit_s["nomor"].split("/")[0]), str(kepada_s).strip())
-                                if not ok_reg:
-                                    peringatan = "Nama customer di register tidak diubah (baris register berbeda atau register bukan Google Sheet asli); ubah manual bila perlu."
-                            except Exception as e:
-                                peringatan = f"Nama customer di register gagal diperbarui: {e}"
-                        pdf_s = surat_pdf.buat_pdf({**isi_s, "tanggal": tgl_lama, "produk": [tuple(p_) for p_ in produk_ok],
-                                                    "ttd_gambar": gambar_ttd(ent_ttd)})
-                        nama_file_s = "Penawaran_" + re.sub(r"[^A-Za-z0-9]+", "_", str(kepada_s).strip()).strip("_")[:40] + f"_{tgl_lama:%d%m%y}.pdf"
-                        muat_riwayat_surat.clear()
-                        st.session_state["sk_hasil"] = {"nomor": edit_s["nomor"], "pdf": pdf_s, "nama": nama_file_s, "baris": edit_s["baris"], "ubah": True,
-                                                        "peringatan": peringatan}
-                        st.session_state.pop("sk_edit", None)
-                        st.rerun()
-            if not edit_s and st.button("Buat surat dan catat nomor", type="primary", disabled=not bisa_input or slot_s is None, key="sk_buat"):
-                produk_ok = [(str(r_["Jenis produk"]).strip(), float(r_["Harga per ton (Rp)"] or 0)) for r_ in produk_s.to_dict("records")
-                             if str(r_["Jenis produk"]).strip() and str(r_["Jenis produk"]).strip().lower() != "nan"]
-                if not str(kepada_s).strip():
-                    st.error("Isi nama customer (Kepada Yth).")
-                elif not produk_ok or any(h_ <= 0 for _, h_ in produk_ok):
-                    st.error("Isi minimal satu produk dan harga per ton harus lebih dari 0.")
-                else:
-                    try:
-                        nomor_s, n_s, baris_s = nsr.ambil_nomor(sesi_drive(), id_reg, tgl_s, nsr.KODE_PENAWARAN, str(kepada_s).strip(),
-                                                                nsr.KETERANGAN_PENAWARAN, pic_s.strip())
-                    except (nsr.RegisterError, drive_io.DriveError) as e:
-                        st.error(f"Nomor surat gagal dicatat di register, surat tidak dibuat: {e}")
-                    else:
-                        isi_s = {"tanggal": tgl_s.isoformat(), "kota": kota_s, "nomor": nomor_s, "lampiran": lamp_s, "perihal": perihal_s,
-                                 "kepada": str(kepada_s).strip(), "di": di_s, "up": up_s.strip(), "pembuka": pembuka_s, "produk": produk_ok, "ketentuan": ket_s,
-                                 "penutup": penutup_s, "ttd_nama": ttd_n, "ttd_jabatan": ttd_j, "cp_nama": cp_n, "cp_hp": cp_h,
-                                 "ttd_id": str(kid_ttd), "pic": pic_s.strip(), "syarat": syarat_s, "tempo": int(tempo_s), "amp": amp_s.strip(),
-                                 "cek": bool(cek_s)}
-                        pdf_s = surat_pdf.buat_pdf({**isi_s, "tanggal": tgl_s, "ttd_gambar": gambar_ttd(ent_ttd)})
-                        nama_file_s = "Penawaran_" + re.sub(r"[^A-Za-z0-9]+", "_", str(kepada_s).strip()).strip("_")[:40] + f"_{tgl_s:%d%m%y}.pdf"
+                        lama = edit_s["isi"]
+                        isi_s = {**lama, "kota": kota_s, "lampiran": lamp_s, "perihal": perihal_s, "kepada": str(kepada_s).strip(), "di": di_s,
+                                 "up": up_s.strip(), "pembuka": pembuka_s, "produk": produk_ok, "ketentuan": ket_s, "penutup": penutup_s,
+                                 "ttd_nama": ttd_n, "ttd_jabatan": ttd_j, "cp_nama": cp_n, "cp_hp": cp_h, "ttd_id": str(kid_ttd), "pic": pic_s.strip(),
+                                 "syarat": syarat_s, "tempo": int(tempo_s), "amp": amp_s.strip(), "cek": bool(cek_s)}
+                        tgl_lama = date.fromisoformat(lama["tanggal"]) if isinstance(lama["tanggal"], str) else lama["tanggal"]
                         try:
-                            ws_sr = sambung_surat()
-                            if ws_sr is not None:
-                                nsr.simpan_riwayat(ws_sr, nomor_s, tgl_s, str(kepada_s).strip(), perihal_s, nsr.KODE_PENAWARAN, baris_s, isi_s,
-                                                   pengguna["username"], sekarang().strftime("%Y-%m-%d %H:%M"))
+                            nsr.ubah_riwayat(sambung_surat(), edit_s["nomor"], str(kepada_s).strip(), perihal_s, isi_s, pengguna["username"],
+                                             sekarang().strftime("%Y-%m-%d %H:%M"))
                         except Exception as e:
-                            st.warning(f"Nomor sudah tercatat di register, tetapi riwayat di aplikasi gagal disimpan: {e}")
-                        muat_riwayat_surat.clear()
-                        intip_nomor.clear()
-                        st.session_state["sk_hasil"] = {"nomor": nomor_s, "pdf": pdf_s, "nama": nama_file_s, "baris": baris_s}
-            hasil_s = st.session_state.get("sk_hasil")
-            if hasil_s:
-                if hasil_s.get("ubah"):
-                    st.success(f"Perubahan surat {hasil_s['nomor']} disimpan. Unduh PDF yang sudah diperbarui di bawah.")
-                    if hasil_s.get("peringatan"):
-                        st.warning(hasil_s["peringatan"])
-                else:
-                    st.success(f"Surat {hasil_s['nomor']} dibuat dan nomornya tercatat di register (baris {hasil_s['baris']}).")
-                st.download_button("Unduh PDF surat", hasil_s["pdf"], hasil_s["nama"], "application/pdf", key="sk_unduh")
-            if slot_s and slot_s["terakhir"]:
-                with st.expander("Nomor terakhir di register"):
-                    st.dataframe(pd.DataFrame([{"Nomor": r_["nomor"], "Tanggal": r_["tanggal"], "Customer": r_["customer"],
-                                                "Keterangan": r_["keterangan"], "PIC": r_["pic"]} for r_ in reversed(slot_s["terakhir"])]),
-                                 hide_index=True, width="stretch")
-            if pengguna["peran"] == "admin":
-                with st.expander("Kelola daftar tanda tangan digital (admin)"):
-                    st.caption("Gambar tanda tangan disimpan di tab TandaTangan pada Google Sheet CRM, dan hanya bisa dipilih oleh pengguna yang punya "
-                               "menu Surat Keluar. Pakai foto/scan tanda tangan di kertas putih; latar putih otomatis dibuat transparan.")
-                    t1, t2 = st.columns(2)
-                    ttd_nama_b = t1.text_input("Nama penandatangan", key="ttd_baru_nama")
-                    ttd_jab_b = t2.text_input("Jabatan", key="ttd_baru_jab")
-                    st.markdown("**Gambar tanda tangan di sini** (mouse, jari, atau pena), lalu klik *Gunakan gambar ini*")
-                    gambar_pad = ttd_pad.kanvas_tanda_tangan("ttd_pad")
-                    if gambar_pad:
-                        st.image(gambar_pad, width=180, caption="Gambar yang akan disimpan")
-                    ttd_file_b = st.file_uploader("Atau unggah gambar tanda tangan (PNG/JPG)", type=["png", "jpg", "jpeg"], key="ttd_baru_file")
-                    if ttd_file_b is not None and not gambar_pad:
-                        st.image(ttd_file_b.getvalue(), width=180)
-                    if st.button("Simpan tanda tangan", key="ttd_baru_simpan", disabled=not bisa_input):
-                        sumber_ttd = gambar_pad or (ttd_file_b.getvalue() if ttd_file_b is not None else None)
-                        if not ttd_nama_b.strip() or not ttd_jab_b.strip() or sumber_ttd is None:
-                            st.error("Isi nama, jabatan, dan gambar tanda tangan (gambar di kanvas atau unggah file).")
+                            st.error(f"Perubahan gagal disimpan: {e}")
                         else:
-                            try:
-                                b64_t = nsr.kecilkan_gambar(sumber_ttd)
-                                nsr.simpan_ttd(sambung_ttd(), ttd_nama_b.strip(), ttd_jab_b.strip(), b64_t, pengguna["username"],
-                                               sekarang().strftime("%Y-%m-%d %H:%M"))
-                                muat_ttd.clear()
-                                st.success("Tanda tangan disimpan.")
-                                st.rerun()
-                            except Exception as e:
-                                st.error(f"Gagal menyimpan: {e}")
-                    for t_ in muat_ttd():
-                        c1_, c2_, c3_ = st.columns([1, 3, 1])
-                        img_t = gambar_ttd(t_)
-                        if img_t:
-                            c1_.image(img_t, width=110)
-                        c2_.markdown(f"**{t_['nama']}**  \n{t_['jabatan']}")
-                        if c3_.button("Hapus", key=f"ttd_hapus_{t_['id']}", disabled=not bisa_input):
-                            nsr.hapus_ttd(sambung_ttd(), t_["id"])
-                            muat_ttd.clear()
+                            peringatan = ""
+                            if str(kepada_s).strip() != str(edit_s.get("customer_lama", "")).strip():
+                                try:
+                                    ok_reg = nsr.ubah_customer_register(sesi_drive(), id_reg, tgl_lama.year, int(edit_s["baris"]),
+                                                                        int(edit_s["nomor"].split("/")[0]), str(kepada_s).strip())
+                                    if not ok_reg:
+                                        peringatan = "Nama customer di register tidak diubah (baris register berbeda atau register bukan Google Sheet asli); ubah manual bila perlu."
+                                except Exception as e:
+                                    peringatan = f"Nama customer di register gagal diperbarui: {e}"
+                            pdf_s = surat_pdf.buat_pdf({**isi_s, "tanggal": tgl_lama, "produk": [tuple(p_) for p_ in produk_ok],
+                                                        "ttd_gambar": gambar_ttd(ent_ttd)})
+                            nama_file_s = "Penawaran_" + re.sub(r"[^A-Za-z0-9]+", "_", str(kepada_s).strip()).strip("_")[:40] + f"_{tgl_lama:%d%m%y}.pdf"
+                            muat_riwayat_surat.clear()
+                            st.session_state["sk_hasil"] = {"nomor": edit_s["nomor"], "pdf": pdf_s, "nama": nama_file_s, "baris": edit_s["baris"], "ubah": True,
+                                                            "peringatan": peringatan}
+                            st.session_state.pop("sk_edit", None)
                             st.rerun()
-            st.markdown("**Riwayat surat yang dibuat di aplikasi**")
-            riw = muat_riwayat_surat()
-            if not riw:
-                st.caption("Belum ada.")
-            else:
-                riw = sorted(riw, key=lambda r_: str(r_.get("dibuat_pada", "")), reverse=True)
-                tr_s = pd.DataFrame([{"Nomor": r_["nomor"], "Tanggal": r_["tanggal"], "Customer": r_["customer"], "Perihal": r_["perihal"],
-                                      "Dibuat oleh": r_["dibuat_oleh"]} for r_ in riw])
-                pil_s = st.dataframe(tr_s, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="sk_riwayat")
-                if pil_s.selection.rows:
-                    r_pilih = riw[pil_s.selection.rows[0]]
-                    try:
-                        isi_r = json.loads(r_pilih["isi"])
-                        isi_r["tanggal"] = date.fromisoformat(isi_r["tanggal"])
-                        isi_r["produk"] = [tuple(p_) for p_ in isi_r["produk"]]
-                        isi_r["ttd_gambar"] = gambar_ttd(next((t_ for t_ in muat_ttd() if str(t_["id"]) == str(isi_r.get("ttd_id", ""))), None))
-                        st.button(f"Ubah surat {r_pilih['nomor']}", on_click=mulai_ubah_surat, args=(r_pilih, json.loads(r_pilih["isi"])),
-                                  key="sk_ubah_mulai", disabled=not bisa_input,
-                                  help="Isi form di atas dengan surat ini. Nomor dan tanggal tidak berubah.")
-                        st.download_button(f"Unduh ulang PDF {r_pilih['nomor']}", surat_pdf.buat_pdf(isi_r),
-                                           "Penawaran_" + re.sub(r"[^A-Za-z0-9]+", "_", r_pilih["nomor"]).strip("_") + ".pdf", "application/pdf",
-                                           key="sk_unduh_ulang")
-                    except Exception as e:
-                        st.warning(f"Isi surat ini tidak bisa dibuka ulang: {e}")
+                if not edit_s and st.button("Buat surat dan catat nomor", type="primary", disabled=not bisa_input or slot_s is None, key="sk_buat"):
+                    produk_ok = [(str(r_["Jenis produk"]).strip(), float(r_["Harga per ton (Rp)"] or 0)) for r_ in produk_s.to_dict("records")
+                                 if str(r_["Jenis produk"]).strip() and str(r_["Jenis produk"]).strip().lower() != "nan"]
+                    if not str(kepada_s).strip():
+                        st.error("Isi nama customer (Kepada Yth).")
+                    elif not produk_ok or any(h_ <= 0 for _, h_ in produk_ok):
+                        st.error("Isi minimal satu produk dan harga per ton harus lebih dari 0.")
+                    else:
+                        try:
+                            nomor_s, n_s, baris_s = nsr.ambil_nomor(sesi_drive(), id_reg, tgl_s, nsr.KODE_PENAWARAN, str(kepada_s).strip(),
+                                                                    nsr.KETERANGAN_PENAWARAN, pic_s.strip())
+                        except (nsr.RegisterError, drive_io.DriveError) as e:
+                            st.error(f"Nomor surat gagal dicatat di register, surat tidak dibuat: {e}")
+                        else:
+                            isi_s = {"tanggal": tgl_s.isoformat(), "kota": kota_s, "nomor": nomor_s, "lampiran": lamp_s, "perihal": perihal_s,
+                                     "kepada": str(kepada_s).strip(), "di": di_s, "up": up_s.strip(), "pembuka": pembuka_s, "produk": produk_ok, "ketentuan": ket_s,
+                                     "penutup": penutup_s, "ttd_nama": ttd_n, "ttd_jabatan": ttd_j, "cp_nama": cp_n, "cp_hp": cp_h,
+                                     "ttd_id": str(kid_ttd), "pic": pic_s.strip(), "syarat": syarat_s, "tempo": int(tempo_s), "amp": amp_s.strip(),
+                                     "cek": bool(cek_s)}
+                            pdf_s = surat_pdf.buat_pdf({**isi_s, "tanggal": tgl_s, "ttd_gambar": gambar_ttd(ent_ttd)})
+                            nama_file_s = "Penawaran_" + re.sub(r"[^A-Za-z0-9]+", "_", str(kepada_s).strip()).strip("_")[:40] + f"_{tgl_s:%d%m%y}.pdf"
+                            try:
+                                ws_sr = sambung_surat()
+                                if ws_sr is not None:
+                                    nsr.simpan_riwayat(ws_sr, nomor_s, tgl_s, str(kepada_s).strip(), perihal_s, nsr.KODE_PENAWARAN, baris_s, isi_s,
+                                                       pengguna["username"], sekarang().strftime("%Y-%m-%d %H:%M"))
+                            except Exception as e:
+                                st.warning(f"Nomor sudah tercatat di register, tetapi riwayat di aplikasi gagal disimpan: {e}")
+                            muat_riwayat_surat.clear()
+                            intip_nomor.clear()
+                            st.session_state["sk_hasil"] = {"nomor": nomor_s, "pdf": pdf_s, "nama": nama_file_s, "baris": baris_s}
+                hasil_s = st.session_state.get("sk_hasil")
+                if hasil_s:
+                    if hasil_s.get("ubah"):
+                        st.success(f"Perubahan surat {hasil_s['nomor']} disimpan. Unduh PDF yang sudah diperbarui di bawah.")
+                        if hasil_s.get("peringatan"):
+                            st.warning(hasil_s["peringatan"])
+                    else:
+                        st.success(f"Surat {hasil_s['nomor']} dibuat dan nomornya tercatat di register (baris {hasil_s['baris']}).")
+                    st.download_button("Unduh PDF surat", hasil_s["pdf"], hasil_s["nama"], "application/pdf", key="sk_unduh")
+                if slot_s and slot_s["terakhir"]:
+                    with st.expander("Nomor terakhir di register"):
+                        st.dataframe(pd.DataFrame([{"Nomor": r_["nomor"], "Tanggal": r_["tanggal"], "Customer": r_["customer"],
+                                                    "Keterangan": r_["keterangan"], "PIC": r_["pic"]} for r_ in reversed(slot_s["terakhir"])]),
+                                     hide_index=True, width="stretch")
+                if pengguna["peran"] == "admin":
+                    with st.expander("Kelola daftar tanda tangan digital (admin)"):
+                        st.caption("Gambar tanda tangan disimpan di tab TandaTangan pada Google Sheet CRM, dan hanya bisa dipilih oleh pengguna yang punya "
+                                   "menu Surat Keluar. Pakai foto/scan tanda tangan di kertas putih; latar putih otomatis dibuat transparan.")
+                        t1, t2 = st.columns(2)
+                        ttd_nama_b = t1.text_input("Nama penandatangan", key="ttd_baru_nama")
+                        ttd_jab_b = t2.text_input("Jabatan", key="ttd_baru_jab")
+                        st.markdown("**Gambar tanda tangan di sini** (mouse, jari, atau pena), lalu klik *Gunakan gambar ini*")
+                        gambar_pad = ttd_pad.kanvas_tanda_tangan("ttd_pad")
+                        if gambar_pad:
+                            st.image(gambar_pad, width=180, caption="Gambar yang akan disimpan")
+                        ttd_file_b = st.file_uploader("Atau unggah gambar tanda tangan (PNG/JPG)", type=["png", "jpg", "jpeg"], key="ttd_baru_file")
+                        if ttd_file_b is not None and not gambar_pad:
+                            st.image(ttd_file_b.getvalue(), width=180)
+                        if st.button("Simpan tanda tangan", key="ttd_baru_simpan", disabled=not bisa_input):
+                            sumber_ttd = gambar_pad or (ttd_file_b.getvalue() if ttd_file_b is not None else None)
+                            if not ttd_nama_b.strip() or not ttd_jab_b.strip() or sumber_ttd is None:
+                                st.error("Isi nama, jabatan, dan gambar tanda tangan (gambar di kanvas atau unggah file).")
+                            else:
+                                try:
+                                    b64_t = nsr.kecilkan_gambar(sumber_ttd)
+                                    nsr.simpan_ttd(sambung_ttd(), ttd_nama_b.strip(), ttd_jab_b.strip(), b64_t, pengguna["username"],
+                                                   sekarang().strftime("%Y-%m-%d %H:%M"))
+                                    muat_ttd.clear()
+                                    st.success("Tanda tangan disimpan.")
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"Gagal menyimpan: {e}")
+                        for t_ in muat_ttd():
+                            c1_, c2_, c3_ = st.columns([1, 3, 1])
+                            img_t = gambar_ttd(t_)
+                            if img_t:
+                                c1_.image(img_t, width=110)
+                            c2_.markdown(f"**{t_['nama']}**  \n{t_['jabatan']}")
+                            if c3_.button("Hapus", key=f"ttd_hapus_{t_['id']}", disabled=not bisa_input):
+                                nsr.hapus_ttd(sambung_ttd(), t_["id"])
+                                muat_ttd.clear()
+                                st.rerun()
+            if _sk_bag == "Data surat penawaran":
+                st.markdown("**Data surat penawaran**")
+                riw = muat_riwayat_surat()
+                if not riw:
+                    st.caption("Belum ada.")
+                else:
+                    riw = sorted(riw, key=lambda r_: str(r_.get("dibuat_pada", "")), reverse=True)
+                    tr_s = pd.DataFrame([{"Nomor": r_["nomor"], "Tanggal": r_["tanggal"], "Customer": r_["customer"], "Perihal": r_["perihal"],
+                                          "Dibuat oleh": r_["dibuat_oleh"]} for r_ in riw])
+                    pil_s = st.dataframe(tr_s, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="sk_riwayat")
+                    if pil_s.selection.rows:
+                        r_pilih = riw[pil_s.selection.rows[0]]
+                        try:
+                            isi_r = json.loads(r_pilih["isi"])
+                            isi_r["tanggal"] = date.fromisoformat(isi_r["tanggal"])
+                            isi_r["produk"] = [tuple(p_) for p_ in isi_r["produk"]]
+                            isi_r["ttd_gambar"] = gambar_ttd(next((t_ for t_ in muat_ttd() if str(t_["id"]) == str(isi_r.get("ttd_id", ""))), None))
+                            st.button(f"Ubah surat {r_pilih['nomor']}", on_click=mulai_ubah_surat, args=(r_pilih, json.loads(r_pilih["isi"])),
+                                      key="sk_ubah_mulai", disabled=not bisa_input,
+                                      help="Buka surat ini di bagian Input surat penawaran. Nomor dan tanggal tidak berubah.")
+                            st.download_button(f"Unduh ulang PDF {r_pilih['nomor']}", surat_pdf.buat_pdf(isi_r),
+                                               "Penawaran_" + re.sub(r"[^A-Za-z0-9]+", "_", r_pilih["nomor"]).strip("_") + ".pdf", "application/pdf",
+                                               key="sk_unduh_ulang")
+                        except Exception as e:
+                            st.warning(f"Isi surat ini tidak bisa dibuka ulang: {e}")
 
 tab_biaya = _tab_menu.get("Data Biaya")
 if tab_biaya is not None:
