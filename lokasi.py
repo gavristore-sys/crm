@@ -18,7 +18,6 @@ _POLA = [
     re.compile(rf"@({_ANGKA}),({_ANGKA})"),                           # pusat peta
     re.compile(rf"[?&](?:q|ll|query|destination|center|viewpoint)=({_ANGKA}),\s*({_ANGKA})"),
     re.compile(rf"/place/({_ANGKA}),({_ANGKA})"),
-    re.compile(rf"\[null,null,({_ANGKA}),({_ANGKA})\]"),             # data JSON di halaman Google Maps
     re.compile(rf"^\s*\(?({_ANGKA})\s*[,;\s]\s*({_ANGKA})\)?\s*$"),   # 'lat, lng' polos
 ]
 
@@ -29,9 +28,6 @@ def _rapi(x):
 
 def _valid(lat, lng):
     return -90 <= lat <= 90 and -180 <= lng <= 180 and not (lat == 0 and lng == 0)
-
-
-_POLA_LNG_LAT = re.compile(rf"APP_INITIALIZATION_STATE=\[\[\[[\d.]+,({_ANGKA}),({_ANGKA})\]")   # urutan lng, lat
 
 
 def koordinat_dari_teks(teks):
@@ -45,11 +41,6 @@ def koordinat_dari_teks(teks):
                 lat, lng = float(m.group(1)), float(m.group(2))
                 if _valid(lat, lng):
                     return lat, lng
-        m = _POLA_LNG_LAT.search(t)
-        if m:
-            lng, lat = float(m.group(1)), float(m.group(2))
-            if _valid(lat, lng):
-                return lat, lng
     return None
 
 
@@ -62,18 +53,89 @@ def _ambil_url(url, timeout=8):
 
 
 def _nama_tempat(url):
-    """Nama tempat dari tautan /maps/place/NAMA/... (untuk dicari lewat nama bila koordinat tidak ada)."""
-    from urllib.parse import unquote, unquote_plus
-    m = re.search(r"/maps/place/([^/@?]+)", unquote(str(url)))
+    """Teks tempat dari tautan /maps/place/NAMA/... (bisa berisi Plus Code + alamat)."""
+    from urllib.parse import unquote_plus
+    m = re.search(r"/maps/place/([^/@?]+)", str(url))
     return _rapi(unquote_plus(m.group(1))) if m else ""
 
 
-def koordinat_dari_tautan(teks):
-    """Seperti koordinat_dari_teks, tetapi tautan pendek (maps.app.goo.gl, goo.gl/maps) diikuti dulu ke tautan panjangnya.
-    Bila halaman tujuan tidak memuat koordinat, nama tempat pada tautan dicari lewat OpenStreetMap."""
+# ---- Open Location Code (Plus Code) ----
+_OLC = "23456789CFGHJMPQRVWX"
+_PLUS = re.compile(r"^([23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3})\s*(.*)$", re.I)
+
+
+def olc_decode(kode):
+    """Titik tengah (lat, lng) dari Plus Code penuh (8 karakter sebelum '+')."""
+    k = kode.upper().replace("+", "")
+    lat, lng = -90.0, -180.0
+    for i, res in enumerate([20.0, 1.0, 0.05, 0.0025, 0.000125]):
+        if 2 * i + 1 >= len(k):
+            break
+        lat += _OLC.index(k[2 * i]) * res
+        lng += _OLC.index(k[2 * i + 1]) * res
+        tinggi = lebar = res
+    if len(k) > 10:   # digit grid 4x5
+        d = _OLC.index(k[10])
+        tinggi, lebar = 0.000125 / 5, 0.000125 / 4
+        lat += (d // 4) * tinggi
+        lng += (d % 4) * lebar
+    return lat + tinggi / 2, lng + lebar / 2
+
+
+def olc_pulihkan(pendek, ref_lat, ref_lng):
+    """Plus Code pendek (mis. '8JRR+V6C', 4 karakter sebelum '+') -> (lat, lng), memakai titik acuan terdekat."""
+    k = pendek.upper()
+    if "+" not in k or k.index("+") != 4:
+        return None
+    lat0, lng0 = ref_lat + 90, ref_lng + 180
+    awalan = _OLC[int(lat0 // 20)] + _OLC[int(lng0 // 20)] + _OLC[int((lat0 % 20) // 1)] + _OLC[int((lng0 % 20) // 1)]
+    lat, lng = olc_decode(awalan + k)
+    if ref_lat + 0.5 < lat:
+        lat -= 1
+    elif ref_lat - 0.5 > lat:
+        lat += 1
+    if ref_lng + 0.5 < lng:
+        lng -= 1
+    elif ref_lng - 0.5 > lng:
+        lng += 1
+    return (lat, lng) if _valid(lat, lng) else None
+
+
+def _titik_dari_nama(teks):
+    """(lat, lng, alamat) dari teks tempat Google: 'KODE+XX Nama, Desa, Kecamatan, Kab, Provinsi 12345'."""
+    import time
+    m = _PLUS.match(teks)
+    kode, sisa = (m.group(1), m.group(2)) if m else ("", teks)
+    sisa = _rapi(sisa)
+    bagian = [b.strip() for b in re.sub(r"\s+\d{5}$", "", sisa).split(",") if b.strip()]
+    if kode and len(kode.split("+")[0]) == 8:
+        lat, lng = olc_decode(kode)
+        return lat, lng, sisa
+    # titik acuan kasar dari wilayah (3 bagian terakhir, lalu 2) -> pulihkan Plus Code pendek, atau cari nama langsung
+    for n in (3, 2):
+        if len(bagian) < n:
+            continue
+        ref = cari_alamat(", ".join(bagian[-n:]))
+        time.sleep(1.1)   # batas Nominatim: 1 permintaan per detik
+        if ref and kode:
+            k = olc_pulihkan(kode, *ref)
+            if k:
+                return k[0], k[1], sisa
+        if ref and not kode:
+            break
+    if not kode and bagian:
+        k = cari_alamat(", ".join(bagian))
+        if k:
+            return k[0], k[1], sisa
+    return None
+
+
+def info_tautan(teks):
+    """Dari tautan Google Maps (panjang atau pendek), koordinat teks, atau 'lat, lng' -> {'lat','lng','alamat'} atau None.
+    Hanya tautan tujuan yang dibaca, BUKAN isi halamannya: halaman Google berisi koordinat bawaan yang salah."""
     k = koordinat_dari_teks(teks)
     if k:
-        return k
+        return {"lat": k[0], "lng": k[1], "alamat": ""}
     t = str(teks or "").strip()
     if not re.match(r"^https?://(maps\.app\.goo\.gl|goo\.gl/maps|g\.co/kgs|www\.google\.[a-z.]+/maps|maps\.google\.[a-z.]+)", t):
         return None
@@ -86,15 +148,19 @@ def koordinat_dari_tautan(teks):
     for u in urls:
         k = koordinat_dari_teks(u)
         if k:
-            return k
-    k = koordinat_dari_teks(r.text[:400000])
-    if k:
-        return k
+            return {"lat": k[0], "lng": k[1], "alamat": _nama_tempat(u) if "/maps/place/" in u else ""}
     for u in reversed(urls):
         nama = _nama_tempat(u)
         if nama:
-            return cari_alamat(nama)
+            hasil = _titik_dari_nama(nama)
+            if hasil:
+                return {"lat": hasil[0], "lng": hasil[1], "alamat": hasil[2]}
     return None
+
+
+def koordinat_dari_tautan(teks):
+    i = info_tautan(teks)
+    return (i["lat"], i["lng"]) if i else None
 
 
 def cari_alamat(alamat, timeout=10):
@@ -238,15 +304,15 @@ def _nama_tampil(t):
 
 
 def _tentukan_titik(link, alamat):
-    """(lat, lng, sumber) dari tautan/koordinat, atau dari alamat; (None, None, '') bila gagal."""
-    k = koordinat_dari_tautan(link) if str(link).strip() else None
-    if k:
-        return k[0], k[1], "tautan"
+    """(lat, lng, sumber, alamat_dari_tautan) dari tautan/koordinat, atau dari alamat; (None, None, '', '') bila gagal."""
+    i = info_tautan(link) if str(link).strip() else None
+    if i:
+        return i["lat"], i["lng"], "tautan", i["alamat"]
     if _rapi(alamat):
         k = cari_alamat(alamat)
         if k:
-            return k[0], k[1], "alamat"
-    return None, None, ""
+            return k[0], k[1], "alamat", ""
+    return None, None, "", ""
 
 
 def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=True):
@@ -298,9 +364,9 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                                       "Bila dikosongkan, titik dicari dari alamat.")
             cat = st.text_input("Catatan (opsional)")
             if st.form_submit_button("Simpan lokasi", type="primary"):
-                lat, lng, sumber = _tentukan_titik(link, alamat)
-                if lat is not None and not _rapi(alamat):
-                    alamat = alamat_dari_titik(lat, lng)   # alamat kosong: ambil dari lokasi pada tautan
+                lat, lng, sumber, alamat_tautan = _tentukan_titik(link, alamat)
+                if lat is not None and not _rapi(alamat):   # alamat kosong: ambil dari tautan, atau dari titik petanya
+                    alamat = alamat_tautan or alamat_dari_titik(lat, lng)
                 try:
                     if lat is None:
                         if str(link).strip():
@@ -338,12 +404,12 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                     lat, lng = e["lat"], e["lng"]
                     try:
                         if str(link_e).strip():
-                            k = koordinat_dari_tautan(link_e)
-                            if not k:
+                            i_e = info_tautan(link_e)
+                            if not i_e:
                                 raise ValueError("Titik tidak terbaca dari tautan/koordinat itu.")
-                            lat, lng = k
+                            lat, lng = i_e["lat"], i_e["lng"]
                             if not _rapi(alamat_e):
-                                alamat_e = alamat_dari_titik(lat, lng)
+                                alamat_e = i_e["alamat"] or alamat_dari_titik(lat, lng)
                         ubah_lokasi(ws, idl, {"nama_customer": nama_customer, "jenis": jenis_e, "nama": nama_e,
                                               "nama_pic": p_e, "alamat": alamat_e, "lat": lat, "lng": lng,
                                               "link": link_e or e.get("link", ""), "catatan": cat_e},
