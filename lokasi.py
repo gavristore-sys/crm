@@ -16,7 +16,9 @@ _ANGKA = r"-?\d{1,3}(?:\.\d+)?"
 _POLA = [
     re.compile(rf"!3d({_ANGKA})!4d({_ANGKA})"),                       # titik tepat pada tautan panjang
     re.compile(rf"@({_ANGKA}),({_ANGKA})"),                           # pusat peta
-    re.compile(rf"[?&](?:q|ll|query|destination|center)=({_ANGKA}),\s*({_ANGKA})"),
+    re.compile(rf"[?&](?:q|ll|query|destination|center|viewpoint)=({_ANGKA}),\s*({_ANGKA})"),
+    re.compile(rf"/place/({_ANGKA}),({_ANGKA})"),
+    re.compile(rf"\[null,null,({_ANGKA}),({_ANGKA})\]"),             # data JSON di halaman Google Maps
     re.compile(rf"^\s*\(?({_ANGKA})\s*[,;\s]\s*({_ANGKA})\)?\s*$"),   # 'lat, lng' polos
 ]
 
@@ -29,13 +31,23 @@ def _valid(lat, lng):
     return -90 <= lat <= 90 and -180 <= lng <= 180 and not (lat == 0 and lng == 0)
 
 
+_POLA_LNG_LAT = re.compile(rf"APP_INITIALIZATION_STATE=\[\[\[[\d.]+,({_ANGKA}),({_ANGKA})\]")   # urutan lng, lat
+
+
 def koordinat_dari_teks(teks):
     """(lat, lng) dari tautan Google Maps panjang atau teks 'lat, lng'; None bila tidak ada."""
+    from urllib.parse import unquote
     teks = str(teks or "").strip()
-    for pola in _POLA:
-        m = pola.search(teks)
+    for t in (teks, unquote(unquote(teks))):   # tautan 'consent' membungkus alamat aslinya dalam %-encoding
+        for pola in _POLA:
+            m = pola.search(t)
+            if m:
+                lat, lng = float(m.group(1)), float(m.group(2))
+                if _valid(lat, lng):
+                    return lat, lng
+        m = _POLA_LNG_LAT.search(t)
         if m:
-            lat, lng = float(m.group(1)), float(m.group(2))
+            lng, lat = float(m.group(1)), float(m.group(2))
             if _valid(lat, lng):
                 return lat, lng
     return None
@@ -44,7 +56,8 @@ def koordinat_dari_teks(teks):
 def _ambil_url(url, timeout=8):
     import requests
     return requests.get(url, timeout=timeout, allow_redirects=True,
-                        headers={"User-Agent": "Mozilla/5.0 (crm-cilacap)"})
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                                          "Chrome/124.0 Safari/537.36", "Accept-Language": "id,en;q=0.8"})
 
 
 def koordinat_dari_tautan(teks):
@@ -63,7 +76,7 @@ def koordinat_dari_tautan(teks):
         k = koordinat_dari_teks(u)
         if k:
             return k
-    return koordinat_dari_teks(r.text[:200000])
+    return koordinat_dari_teks(r.text[:400000])
 
 
 def cari_alamat(alamat, timeout=10):
@@ -258,6 +271,11 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                 lat, lng, sumber = _tentukan_titik(link, alamat)
                 try:
                     if lat is None:
+                        if str(link).strip():
+                            raise ValueError(
+                                "Tautan itu tidak bisa dibaca otomatis (tautan pendek Google kadang tidak memuat koordinat). "
+                                "Cara cepat: di Google Maps tekan lama titiknya, lalu salin angka koordinat yang muncul "
+                                "di kolom pencarian (contoh -7.7285, 109.0150) dan tempel di sini.")
                         raise ValueError("Titik tidak ditemukan. Tempel tautan Google Maps / koordinat, "
                                          "atau tulis alamat lebih lengkap (jalan, kota).")
                     tambah_lokasi(ws, {"nama_customer": nama_customer, "jenis": jenis, "nama": nama, "nama_pic": p,
