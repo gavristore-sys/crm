@@ -2663,7 +2663,7 @@ def _tugas_terbuka_customer():
 
 
 
-def _tabel_data_aktivitas(d, kolom_filter, key, urut=()):
+def _tabel_data_aktivitas(d, kolom_filter, key, urut=(), edit=None):
     """Tabel semua data satu jenis aktivitas: pencarian bebas + filter per kolom."""
     d = d.drop(columns=[c for c in ("kunci", "_rank", "_n", "tempo", "nilai_n") if c in d.columns])
     _u = [c for c in urut if c in d.columns]
@@ -2682,7 +2682,23 @@ def _tabel_data_aktivitas(d, kolom_filter, key, urut=()):
         gabung = d.astype(str).apply(lambda r_: " ".join(r_.values).lower(), axis=1)
         d = d[gabung.str.contains(cari, regex=False)]
     st.caption(f"{len(d)} data")
-    st.dataframe(d, hide_index=True, width="stretch")
+    if edit is None:
+        st.dataframe(d, hide_index=True, width="stretch")
+        return
+    # kolom yang boleh diubah langsung di tabel; simpan lewat tombol agar tidak menulis tiap ketikan
+    ed_ = st.data_editor(d, hide_index=True, width="stretch", disabled=[c for c in d.columns if c != edit["kolom"]], key=f"da_ed_{key}")
+    ubah_ = [(i_, str(n_)) for i_, o_, n_ in zip(d["id"], d[edit["kolom"]], ed_[edit["kolom"]]) if str(o_).strip() != str(n_ if n_ is not None else "").strip()]
+    if ubah_ and st.button(f"Simpan perubahan {edit['kolom']} ({len(ubah_)} baris)", type="primary", key=f"da_simpan_{key}"):
+        try:
+            ws_ = edit["ws"]()
+            for i_, n_ in ubah_:
+                edit["simpan"](ws_, i_, {edit["kolom"]: n_}, pengguna["username"])
+        except Exception as e_:
+            st.error(f"Gagal menyimpan: {e_}")
+        else:
+            edit["muat"].clear()
+            st.session_state["pesan"] = f"{len(ubah_)} {edit['kolom']} diperbarui."
+            st.rerun()
 
 
 def _data_aktivitas():
@@ -2714,7 +2730,9 @@ def _data_aktivitas():
                 continue
             if nama_ == "tugas" and not (admin_ or interna_):
                 d_ = d_[d_["nama_customer"].astype(str).str.strip() != ""]
-            _tabel_data_aktivitas(d_, filter_, nama_, urut_)
+            _tabel_data_aktivitas(d_, filter_, nama_, urut_, edit=(
+                {"kolom": "catatan", "ws": sambung_kontak, "simpan": ubah_kontak, "muat": muat_kontak}
+                if nama_ == "kontak" and bisa_edit and "id" in d_.columns else None))
 
 
 _akt_utama = "Per customer"
