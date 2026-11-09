@@ -1,0 +1,304 @@
+"""Lokasi peta per customer (AMP, kantor, rumah, dst.), disimpan di tab 'Lokasi' (Sheet/PgSheet).
+Tampilan peta memakai Google Maps (embed tanpa API key); titik diisi dari tautan Google Maps,
+koordinat 'lat, lng', atau dicari dari alamat (OpenStreetMap Nominatim)."""
+import re
+from crm_data import kunci_nama
+from sheets_io import edit_kolom, pastikan_kolom
+from tugas import sekarang
+
+KOLOM = ["id", "nama_customer", "jenis", "nama", "nama_pic", "alamat", "lat", "lng", "link", "catatan",
+         "aktif", "dibuat_oleh", "dibuat_pada", "diubah_oleh", "diubah_pada"]
+JENIS = ["AMP", "Kantor", "Rumah", "Lainnya"]
+IKON = {"AMP": "🏭", "Kantor": "🏢", "Rumah": "🏠", "Lainnya": "📍"}
+
+_ANGKA = r"-?\d{1,3}(?:\.\d+)?"
+_POLA = [
+    re.compile(rf"!3d({_ANGKA})!4d({_ANGKA})"),                       # titik tepat pada tautan panjang
+    re.compile(rf"@({_ANGKA}),({_ANGKA})"),                           # pusat peta
+    re.compile(rf"[?&](?:q|ll|query|destination|center)=({_ANGKA}),\s*({_ANGKA})"),
+    re.compile(rf"^\s*\(?({_ANGKA})\s*[,;\s]\s*({_ANGKA})\)?\s*$"),   # 'lat, lng' polos
+]
+
+
+def _rapi(x):
+    return " ".join(str(x).split())
+
+
+def _valid(lat, lng):
+    return -90 <= lat <= 90 and -180 <= lng <= 180 and not (lat == 0 and lng == 0)
+
+
+def koordinat_dari_teks(teks):
+    """(lat, lng) dari tautan Google Maps panjang atau teks 'lat, lng'; None bila tidak ada."""
+    teks = str(teks or "").strip()
+    for pola in _POLA:
+        m = pola.search(teks)
+        if m:
+            lat, lng = float(m.group(1)), float(m.group(2))
+            if _valid(lat, lng):
+                return lat, lng
+    return None
+
+
+def _ambil_url(url, timeout=8):
+    import requests
+    return requests.get(url, timeout=timeout, allow_redirects=True,
+                        headers={"User-Agent": "Mozilla/5.0 (crm-cilacap)"})
+
+
+def koordinat_dari_tautan(teks):
+    """Seperti koordinat_dari_teks, tetapi tautan pendek (maps.app.goo.gl, goo.gl/maps) diikuti dulu ke tautan panjangnya."""
+    k = koordinat_dari_teks(teks)
+    if k:
+        return k
+    t = str(teks or "").strip()
+    if not re.match(r"^https?://(maps\.app\.goo\.gl|goo\.gl/maps|g\.co/kgs|www\.google\.[a-z.]+/maps|maps\.google\.[a-z.]+)", t):
+        return None
+    try:
+        r = _ambil_url(t)
+    except Exception:   # noqa: BLE001
+        return None
+    for u in [h.headers.get("Location", "") for h in r.history] + [r.url]:
+        k = koordinat_dari_teks(u)
+        if k:
+            return k
+    return koordinat_dari_teks(r.text[:200000])
+
+
+def cari_alamat(alamat, timeout=10):
+    """(lat, lng) hasil pencarian alamat di Indonesia lewat OpenStreetMap Nominatim; None bila tidak ketemu."""
+    import requests
+    alamat = _rapi(alamat)
+    if not alamat:
+        return None
+    try:
+        r = requests.get("https://nominatim.openstreetmap.org/search", timeout=timeout,
+                         params={"q": alamat, "format": "json", "limit": 1, "countrycodes": "id"},
+                         headers={"User-Agent": "crm-cilacap/1.0 (jayatrade.com)"})
+        data = r.json()
+    except Exception:   # noqa: BLE001
+        return None
+    if not data:
+        return None
+    lat, lng = float(data[0]["lat"]), float(data[0]["lon"])
+    return (lat, lng) if _valid(lat, lng) else None
+
+
+def tautan_peta(lat, lng):
+    return f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+
+
+def tautan_rute(lat, lng):
+    return f"https://www.google.com/maps/dir/?api=1&destination={lat},{lng}"
+
+
+def tautan_semua(titik):
+    """Tautan Google Maps yang membuka beberapa titik sekaligus sebagai rute berurutan (maks. 10)."""
+    titik = [(a, b) for a, b in titik][:10]
+    return "https://www.google.com/maps/dir/" + "/".join(f"{a},{b}" for a, b in titik) + "/"
+
+
+def url_embed(lat, lng, satelit=False, zoom=16):
+    return f"https://www.google.com/maps?q={lat},{lng}&z={zoom}&t={'k' if satelit else 'm'}&hl=id&output=embed"
+
+
+def html_peta(lat, lng, satelit=False, tinggi=430, zoom=16):
+    return (f'<iframe src="{url_embed(lat, lng, satelit, zoom)}" width="100%" height="{tinggi}" '
+            'style="border:0;border-radius:8px" loading="lazy" allowfullscreen '
+            'referrerpolicy="no-referrer-when-downgrade"></iframe>')
+
+
+def ws_lokasi(sh):
+    try:
+        ws = sh.worksheet("Lokasi")
+    except Exception:   # noqa: BLE001  (WorksheetNotFound pada gspread / PgSheet)
+        ws = sh.add_worksheet("Lokasi", rows=1000, cols=len(KOLOM))
+        ws.update(range_name="A1", values=[KOLOM], value_input_option="RAW")
+        return ws
+    pastikan_kolom(ws, KOLOM)
+    return ws
+
+
+def baca(ws):
+    return [r for r in ws.get_all_records(numericise_ignore=["all"]) if str(r.get("id", "")).strip()]
+
+
+def _angka(x):
+    try:
+        return float(str(x).replace(",", "."))
+    except ValueError:
+        return None
+
+
+def titik_customer(baris, kunci_c):
+    """Lokasi aktif milik customer ini yang koordinatnya valid."""
+    hasil = []
+    for r in baris:
+        if kunci_nama(r.get("nama_customer", "")) != kunci_c:
+            continue
+        if str(r.get("aktif", "")).strip().lower() == "tidak":
+            continue
+        lat, lng = _angka(r.get("lat")), _angka(r.get("lng"))
+        if lat is None or lng is None or not _valid(lat, lng):
+            continue
+        hasil.append({**r, "lat": lat, "lng": lng})
+    return hasil
+
+
+def _siap(rec):
+    cust = _rapi(rec.get("nama_customer", ""))
+    if not cust:
+        raise ValueError("Nama customer wajib diisi.")
+    jenis = _rapi(rec.get("jenis", ""))
+    if jenis not in JENIS:
+        raise ValueError("Jenis lokasi tidak valid.")
+    lat, lng = _angka(rec.get("lat")), _angka(rec.get("lng"))
+    if lat is None or lng is None or not _valid(lat, lng):
+        raise ValueError("Koordinat belum valid. Tempel tautan Google Maps, atau isi 'lat, lng', atau isi alamat lengkap.")
+    return {"nama_customer": cust, "jenis": jenis, "nama": _rapi(rec.get("nama", "")),
+            "nama_pic": _rapi(rec.get("nama_pic", "")), "alamat": _rapi(rec.get("alamat", "")),
+            "lat": round(lat, 6), "lng": round(lng, 6), "link": str(rec.get("link", "")).strip(),
+            "catatan": str(rec.get("catatan", "")).strip()}
+
+
+def tambah_lokasi(ws, rec, oleh):
+    isi = _siap(rec)
+    pastikan_kolom(ws, KOLOM)
+    header = ws.row_values(1)
+    ids = ws.col_values(header.index("id") + 1)[1:]
+    nomor = max((int(i) for i in ids if str(i).isdigit()), default=0) + 1
+    isi.update({"id": nomor, "aktif": "ya", "dibuat_oleh": oleh, "dibuat_pada": sekarang().isoformat(timespec="seconds")})
+    ws.append_row([isi.get(k, "") for k in header], value_input_option="RAW")
+    return nomor
+
+
+def ubah_lokasi(ws, id_lokasi, rec, oleh, aktif=None):
+    """Ubah isian lokasi; aktif='tidak' menyembunyikannya (tidak dihapus)."""
+    nilai = {k: v for k, v in _siap(rec).items() if k != "nama_customer"}
+    if aktif is not None:
+        if aktif not in ("ya", "tidak"):
+            raise ValueError("Nilai aktif harus 'ya' atau 'tidak'.")
+        nilai["aktif"] = aktif
+    nilai.update({"diubah_oleh": oleh, "diubah_pada": sekarang().isoformat(timespec="seconds")})
+    pastikan_kolom(ws, KOLOM)
+    edit_kolom(ws, [str(id_lokasi)], nilai)
+
+
+def _nama_tampil(t):
+    teks = f"{IKON.get(t['jenis'], '📍')} {t['jenis']}"
+    if t.get("nama"):
+        teks += f" — {t['nama']}"
+    if t.get("nama_pic"):
+        teks += f" ({t['nama_pic']})"
+    return teks
+
+
+def _tentukan_titik(link, alamat):
+    """(lat, lng, sumber) dari tautan/koordinat, atau dari alamat; (None, None, '') bila gagal."""
+    k = koordinat_dari_tautan(link) if str(link).strip() else None
+    if k:
+        return k[0], k[1], "tautan"
+    if _rapi(alamat):
+        k = cari_alamat(alamat)
+        if k:
+            return k[0], k[1], "alamat"
+    return None, None, ""
+
+
+def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=True):
+    """Bagian 'Lokasi' satu customer: peta Google, daftar titik, tambah dan ubah lokasi."""
+    try:
+        ws = ws_lokasi(sh)
+        baris = baca(ws)
+    except Exception as e:   # noqa: BLE001
+        st.error(f"Gagal membuka data lokasi: {e}")
+        return
+    titik = titik_customer(baris, kunci_c)
+    st.markdown(f"**Lokasi ({len(titik)})** · AMP, kantor, rumah")
+    if not titik:
+        st.caption("Belum ada lokasi tersimpan untuk customer ini. Tambahkan lewat 'Tambah lokasi' di bawah.")
+    else:
+        label = {str(t["id"]): _nama_tampil(t) for t in titik}
+        c1, c2 = st.columns([3, 1])
+        pilih = c1.selectbox("Lokasi yang ditampilkan", list(label), format_func=lambda i: label[i],
+                             key=f"lok_pilih_{kunci_c}")
+        sat = c2.toggle("Satelit", key=f"lok_sat_{kunci_c}", help="Citra satelit, berguna untuk melihat area AMP.")
+        t = next(x for x in titik if str(x["id"]) == pilih)
+        st.components.v1.html(html_peta(t["lat"], t["lng"], sat), height=440)
+        if t.get("alamat"):
+            st.caption(f"📍 {t['alamat']}")
+        if t.get("catatan"):
+            st.caption(t["catatan"])
+        b1, b2, b3 = st.columns(3)
+        b1.link_button("Buka di Google Maps", tautan_peta(t["lat"], t["lng"]), width="stretch")
+        b2.link_button("Rute ke sini", tautan_rute(t["lat"], t["lng"]), width="stretch")
+        if len(titik) > 1:
+            b3.link_button("Semua titik (rute)", tautan_semua([(x["lat"], x["lng"]) for x in titik]),
+                           width="stretch", help="Membuka semua lokasi customer ini di Google Maps (maksimal 10 titik).")
+        st.dataframe([{"Jenis": x["jenis"], "Nama tempat": x["nama"], "PIC": x["nama_pic"], "Alamat": x["alamat"],
+                       "Koordinat": f"{x['lat']:.6f}, {x['lng']:.6f}"} for x in titik],
+                     hide_index=True, width="stretch")
+    if not boleh_ubah:
+        return
+    pic = [""] + list(nama_pic_opsi)
+    with st.expander("Tambah lokasi"):
+        with st.form(f"lok_tambah_{kunci_c}", clear_on_submit=True):
+            a, b = st.columns(2)
+            jenis = a.selectbox("Jenis", JENIS)
+            nama = b.text_input("Nama tempat (opsional)", placeholder="mis. AMP Cilacap, Rumah Pak Budi")
+            p = st.selectbox("PIC terkait (opsional)", pic)
+            alamat = st.text_area("Alamat (opsional)", height=70)
+            link = st.text_input("Tautan Google Maps atau koordinat",
+                                 placeholder="Tempel tautan dari Google Maps, atau ketik: -7.7285, 109.0150",
+                                 help="Di Google Maps: tekan lama titik lokasi → Bagikan → Salin tautan. "
+                                      "Bila dikosongkan, titik dicari dari alamat.")
+            cat = st.text_input("Catatan (opsional)")
+            if st.form_submit_button("Simpan lokasi", type="primary"):
+                lat, lng, sumber = _tentukan_titik(link, alamat)
+                try:
+                    if lat is None:
+                        raise ValueError("Titik tidak ditemukan. Tempel tautan Google Maps / koordinat, "
+                                         "atau tulis alamat lebih lengkap (jalan, kota).")
+                    tambah_lokasi(ws, {"nama_customer": nama_customer, "jenis": jenis, "nama": nama, "nama_pic": p,
+                                       "alamat": alamat, "lat": lat, "lng": lng, "link": link, "catatan": cat},
+                                  pengguna["username"])
+                except ValueError as e:
+                    st.error(str(e))
+                except Exception as e:   # noqa: BLE001
+                    st.error(f"Gagal menyimpan: {e}")
+                else:
+                    st.session_state["pesan"] = ("Lokasi disimpan (titik dicari dari alamat, cek di peta)."
+                                                 if sumber == "alamat" else "Lokasi disimpan.")
+                    st.rerun()
+    if titik:
+        with st.expander("Ubah / sembunyikan lokasi"):
+            idl = st.selectbox("Pilih lokasi", list(label), format_func=lambda i: label[i], key=f"lok_ubah_{kunci_c}")
+            e = next(x for x in titik if str(x["id"]) == idl)
+            with st.form(f"lok_form_ubah_{kunci_c}_{idl}"):
+                a, b = st.columns(2)
+                jenis_e = a.selectbox("Jenis", JENIS, index=JENIS.index(e["jenis"]) if e["jenis"] in JENIS else 0)
+                nama_e = b.text_input("Nama tempat", value=str(e.get("nama", "")))
+                p_e = st.selectbox("PIC terkait", pic, index=pic.index(e["nama_pic"]) if e["nama_pic"] in pic else 0)
+                alamat_e = st.text_area("Alamat", value=str(e.get("alamat", "")), height=70)
+                link_e = st.text_input("Tautan Google Maps atau koordinat baru (kosongkan bila titik tidak berubah)")
+                cat_e = st.text_input("Catatan", value=str(e.get("catatan", "")))
+                sembunyi = st.checkbox("Sembunyikan lokasi ini (tidak dihapus)")
+                if st.form_submit_button("Simpan perubahan"):
+                    lat, lng = e["lat"], e["lng"]
+                    try:
+                        if str(link_e).strip():
+                            k = koordinat_dari_tautan(link_e)
+                            if not k:
+                                raise ValueError("Titik tidak terbaca dari tautan/koordinat itu.")
+                            lat, lng = k
+                        ubah_lokasi(ws, idl, {"nama_customer": nama_customer, "jenis": jenis_e, "nama": nama_e,
+                                              "nama_pic": p_e, "alamat": alamat_e, "lat": lat, "lng": lng,
+                                              "link": link_e or e.get("link", ""), "catatan": cat_e},
+                                    pengguna["username"], aktif="tidak" if sembunyi else "ya")
+                    except ValueError as err:
+                        st.error(str(err))
+                    except Exception as err:   # noqa: BLE001
+                        st.error(f"Gagal menyimpan: {err}")
+                    else:
+                        st.session_state["pesan"] = "Lokasi diperbarui."
+                        st.rerun()

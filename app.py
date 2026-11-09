@@ -40,6 +40,7 @@ from deal import baca as baca_deal
 from kontak import KOLOM as KOLOM_KONTAK, BEBERAPA, CAKUPAN, GRUP, SATU, berlaku, daftar_customer, link_telp, link_wa
 from kontak import tambah_kontak, tampil_nomor, ubah_kontak, uraikan_cakupan, ws_kontak
 from kontak import baca as baca_kontak
+import lokasi as lok
 from keluhan import KATEGORI, PRIORITAS, STATUS as STATUS_KELUHAN, TERBUKA, tambah_keluhan, ubah_keluhan, umur_hari, ws_keluhan
 from keluhan import KOLOM as KOLOM_KELUHAN
 from keluhan import baca as baca_keluhan
@@ -2832,7 +2833,7 @@ if tab_akt is not None and _akt_utama == "Per customer":
             riwayat_a = inter_a[inter_a["kunci"] == kunci_a]
             st.caption(f"{r_a['nama_customer']} · marketing {r_a['marketing'] or '-'} · {len(serumpun_a)} jobsite")
             st.session_state.setdefault("akt_sub", "Interaksi")   # bagian yang dibuka pertama kali
-            sub_a = st.radio("Bagian", ["Interaksi", "Tugas", "Keluhan", "Kontak", "Peluang"], horizontal=True,
+            sub_a = st.radio("Bagian", ["Interaksi", "Tugas", "Keluhan", "Kontak", "Lokasi", "Peluang"], horizontal=True,
                              label_visibility="collapsed", key="akt_sub")
             if sub_a == "Tugas":
                 bagian_tugas(r_a, kunci_a)
@@ -2842,6 +2843,15 @@ if tab_akt is not None and _akt_utama == "Per customer":
                 bagian_keluhan(kunci_a, r_a["nama_customer"], serumpun_a, riwayat_a, f"a{r_a['id']}")
             elif sub_a == "Kontak":
                 bagian_kontak(kunci_a, r_a["nama_customer"], riwayat_a, f"a{r_a['id']}", serumpun_a)
+            elif sub_a == "Lokasi":
+                _kt_a = kontak_berlaku(kunci_a, serumpun_a)
+                _pic_a = sorted({n for n in _kt_a[_kt_a["aktif"].str.strip().str.lower() != "tidak"]["nama_pic"] if n.strip()})
+                _sh_a = buka_sheet()
+                if _sh_a is None:
+                    st.caption("Mode lokal: lokasi aktif setelah aplikasi terhubung ke database.")
+                else:
+                    lok.tampil(st, _sh_a, r_a["nama_customer"], kunci_a, _pic_a, pengguna,
+                               boleh_ubah=bisa_input or bisa_edit)
             else:
                 bagian_peluang(r_a, kunci_a)
 
