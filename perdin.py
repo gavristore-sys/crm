@@ -200,9 +200,9 @@ def pdf(d, logo=None):
         c.line(L, ty, R, ty)
         c.setFont(N, 8.5); c.drawString(L + 5 * mm, ty + TH - 4.2 * mm, lb)
         if nm and lb.startswith("Tempat"):   # tempat/tanggal tampil di dua kolom kanan, seperti di form Excel
-            c.setFont(N, 8.5)
-            c.drawCentredString((x1 + x2) / 2, ty + TH - 4.2 * mm, nm)
-            c.drawCentredString((x2 + R) / 2, ty + TH - 4.2 * mm, nm)
+            c.setFont(N, 10.5)
+            c.drawCentredString((x1 + x2) / 2, ty + TH - 5 * mm, nm)
+            c.drawCentredString((x2 + R) / 2, ty + TH - 5 * mm, nm)
         elif nm:
             c.setFont(B, 8.2); c.drawString(L + 5 * mm, ty + 2 * mm, nm.upper())
     c.save()
