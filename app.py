@@ -3448,6 +3448,22 @@ if tab_sj is not None:
                                                     for c_ in ["Nilai", "Terbayar", *nm_ang, *bk_cols]})
                         st.download_button("Unduh CSV " + ("detail" if mode_pi == "Detail" else "rincian"), td.to_csv(index=False).encode("utf-8-sig"),
                                            "piutang.csv", "text/csv")
+                    if piu:
+                        import piutang_pdf
+                        _sd_txt, _kini = sd.strftime("%d-%m-%Y"), __import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Jakarta")).strftime("%d-%m-%Y %H:%M:%S")
+                        _kb = "bucket" if dasar_pi == "Tanggal kwitansi" else "bucket_ttk"
+                        _grup_pdf = {}
+                        for p_ in sorted(piu, key=lambda x: (x["customer"].upper(), x["tgl_kwt"], x["no_kwt"])):
+                            _grup_pdf.setdefault(p_["customer"], []).append(p_)
+                        _rekap_pdf = [g_ | {"limit": limit_k.get(kunci_nama(g_["customer"]), 0.0)}
+                                      for g_ in sorted(ringkas_umur_piutang(piu, dasar_pi), key=lambda g_: g_["customer"].upper())]
+                        st.markdown("**Cetak PDF** (mengikuti filter di atas)")
+                        pc1, pc2 = st.columns(2)
+                        pc1.download_button("Cetak PDF rekap piutang", piutang_pdf.pdf_rekap(_rekap_pdf, bk_cols, _sd_txt, _kini),
+                                            f"Rekap_Piutang_{sd.strftime('%d%m%y')}.pdf", "application/pdf", key="pi_pdf_rekap")
+                        pc2.download_button("Cetak PDF detail piutang", piutang_pdf.pdf_detail(
+                            [(n_, limit_k.get(kunci_nama(n_), 0.0), ps_) for n_, ps_ in _grup_pdf.items()], bk_cols, _kb, _sd_txt, _kini),
+                                            f"Piutang_Detail_{sd.strftime('%d%m%y')}.pdf", "application/pdf", key="pi_pdf_detail")
                     with st.expander(f"Uang muka (kwitansi pembayaran dimuka) · {len(um_belum)} belum direalisasi penuh"):
                         st.caption("Sisa = nilai kwitansi uang muka dikurangi nilai kwitansi realisasinya. Pembayaran uang muka tercatat pada kwitansi "
                                    "realisasi (bukan pada kwitansi uang muka), jadi status bayar uang muka dilihat di rincian piutang di atas.")
