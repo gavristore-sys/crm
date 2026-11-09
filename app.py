@@ -2738,7 +2738,7 @@ def _data_aktivitas():
 
 _akt_utama = "Per customer"
 if tab_akt is not None:
-    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else []) + (["Keluhan"] if "Keluhan" in menu_ok else []) + ["Data aktivitas"]
+    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else []) + (["Keluhan"] if "Keluhan" in menu_ok else []) + ["Data aktivitas", "Peta lokasi"]
     with tab_akt:
         if len(_opsi_akt) > 1:
             _akt_utama = st.radio("Bagian aktivitas", _opsi_akt, horizontal=True, label_visibility="collapsed", key="akt_utama")
@@ -2750,6 +2750,12 @@ if tab_akt is not None:
             tab_keluhan = st.container()   # isi halaman Keluhan (blok di bawah) tampil di sini
         if _akt_utama == "Data aktivitas":
             _data_aktivitas()
+        if _akt_utama == "Peta lokasi":
+            _sh_pl = buka_sheet()
+            if _sh_pl is None:
+                st.caption("Mode lokal: peta lokasi aktif setelah aplikasi terhubung ke database.")
+            else:
+                lok.tampil_gabungan(st, _sh_pl, str(_rahasia("google_maps_api_key", "")))
 
 if tab_akt is not None and _akt_utama == "Per customer":
     with tab_akt:

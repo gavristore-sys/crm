@@ -2,6 +2,7 @@
 Tampilan peta memakai Google Maps (embed tanpa API key); titik diisi dari tautan Google Maps,
 koordinat 'lat, lng', atau dicari dari alamat (OpenStreetMap Nominatim)."""
 import re
+from urllib.parse import quote
 from crm_data import kunci_nama
 from sheets_io import edit_kolom, pastikan_kolom
 from tugas import sekarang
@@ -302,3 +303,91 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                     else:
                         st.session_state["pesan"] = "Lokasi diperbarui."
                         st.rerun()
+
+
+# ---------------- Peta gabungan semua customer ----------------
+WARNA = {"AMP": "#d93025", "Kantor": "#1a73e8", "Rumah": "#188038", "Lainnya": "#f29900"}
+
+
+def semua_titik(baris):
+    """Semua lokasi aktif dengan koordinat valid, lintas customer."""
+    hasil = []
+    for r in baris:
+        if str(r.get("aktif", "")).strip().lower() == "tidak":
+            continue
+        lat, lng = _angka(r.get("lat")), _angka(r.get("lng"))
+        if lat is None or lng is None or not _valid(lat, lng):
+            continue
+        hasil.append({**r, "lat": lat, "lng": lng})
+    return hasil
+
+
+def _data_js(titik):
+    import json
+    data = [{"lat": t["lat"], "lng": t["lng"], "jenis": t["jenis"], "customer": t["nama_customer"],
+             "nama": t.get("nama", ""), "pic": t.get("nama_pic", ""), "alamat": t.get("alamat", ""),
+             "warna": WARNA.get(t["jenis"], WARNA["Lainnya"])} for t in titik]
+    return json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+
+
+_ISI_POPUP = """function isi(t){var e=function(s){var d=document.createElement('div');d.textContent=s||'';return d.innerHTML};
+ var h='<b>'+e(t.customer)+'</b><br>'+e(t.jenis)+(t.nama?' — '+e(t.nama):'')+(t.pic?'<br>PIC: '+e(t.pic):'')+(t.alamat?'<br>'+e(t.alamat):'');
+ return h+'<br><a target="_blank" href="https://www.google.com/maps/search/?api=1&query='+t.lat+','+t.lng+'">Buka di Google Maps</a> · <a target="_blank" href="https://www.google.com/maps/dir/?api=1&destination='+t.lat+','+t.lng+'">Rute</a>'}"""
+
+
+def html_peta_gabungan(titik, api_key="", tinggi=560):
+    """Peta semua titik. Dengan API key Google Maps -> peta Google; tanpa key -> Leaflet dengan peta OpenStreetMap."""
+    data = _data_js(titik)
+    legenda = "".join(f'<span style="margin-right:12px"><i style="display:inline-block;width:11px;height:11px;border-radius:50%;'
+                      f'background:{w};margin-right:4px"></i>{j}</span>' for j, w in WARNA.items())
+    kepala = ('<style>html,body{margin:0;font:13px sans-serif}#p{height:%dpx;border-radius:8px}'
+              '#l{padding:4px 2px}</style><div id="l">%s</div><div id="p"></div>' % (tinggi - 24, legenda))
+    if api_key:
+        skrip = f"""<script>{_ISI_POPUP}
+var D={data};
+function init(){{var m=new google.maps.Map(document.getElementById('p'),{{mapTypeControl:true,streetViewControl:false,center:{{lat:-7.2,lng:109.5}},zoom:8}});
+var b=new google.maps.LatLngBounds(),w=new google.maps.InfoWindow();
+D.forEach(function(t){{var k=new google.maps.Marker({{position:{{lat:t.lat,lng:t.lng}},map:m,title:t.customer+' — '+t.jenis,
+icon:{{path:google.maps.SymbolPath.CIRCLE,scale:9,fillColor:t.warna,fillOpacity:1,strokeColor:'#fff',strokeWeight:2}}}});
+k.addListener('click',function(){{w.setContent(isi(t));w.open(m,k)}});b.extend(k.getPosition())}});
+if(D.length>1)m.fitBounds(b,40);else if(D.length==1){{m.setCenter(b.getCenter());m.setZoom(15)}}}}
+</script><script async src="https://maps.googleapis.com/maps/api/js?key={quote(api_key)}&callback=init"></script>"""
+    else:
+        skrip = f"""<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>{_ISI_POPUP}
+var D={data};var m=L.map('p').setView([-7.2,109.5],8);
+L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',{{maxZoom:19,attribution:'&copy; OpenStreetMap'}}).addTo(m);
+var g=[];D.forEach(function(t){{var k=L.circleMarker([t.lat,t.lng],{{radius:9,color:'#fff',weight:2,fillColor:t.warna,fillOpacity:1}}).addTo(m);
+k.bindPopup(isi(t));g.push([t.lat,t.lng])}});
+if(g.length>1)m.fitBounds(g,{{padding:[40,40]}});else if(g.length==1)m.setView(g[0],15);</script>"""
+    return kepala + skrip
+
+
+def tampil_gabungan(st, sh, api_key=""):
+    """Menu 'Peta lokasi': semua AMP, kantor, rumah dari semua customer dalam satu peta."""
+    try:
+        titik = semua_titik(baca(ws_lokasi(sh)))
+    except Exception as e:   # noqa: BLE001
+        st.error(f"Gagal membuka data lokasi: {e}")
+        return
+    if not titik:
+        st.info("Belum ada lokasi tersimpan. Tambahkan dari Aktivitas → Per customer → Lokasi.")
+        return
+    c1, c2 = st.columns([2, 3])
+    jenis = c1.multiselect("Jenis lokasi", JENIS, default=JENIS, key="pg_jenis")
+    cari = c2.text_input("Cari customer / nama tempat / PIC", key="pg_cari").strip().lower()
+    tampil = [t for t in titik if t["jenis"] in jenis and (
+        not cari or cari in " ".join(str(t.get(k, "")) for k in ("nama_customer", "nama", "nama_pic", "alamat")).lower())]
+    st.caption(f"{len(tampil)} dari {len(titik)} lokasi · {len({kunci_nama(t['nama_customer']) for t in tampil})} customer")
+    if not tampil:
+        st.warning("Tidak ada lokasi yang cocok dengan filter.")
+        return
+    st.components.v1.html(html_peta_gabungan(tampil, api_key), height=570)
+    if not api_key:
+        st.caption("Peta ini memakai OpenStreetMap. Untuk tampilan Google Maps penuh, isi `google_maps_api_key` di Secrets.")
+    st.dataframe([{"Customer": t["nama_customer"], "Jenis": t["jenis"], "Nama tempat": t.get("nama", ""),
+                   "PIC": t.get("nama_pic", ""), "Alamat": t.get("alamat", ""),
+                   "Google Maps": tautan_peta(t["lat"], t["lng"])} for t in tampil],
+                 hide_index=True, width="stretch",
+                 column_config={"Google Maps": st.column_config.LinkColumn("Google Maps", display_text="Buka")})
