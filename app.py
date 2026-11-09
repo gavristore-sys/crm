@@ -2044,7 +2044,7 @@ if "Penjualan & Pengiriman" in nama_tab:
     _ip = nama_tab.index("Penjualan & Pengiriman") + 1
     nama_tab[_ip:_ip] = list(MENU_PISAH)
 # urutan sidebar: bagian atas tetap, sisanya di bawahnya menurut urutan semula
-_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Data Biaya", "Rencana vs realisasi", "Piutang"]
+_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Rekap Hutang", "Data Biaya", "Rencana vs realisasi", "Piutang"]
 nama_tab = [m for m in _MENU_ATAS if m in nama_tab] + [m for m in nama_tab if m not in _MENU_ATAS]
 if not menu_ok and pengguna["peran"] != "admin":
     st.warning("Akun Anda belum diberi menu apa pun. Hubungi admin untuk mengatur hak akses.")
