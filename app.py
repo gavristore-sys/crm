@@ -4109,7 +4109,7 @@ def mulai_ubah_surat(rec, isi):
     kid = str(daftar[idx - 1]["id"]) if idx else "0"
     ss[f"sk_ttd_{kid}"] = isi.get("ttd_nama", "")
     ss[f"sk_jab_{kid}"] = isi.get("ttd_jabatan", "")
-    ss["sk_bagian"] = "Input surat penawaran"
+    ss["pesan"] = "Surat dimuat ke form. Buka tab Input surat penawaran untuk mengubahnya."
     ss["sk_edit"] = {"nomor": rec["nomor"], "baris": rec.get("baris_register", ""), "isi": isi, "ket": isi.get("ketentuan", ""),
                      "ctrl": _ctrl_ket(syarat, tempo, amp, cek), "customer_lama": rec.get("customer", "")}
     ss.pop("sk_hasil", None)
@@ -4132,9 +4132,8 @@ if tab_surat is not None:
                     "Akun Google Drive yang dipakai aplikasi harus bisa mengubah berkas itu.")
         else:
             id_reg = nsr.id_berkas(id_reg)
-            _sk_bag = st.radio("Bagian surat", ["Input surat penawaran", "Data surat penawaran"], horizontal=True,
-                               key="sk_bagian", label_visibility="collapsed")
-            if _sk_bag == "Input surat penawaran":
+            _sk_tab_in, _sk_tab_data = st.tabs(["Input surat penawaran", "Data surat penawaran"])
+            with _sk_tab_in:
                 edit_s = st.session_state.get("sk_edit")
                 if edit_s:
                     st.warning(f"Mode ubah surat **{edit_s['nomor']}**. Nomor dan tanggal surat tetap. Perubahan disimpan ke riwayat dan nama customer di register "
@@ -4326,7 +4325,7 @@ if tab_surat is not None:
                                 nsr.hapus_ttd(sambung_ttd(), t_["id"])
                                 muat_ttd.clear()
                                 st.rerun()
-            if _sk_bag == "Data surat penawaran":
+            with _sk_tab_data:
                 st.markdown("**Data surat penawaran**")
                 riw = muat_riwayat_surat()
                 if not riw:

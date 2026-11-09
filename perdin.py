@@ -188,35 +188,31 @@ def pdf(d, logo=None):
     return buf.getvalue()
 
 
-def tampil(st, sh, pengguna, hari_ini):
-    """Antarmuka Streamlit: radio sendiri 'Input surat tugas' / 'Data surat tugas'."""
-    ws = ws_perdin(sh) if sh is not None else None
-    if ws is None:
-        st.info("Surat tugas perjalanan dinas membutuhkan database CRM.")
+def _data(st, ws):
+    data = baca(ws)
+    if not data:
+        st.info("Belum ada surat tugas yang disimpan.")
         return
-    bag = st.radio("Bagian surat tugas", ["Input surat tugas", "Data surat tugas"], horizontal=True, key="pd_bagian", label_visibility="collapsed")
-    if bag == "Data surat tugas":
-        data = baca(ws)
-        if not data:
-            st.info("Belum ada surat tugas yang disimpan.")
-            return
-        cari = st.text_input("Cari nama atau kota tujuan", key="pd_cari")
-        data = [r for r in reversed(data) if not cari or cari.lower() in (str(r["nama"]) + " " + str(r["kota"])).lower()]
-        st.dataframe([{"No": r["id"], "Nama": r["nama"], "Kota tujuan": r["kota"], "Berangkat": tgl_id(r["tgl_berangkat"]), "Kembali": tgl_id(r["tgl_kembali"]),
-                       "Keperluan": r["keperluan"], "Total realisasi (Rp)": float(r["total"] or 0), "Dibuat oleh": r["dibuat_oleh"]} for r in data],
-                     hide_index=True, width="stretch", column_config={"Total realisasi (Rp)": st.column_config.NumberColumn(format="localized")})
-        pilih = st.selectbox("Pilih surat tugas", [r["id"] for r in data],
-                             format_func=lambda i: next(f"{r['id']} · {r['nama']} · {r['kota']} · {tgl_id(r['tgl_berangkat'])}" for r in data if r["id"] == i), key="pd_pilih")
-        rec = next(r for r in data if r["id"] == pilih)
-        d = json.loads(rec["isi"])
-        b1, b2 = st.columns(2)
-        b1.download_button("Cetak PDF", pdf(d), f"Surat_Tugas_{str(rec['nama']).replace(' ', '_')}_{rec['tgl_berangkat']}.pdf", "application/pdf", key="pd_unduh_lama")
+    cari = st.text_input("Cari nama atau kota tujuan", key="pd_cari")
+    data = [r for r in reversed(data) if not cari or cari.lower() in (str(r["nama"]) + " " + str(r["kota"])).lower()]
+    st.dataframe([{"No": r["id"], "Nama": r["nama"], "Kota tujuan": r["kota"], "Berangkat": tgl_id(r["tgl_berangkat"]), "Kembali": tgl_id(r["tgl_kembali"]),
+                   "Keperluan": r["keperluan"], "Total realisasi (Rp)": float(r["total"] or 0), "Dibuat oleh": r["dibuat_oleh"]} for r in data],
+                 hide_index=True, width="stretch", column_config={"Total realisasi (Rp)": st.column_config.NumberColumn(format="localized")})
+    pilih = st.selectbox("Pilih surat tugas", [r["id"] for r in data],
+                         format_func=lambda i: next(f"{r['id']} · {r['nama']} · {r['kota']} · {tgl_id(r['tgl_berangkat'])}" for r in data if r["id"] == i), key="pd_pilih")
+    rec = next(r for r in data if r["id"] == pilih)
+    d = json.loads(rec["isi"])
+    b1, b2 = st.columns(2)
+    b1.download_button("Cetak PDF", pdf(d), f"Surat_Tugas_{str(rec['nama']).replace(' ', '_')}_{rec['tgl_berangkat']}.pdf", "application/pdf", key="pd_unduh_lama")
 
-        def _pakai():
-            st.session_state["pd_isi"] = d
-            st.session_state["pd_bagian"] = "Input surat tugas"
-        b2.button("Pakai ulang di form input", on_click=_pakai, key="pd_pakai")
-        return
+    def _pakai():
+        st.session_state["pd_isi"] = d
+        st.session_state["pesan"] = "Surat dimuat ke form. Buka tab Input surat tugas untuk mengubahnya."
+    b2.button("Pakai ulang di form input", on_click=_pakai, key="pd_pakai")
+    return
+
+
+def _input(st, ws, pengguna, hari_ini):
     p = st.session_state.get("pd_isi") or {}
     g = lambda k, v="": p.get(k, v)
     kunci = st.session_state.setdefault("pd_ver", 0)
@@ -299,3 +295,16 @@ def tampil(st, sh, pengguna, hari_ini):
         st.session_state["pd_ver"] = kunci + 1
         st.session_state["pesan"] = f"Surat tugas No. {no} tersimpan di Data surat tugas."
         st.rerun()
+
+
+def tampil(st, sh, pengguna, hari_ini):
+    """Antarmuka Streamlit: tab 'Input surat tugas' dan 'Data surat tugas'."""
+    ws = ws_perdin(sh) if sh is not None else None
+    if ws is None:
+        st.info("Surat tugas perjalanan dinas membutuhkan database CRM.")
+        return
+    t_in, t_data = st.tabs(["Input surat tugas", "Data surat tugas"])
+    with t_in:
+        _input(st, ws, pengguna, hari_ini)
+    with t_data:
+        _data(st, ws)
