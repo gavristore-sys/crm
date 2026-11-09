@@ -1,0 +1,19 @@
+name: Cek tautan lokasi
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Tautan Google Maps"
+        required: true
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python cek_lokasi.py "$URL"
+        env:
+          URL: ${{ github.event.inputs.url }}
