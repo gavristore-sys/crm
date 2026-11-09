@@ -422,6 +422,15 @@ FEED_MEDIA = [
     "https://finance.detik.com/rss", "https://news.detik.com/berita/rss",
     "http://rss.cnn.com/rss/edition_world.rss", "http://rss.cnn.com/rss/money_news_international.rss",
     "https://rss.tempo.co/bisnis", "https://www.bisnis.com/rss",
+    # media luar negeri (energi, minyak, geopolitik)
+    "https://feeds.bbci.co.uk/news/business/rss.xml", "https://feeds.bbci.co.uk/news/world/rss.xml",
+    "https://www.aljazeera.com/xml/rss/all.xml", "https://www.theguardian.com/business/rss", "https://www.theguardian.com/world/rss",
+    "https://oilprice.com/rss/main", "https://www.rigzone.com/news/rss/rigzone_latest.aspx",
+    "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19836768",
+    "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664",
+    "https://www.straitstimes.com/news/business/rss.xml", "https://www.channelnewsasia.com/rssfeeds/8395986",
+    "https://asia.nikkei.com/rss/feed/nar", "https://rss.dw.com/rdf/rss-en-all",
+    "https://www.hellenicshippingnews.com/feed/", "https://www.arabnews.com/rss.xml",
 ]
 _RE_JALAN = r"\b(jalan|jembatan|preservasi|aspal|hotmix|bina marga|bbpjn|pekerjaan umum|kementerian pu|tol|flyover|underpass|pantura|pansela|tender)\b"
 _RE_JATENG = r"jawa tengah|jateng|semarang|cilacap|surakarta|solo\b|purwokerto|banyumas|tegal|brebes|pekalongan|kudus|pati\b|demak|kebumen|purworejo|magelang|klaten|temanggung|wonosobo|sragen|boyolali|rembang|blora|pantura|pansela"
@@ -437,6 +446,8 @@ def topik_media(judul, ringkas, host):
             return "CNN" if "cnn.com" in host else "Pergerakan harga minyak"
         if re.search(r"opec|hormuz|laut merah|red sea|iran|rusia|russia|ukraina|ukraine|venezuela|timur tengah|middle east|israel|sanksi|sanction|suez|houthi|pasokan|supply", t):
             return "CNN" if "cnn.com" in host else "Geopolitik & pasokan minyak"
+    if re.search(r"asphalt|bitumen", t):
+        return "Aspal & infrastruktur"
     if re.search(_RE_JALAN, t):
         if re.search(_RE_JATENG, t):
             return "Proyek PU Jawa Tengah"
