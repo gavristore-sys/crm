@@ -102,9 +102,9 @@ def _gambar(d, S):
     c.setFont(B, 7 * S); c.drawString(L, y, "DAN PERUSAHAAN ANAK"); y -= 8 * mm * S
     c.setFont(B, 11 * S); c.drawCentredString(W / 2, y, "SURAT TUGAS"); y -= 5.2 * mm * S
     c.drawCentredString(W / 2, y, "PERJALANAN DINAS DALAM NEGERI"); y -= 6 * mm * S
-    XI = L + 46 * mm
+    XI = L + 52 * mm
     PH = 4.9 * mm * S
-    FI = 9.3 * S
+    FI = 10.5 * S
 
     def baris(label, isi, tebal=True, extra=None, geser=0):
         nonlocal y
@@ -149,7 +149,7 @@ def _gambar(d, S):
         y -= P2; c.setFont(B, 9.6 * S); c.drawString(L + 1.2 * mm, y, t)
 
     def nilai(a, b, tebal=False):
-        c.setFont(B if tebal else N, FT)
+        c.setFont(B if tebal else N, FT + 1.2 * S)
         for x0, x1_, v in ((x1, x2, a), (x2, R, b)):
             c.drawString(x0 + 7 * mm, y, "Rp."); c.drawRightString(x1_ - 2 * mm, y, rp(v))
 
