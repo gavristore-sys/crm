@@ -2853,6 +2853,7 @@ if tab_akt is not None and _akt_utama == "Per customer":
                 _kt_a = kontak_berlaku(kunci_a, serumpun_a)
                 _pic_a = sorted({n for n in _kt_a[_kt_a["aktif"].str.strip().str.lower() != "tidak"]["nama_pic"] if n.strip()})
                 _sh_a = buka_sheet()
+                lok.pakai_kunci_google(_rahasia("google_geocoding_key", "") or _rahasia("google_maps_api_key", ""))
                 if _sh_a is None:
                     st.caption("Mode lokal: lokasi aktif setelah aplikasi terhubung ke database.")
                 else:

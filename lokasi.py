@@ -107,6 +107,9 @@ def _titik_dari_nama(teks):
     m = _PLUS.match(teks)
     kode, sisa = (m.group(1), m.group(2)) if m else ("", teks)
     sisa = _rapi(sisa)
+    if KUNCI["google"]:   # Google memahami Plus Code pendek + nama wilayah secara langsung
+        g = google_geocode(address=teks)
+        return (g[0], g[1], sisa or g[2]) if g else None
     bagian = [b.strip() for b in re.sub(r"\s+\d{5}$", "", sisa).split(",") if b.strip()]
     if kode and len(kode.split("+")[0]) == 8:
         lat, lng = olc_decode(kode)
@@ -163,12 +166,46 @@ def koordinat_dari_tautan(teks):
     return (i["lat"], i["lng"]) if i else None
 
 
+# Kunci Google untuk Geocoding API (diisi app.py dari Secrets). Ada kunci -> semua pencarian lewat Google Maps.
+KUNCI = {"google": ""}
+GALAT = {"google": ""}   # pesan galat Google terakhir (mis. REQUEST_DENIED) untuk ditampilkan
+
+
+def pakai_kunci_google(kunci):
+    KUNCI["google"] = str(kunci or "").strip()
+
+
+def google_geocode(timeout=10, **params):
+    """Google Geocoding API -> (lat, lng, alamat_lengkap) hasil pertama; None bila tidak ketemu / galat."""
+    import requests
+    GALAT["google"] = ""
+    try:
+        r = requests.get("https://maps.googleapis.com/maps/api/geocode/json", timeout=timeout,
+                         params={**params, "key": KUNCI["google"], "language": "id", "region": "id"})
+        data = r.json()
+    except Exception as e:   # noqa: BLE001
+        GALAT["google"] = f"Google Maps tidak bisa dihubungi: {e}"
+        return None
+    status = data.get("status", "")
+    if status != "OK" or not data.get("results"):
+        if status not in ("ZERO_RESULTS", "OK"):
+            GALAT["google"] = f"Google Maps menolak permintaan ({status}): {data.get('error_message', '')}".strip()
+        return None
+    hasil = data["results"][0]
+    loc = hasil["geometry"]["location"]
+    lat, lng = float(loc["lat"]), float(loc["lng"])
+    return (lat, lng, _rapi(hasil.get("formatted_address", ""))) if _valid(lat, lng) else None
+
+
 def cari_alamat(alamat, timeout=10):
-    """(lat, lng) hasil pencarian alamat di Indonesia lewat OpenStreetMap Nominatim; None bila tidak ketemu."""
+    """(lat, lng) hasil pencarian alamat di Indonesia: Google Maps bila ada kunci, selain itu OpenStreetMap Nominatim."""
     import requests
     alamat = _rapi(alamat)
     if not alamat:
         return None
+    if KUNCI["google"]:
+        g = google_geocode(timeout, address=alamat, components="country:ID")
+        return (g[0], g[1]) if g else None
     try:
         r = requests.get("https://nominatim.openstreetmap.org/search", timeout=timeout,
                          params={"q": alamat, "format": "json", "limit": 1, "countrycodes": "id"},
@@ -183,8 +220,11 @@ def cari_alamat(alamat, timeout=10):
 
 
 def alamat_dari_titik(lat, lng, timeout=10):
-    """Alamat teks untuk sebuah koordinat (OpenStreetMap Nominatim reverse); '' bila gagal."""
+    """Alamat teks untuk sebuah koordinat (Google Maps bila ada kunci, selain itu OpenStreetMap); '' bila gagal."""
     import requests
+    if KUNCI["google"]:
+        g = google_geocode(timeout, latlng=f"{lat},{lng}")
+        return g[2] if g else ""
     try:
         r = requests.get("https://nominatim.openstreetmap.org/reverse", timeout=timeout,
                          params={"lat": lat, "lon": lng, "format": "json", "zoom": 18, "addressdetails": 0},
@@ -368,6 +408,8 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                 if lat is not None and not _rapi(alamat):   # alamat kosong: ambil dari tautan, atau dari titik petanya
                     alamat = alamat_tautan or alamat_dari_titik(lat, lng)
                 try:
+                    if lat is None and GALAT["google"]:
+                        raise ValueError(GALAT["google"])
                     if lat is None:
                         if str(link).strip():
                             raise ValueError(
