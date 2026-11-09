@@ -35,13 +35,13 @@ TOPIK_BERITA = {
     "CNN": ["site:cnn.com oil prices OPEC", "site:cnn.com Middle East oil supply geopolitics", "site:cnnindonesia.com minyak harga",
             "site:cnnindonesia.com ekonomi energi"],
     "Proyek PU Jawa Tengah": ["proyek jalan Jawa Tengah Kementerian PU BBPJN", "preservasi jalan nasional Jawa Tengah", "tender jalan Jawa Tengah pengaspalan",
-                              "Bina Marga Jawa Tengah proyek jalan", "jalan Pantura Pantai Selatan Jawa Tengah perbaikan"],
+                              "Bina Marga Jawa Tengah proyek jalan", "jalan Pantura Pantai Selatan Jawa Tengah perbaikan", "site:bisnis.com proyek jalan Jawa Tengah"],
     "Proyek PU Jawa Barat": ["proyek jalan Jawa Barat Kementerian PU BBPJN", "preservasi jalan nasional Jawa Barat", "tender jalan Jawa Barat pengaspalan",
-                             "Bina Marga Jawa Barat proyek jalan", "jalan tol dan jalan nasional Jawa Barat pembangunan"],
+                             "Bina Marga Jawa Barat proyek jalan", "jalan tol dan jalan nasional Jawa Barat pembangunan", "site:bisnis.com proyek jalan Jawa Barat"],
     "Pergerakan harga minyak": ["harga minyak hari ini naik turun", "oil prices Brent WTI today", "harga minyak dunia turun", "harga minyak dunia naik",
-                                "harga minyak mentah stok AS EIA", "forecast oil price outlook analis"],
+                                "harga minyak mentah stok AS EIA", "forecast oil price outlook analis", "site:arabnews.com oil prices", "site:bisnis.com harga minyak"],
     "Geopolitik & pasokan minyak": ["geopolitik harga minyak dunia", "Timur Tengah konflik pasokan minyak", "Selat Hormuz Laut Merah pengiriman minyak",
-                                    "sanksi minyak Rusia Iran Venezuela", "OPEC+ pemangkasan produksi minyak"],
+                                    "sanksi minyak Rusia Iran Venezuela", "OPEC+ pemangkasan produksi minyak", "site:arabnews.com OPEC oil supply"],
 }
 
 
