@@ -1,0 +1,18 @@
+name: Cek akses sumber berita
+on:
+  workflow_dispatch:
+    inputs:
+      urls:
+        description: "Daftar URL dipisah spasi"
+        required: true
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python cek_sumber.py ${{ github.event.inputs.urls }}
+      - run: |
+          for u in ${{ github.event.inputs.urls }}; do echo "== curl $u"; curl -s -o /dev/null -w "HTTP %{http_code} | %{size_download} byte\n" -A "CRM-Cilacap-FeedReader/1.0" --max-time 25 "$u"; done
