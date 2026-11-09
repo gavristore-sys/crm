@@ -414,6 +414,69 @@ def sumber_berita(contoh=None, per_kueri=8):
 
 
 # ---------------------------------------------------------------- database
+FEED_MEDIA = [
+    "https://www.antaranews.com/rss/ekonomi.xml", "https://www.antaranews.com/rss/terkini.xml",
+    "https://jateng.antaranews.com/rss/terkini.xml", "https://jabar.antaranews.com/rss/terkini.xml",
+    "https://www.cnbcindonesia.com/news/rss", "https://www.cnbcindonesia.com/market/rss",
+    "https://www.cnnindonesia.com/ekonomi/rss", "https://www.cnnindonesia.com/internasional/rss", "https://www.cnnindonesia.com/nasional/rss",
+    "https://finance.detik.com/rss", "https://news.detik.com/berita/rss",
+    "http://rss.cnn.com/rss/edition_world.rss", "http://rss.cnn.com/rss/money_news_international.rss",
+    "https://rss.tempo.co/bisnis", "https://www.bisnis.com/rss",
+]
+_RE_JALAN = r"\b(jalan|jembatan|preservasi|aspal|hotmix|bina marga|bbpjn|pekerjaan umum|kementerian pu|tol|flyover|underpass|pantura|pansela|tender)\b"
+_RE_JATENG = r"jawa tengah|jateng|semarang|cilacap|surakarta|solo\b|purwokerto|banyumas|tegal|brebes|pekalongan|kudus|pati\b|demak|kebumen|purworejo|magelang|klaten|temanggung|wonosobo|sragen|boyolali|rembang|blora|pantura|pansela"
+_RE_JABAR = r"jawa barat|jabar|bandung|bekasi|bogor|cirebon|karawang|depok|sukabumi|indramayu|subang|purwakarta|garut|tasikmalaya|ciamis|cianjur|kuningan|majalengka|sumedang|banjar\b"
+_RE_OLIE = r"minyak|\boil\b|crude|brent|\bwti\b|opec|migas"
+
+
+def topik_media(judul, ringkas, host):
+    """Tentukan topik berita dari kata kunci; None bila tidak relevan. Satu berita satu topik."""
+    t = f"{judul} {ringkas}".lower()
+    if re.search(_RE_OLIE, t):
+        if re.search(r"harga|naik|turun|anjlok|melonjak|menguat|melemah|price|prices|rally|fall|rise|forecast|prakiraan", t):
+            return "CNN" if "cnn.com" in host else "Pergerakan harga minyak"
+        if re.search(r"opec|hormuz|laut merah|red sea|iran|rusia|russia|ukraina|ukraine|venezuela|timur tengah|middle east|israel|sanksi|sanction|suez|houthi|pasokan|supply", t):
+            return "CNN" if "cnn.com" in host else "Geopolitik & pasokan minyak"
+    if re.search(_RE_JALAN, t):
+        if re.search(_RE_JATENG, t):
+            return "Proyek PU Jawa Tengah"
+        if re.search(_RE_JABAR, t):
+            return "Proyek PU Jawa Barat"
+        if re.search(r"aspal|bitumen|hotmix|bina marga|kementerian pu|pekerjaan umum", t):
+            return "Aspal & infrastruktur"
+    return None
+
+
+def sumber_media(contoh=None, hari=7):
+    """RSS langsung situs media (tautan menuju artikel asli, bisa dibaca isinya). Disaring per topik dengan kata kunci."""
+    batas = datetime.now(timezone.utc) - timedelta(days=hari)
+    out, ok_feed = {}, 0
+    for url in (contoh or FEED_MEDIA):
+        try:
+            isi = contoh[url] if contoh else ambil(url, tunggu=20)
+            host = urllib.parse.urlparse(url).netloc
+            n = 0
+            for it in ET.fromstring(isi).iter("item"):
+                judul = unescape((it.findtext("title") or "").strip())
+                tautan = (it.findtext("link") or "").strip()
+                ringkas = re.sub(r"<[^>]+>", " ", unescape(it.findtext("description") or ""))[:400]
+                try:
+                    tgl = parsedate_to_datetime(it.findtext("pubDate")).astimezone(timezone.utc)
+                except Exception:   # noqa: BLE001
+                    tgl = datetime.now(timezone.utc)
+                topik = topik_media(judul, ringkas, host)
+                if judul and tautan and topik and tgl >= batas and tautan not in out:
+                    out[tautan] = (tgl, judul, host.replace("www.", "").replace("rss.", ""), tautan, topik)
+                    n += 1
+            ok_feed += 1
+            print(f"  media {host}: {n} berita relevan", file=sys.stderr)
+        except Exception as e:   # noqa: BLE001
+            print(f"  media {url}: {type(e).__name__}: {e}", file=sys.stderr)
+    if not ok_feed:
+        raise ValueError("semua RSS media gagal dibaca")
+    return list(out.values())
+
+
 DDL = f"""
 CREATE SCHEMA IF NOT EXISTS {SKEMA};
 CREATE TABLE IF NOT EXISTS {SKEMA}.harga (
@@ -455,6 +518,7 @@ SUMBER = [
     ("World Bank (makro Indonesia)", sumber_worldbank, "harga"),
     ("MyPertamina (Dexlite resmi)", sumber_mypertamina, "harga"),
     ("Google News (berita)", sumber_berita, "berita"),
+    ("Berita media (RSS langsung)", sumber_media, "berita"),
 ]
 
 
@@ -542,7 +606,7 @@ def perkaya_berita(con, cetak=print, maks=60):
     import time
     cur = con.cursor()
     cur.execute(f"SELECT kunci, judul, tautan, sumber FROM {SKEMA}.dokumen WHERE jenis = 'berita' AND topik = ANY(%s) "
-                f"AND tanggal >= current_date - 14 AND length(isi) < 300 AND isi NOT LIKE %s ORDER BY tanggal DESC LIMIT %s",
+                f"AND tanggal >= current_date - 14 AND length(isi) < 300 AND isi NOT LIKE %s AND tautan NOT LIKE '%%news.google.com%%' ORDER BY tanggal DESC LIMIT %s",
                 (list(TOPIK_ISI), "%" + TANDA_GAGAL + "%", maks))
     antre = cur.fetchall()
     ok = 0
