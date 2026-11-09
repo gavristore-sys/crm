@@ -501,7 +501,8 @@ def dokumen_berita(rows_berita):
 def tulis_dokumen(cur, docs):
     if docs:
         cur.executemany(f"INSERT INTO {SKEMA}.dokumen (kunci, jenis, tanggal, judul, isi, topik, sumber, tautan, meta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-                        f"ON CONFLICT (kunci) DO UPDATE SET isi = EXCLUDED.isi, judul = EXCLUDED.judul, topik = EXCLUDED.topik", docs)
+                        f"ON CONFLICT (kunci) DO UPDATE SET isi = CASE WHEN {SKEMA}.dokumen.jenis = 'berita' AND length({SKEMA}.dokumen.isi) > length(EXCLUDED.isi) + 30 "
+                        f"THEN {SKEMA}.dokumen.isi ELSE EXCLUDED.isi END, judul = EXCLUDED.judul, topik = EXCLUDED.topik", docs)
 
 
 def tulis(cur, jenis, rows):
@@ -511,6 +512,50 @@ def tulis(cur, jenis, rows):
     else:
         cur.executemany(f"INSERT INTO {SKEMA}.berita (tgl, judul, sumber, tautan, topik) VALUES (%s,%s,%s,%s,%s) "
                         f"ON CONFLICT (tautan) DO NOTHING", rows)
+
+TOPIK_ISI = ("Proyek PU Jawa Tengah", "Proyek PU Jawa Barat", "Geopolitik & pasokan minyak", "Pergerakan harga minyak", "Minyak & energi",
+             "Aspal & infrastruktur", "CNN")
+TANDA_GAGAL = "[isi tidak dapat diambil]"
+
+
+def _teks_artikel(tautan):
+    """Buka tautan Google News -> alamat asli -> teks artikel. None bila gagal."""
+    from googlenewsdecoder import gnewsdecoder
+    import trafilatura
+    u = tautan
+    if "news.google.com" in tautan:
+        d = gnewsdecoder(tautan, interval=1)
+        if not d.get("status"):
+            return None
+        u = d["decoded_url"]
+    html = trafilatura.fetch_url(u)
+    teks = trafilatura.extract(html, include_comments=False, include_tables=False) if html else None
+    return (teks or "").strip()[:6000] or None
+
+
+def perkaya_berita(con, cetak=print, maks=60):
+    """Isi lengkap berita topik penting (14 hari terakhir) disimpan di pasar.dokumen.isi; yang belum terisi diambil bertahap, terbaru dulu."""
+    import time
+    cur = con.cursor()
+    cur.execute(f"SELECT kunci, judul, tautan, sumber FROM {SKEMA}.dokumen WHERE jenis = 'berita' AND topik = ANY(%s) "
+                f"AND tanggal >= current_date - 14 AND length(isi) < 300 AND isi NOT LIKE %s ORDER BY tanggal DESC LIMIT %s",
+                (list(TOPIK_ISI), "%" + TANDA_GAGAL + "%", maks))
+    antre = cur.fetchall()
+    ok = 0
+    mulai = time.time()
+    for kunci, judul, tautan, sumber in antre:
+        if time.time() - mulai > 900:   # paling lama 15 menit per jalan
+            break
+        try:
+            teks = _teks_artikel(tautan)
+        except Exception as e:   # noqa: BLE001
+            teks = None
+            cetak(f"[isi gagal] {judul[:60]}: {type(e).__name__}")
+        isi = f"{judul}. Sumber: {sumber or 'tidak diketahui'}.\n\n{teks}" if teks else f"{judul}. Sumber: {sumber or 'tidak diketahui'}. {TANDA_GAGAL}"
+        cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = %s WHERE kunci = %s", (isi, kunci))
+        con.commit()
+        ok += bool(teks)
+    cetak(f"[isi berita] {ok} dari {len(antre)} berita terisi lengkap")
 
 
 def jalankan(dsn=None, uji=False, cetak=print):
@@ -556,6 +601,11 @@ def jalankan(dsn=None, uji=False, cetak=print):
         cur.executemany(f"INSERT INTO {SKEMA}.status (sumber, ok, baris, pesan) VALUES (%s,%s,%s,%s)", hasil)
         cur.execute(f"DELETE FROM {SKEMA}.status WHERE waktu < now() - interval '60 days'")
         con.commit()
+        try:   # isi lengkap berita: kegagalan di sini tidak boleh membatalkan data yang sudah masuk
+            perkaya_berita(con, cetak)
+        except Exception as e:   # noqa: BLE001
+            con.rollback()
+            cetak(f"[isi berita] dilewati: {type(e).__name__}: {e}")
     except Exception:
         con.rollback()
         raise

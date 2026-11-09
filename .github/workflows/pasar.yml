@@ -12,6 +12,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install psycopg2-binary
+      - run: pip install trafilatura googlenewsdecoder || echo "paket pembaca isi berita gagal dipasang; isi berita dilewati"
       - run: python pasar_eksternal.py
         env:
           PASAR_DATABASE_URL: ${{ secrets.PASAR_DATABASE_URL }}
