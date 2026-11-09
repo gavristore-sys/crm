@@ -214,18 +214,40 @@ def _data(st, ws):
 
 def _input(st, ws, pengguna, hari_ini):
     p = st.session_state.get("pd_isi") or {}
+    # pilihan dari surat tugas yang pernah disimpan (terbaru dulu); bisa juga mengetik isian baru
+    _riwayat = []
+    for r_ in reversed(baca(ws)):
+        try:
+            _riwayat.append(json.loads(r_["isi"]))
+        except (ValueError, TypeError):
+            pass
+
+    def opsi(kunci_, *tambahan):
+        out = []
+        for x in [p.get(kunci_, "")] + [d_.get(kunci_, "") for d_ in _riwayat] + list(tambahan):
+            x = str(x or "").strip()
+            if x and x not in out:
+                out.append(x)
+        return out
+
+    def pilih(label, kunci_, key_, bawaan="", wadah=None):
+        daftar = opsi(kunci_, bawaan)
+        awal = str(p.get(kunci_, "") or bawaan)
+        return ((wadah or st).selectbox(label, daftar, index=daftar.index(awal) if awal in daftar else None, accept_new_options=True, key=key_,
+                             placeholder="Pilih dari data sebelumnya atau ketik baru") or "")
+
     g = lambda k, v="": p.get(k, v)
     kunci = st.session_state.setdefault("pd_ver", 0)
     k = lambda n: f"pd_{n}_{kunci}"
     if p:
         st.info("Form terisi dari surat tugas sebelumnya. Ubah tanggal dan biayanya.")
     c1, c2 = st.columns(2)
-    nama = c1.text_input("Nama", g("nama"), key=k("nama"))
-    jabatan = c2.text_input("Jabatan", g("jabatan"), key=k("jabatan"))
+    nama = pilih("Nama", "nama", k("nama"), wadah=c1)
+    jabatan = pilih("Jabatan", "jabatan", k("jabatan"), wadah=c2)
     c1, c2, c3 = st.columns(3)
-    golongan = c1.text_input("Golongan", g("golongan"), key=k("gol"))
-    unit = c2.text_input("Seksi / Unit", g("unit", "Aspal Curah"), key=k("unit"))
-    kota = c3.text_input("Kota tujuan", g("kota"), key=k("kota"))
+    golongan = pilih("Golongan", "golongan", k("gol"), wadah=c1)
+    unit = pilih("Seksi / Unit", "unit", k("unit"), "Aspal Curah", wadah=c2)
+    kota = pilih("Kota tujuan", "kota", k("kota"), wadah=c3)
     c1, c2, c3 = st.columns(3)
     def _d(x, dflt):
         try:
@@ -238,11 +260,11 @@ def _input(st, ws, pengguna, hari_ini):
     c3.metric("Lama perjalanan", f"{hari} hari {malam} malam")
     if tk < tb:
         st.error("Tanggal kembali tidak boleh sebelum tanggal berangkat.")
-    keperluan = st.text_input("Keperluan", g("keperluan"), key=k("kep"))
+    keperluan = pilih("Keperluan", "keperluan", k("kep"))
     c1, c2 = st.columns(2)
-    transportasi = c1.text_input("Transportasi", g("transportasi", "Mobil"), key=k("trp"))
-    beban = c2.text_input("Biaya ini menjadi beban", g("beban", "PT JAYA TRADE INDONESIA"), key=k("beban"))
-    keterangan = st.text_input("Keterangan tambahan (opsional)", g("keterangan"), key=k("ket"))
+    transportasi = pilih("Transportasi", "transportasi", k("trp"), "Mobil", wadah=c1)
+    beban = pilih("Biaya ini menjadi beban", "beban", k("beban"), "PT JAYA TRADE INDONESIA", wadah=c2)
+    keterangan = pilih("Keterangan tambahan (opsional)", "keterangan", k("ket"))
     st.markdown("**Komponen biaya perjalanan dinas**")
     isi_rencana = st.checkbox("Isi juga kolom Rencana", bool(g("isi_rencana", False)), key=k("rcn"),
                               help="Bila tidak dicentang, kolom Rencana di surat tertulis 0 (kolom Realisasi tetap terisi).")
@@ -259,7 +281,7 @@ def _input(st, ws, pengguna, hari_ini):
     ed = st.data_editor([{kolom[0]: a, kolom[1]: b, kolom[2]: c} for a, b, c in baris], hide_index=True, width="stretch", disabled=[kolom[0]],
                         column_config={kolom[1]: st.column_config.NumberColumn(min_value=0, step=1000, format="localized"),
                                        kolom[2]: st.column_config.NumberColumn(min_value=0, step=1000, format="localized")}, key=k("ed"))
-    label_lain = st.text_input("Nama biaya 'Lain-lain' (mis. Cuci Mobil)", g("label_lain"), key=k("ll"))
+    label_lain = pilih("Nama biaya 'Lain-lain' (mis. Cuci Mobil)", "label_lain", k("ll"))
     c1, c2, c3 = st.columns(3)
     tarif_hotel = c1.number_input(f"Hotel per malam (Rp) × {malam} malam", min_value=0, value=int(g("tarif_hotel", 0)), step=1000, key=k("th"))
     tarif_makan = c2.number_input(f"Uang makan per hari (Rp) × {hari} hari", min_value=0, value=int(g("tarif_makan", 0)), step=1000, key=k("tm"))
@@ -267,8 +289,8 @@ def _input(st, ws, pengguna, hari_ini):
     st.markdown("**Penandatangan**")
     c1, c2, c3 = st.columns(3)
     tempat_tanggal = c1.text_input("Tempat / tanggal", g("tempat_tanggal", f"Cilacap, {hari_ini.strftime('%d-%m-%Y')}"), key=k("tt"))
-    pemberi = c2.text_input("Pemberi tugas (nama, opsional)", g("pemberi"), key=k("pt"))
-    mengetahui = c3.text_input("Mengetahui Bagian Umum (nama, opsional)", g("mengetahui"), key=k("mu"))
+    pemberi = pilih("Pemberi tugas (nama, opsional)", "pemberi", k("pt"), wadah=c2)
+    mengetahui = pilih("Mengetahui Bagian Umum (nama, opsional)", "mengetahui", k("mu"), wadah=c3)
     rows = ed if isinstance(ed, list) else ed.to_dict("records")
     d = {"nama": nama.strip(), "jabatan": jabatan.strip(), "golongan": golongan.strip(), "unit": unit.strip(), "kota": kota.strip(),
          "tgl_berangkat": tb.isoformat(), "tgl_kembali": tk.isoformat(), "hari": hari, "malam": malam, "keperluan": keperluan.strip(),
