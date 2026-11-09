@@ -519,18 +519,22 @@ TANDA_GAGAL = "[isi tidak dapat diambil]"
 
 
 def _teks_artikel(tautan):
-    """Buka tautan Google News -> alamat asli -> teks artikel. None bila gagal."""
+    """Buka tautan Google News -> alamat asli -> teks artikel. Mengembalikan (teks, alasan_gagal)."""
     from googlenewsdecoder import gnewsdecoder
     import trafilatura
     u = tautan
     if "news.google.com" in tautan:
         d = gnewsdecoder(tautan, interval=1)
         if not d.get("status"):
-            return None
+            return None, "tautan Google tidak bisa dibuka: " + str(d.get("message", ""))[:120]
         u = d["decoded_url"]
     html = trafilatura.fetch_url(u)
-    teks = trafilatura.extract(html, include_comments=False, include_tables=False) if html else None
-    return (teks or "").strip()[:6000] or None
+    if not html:
+        return None, f"situs tidak bisa diambil ({u[:70]})"
+    teks = (trafilatura.extract(html, include_comments=False, include_tables=False) or "").strip()
+    if len(teks) < 200:
+        return None, f"teks artikel kosong/pendek ({u[:70]})"
+    return teks[:6000], ""
 
 
 def perkaya_berita(con, cetak=print, maks=60):
@@ -547,10 +551,11 @@ def perkaya_berita(con, cetak=print, maks=60):
         if time.time() - mulai > 900:   # paling lama 15 menit per jalan
             break
         try:
-            teks = _teks_artikel(tautan)
+            teks, alasan = _teks_artikel(tautan)
         except Exception as e:   # noqa: BLE001
-            teks = None
-            cetak(f"[isi gagal] {judul[:60]}: {type(e).__name__}")
+            teks, alasan = None, f"{type(e).__name__}: {e}"[:150]
+        if not teks:
+            cetak(f"[isi gagal] {judul[:50]} | {alasan}")
         isi = f"{judul}. Sumber: {sumber or 'tidak diketahui'}.\n\n{teks}" if teks else f"{judul}. Sumber: {sumber or 'tidak diketahui'}. {TANDA_GAGAL}"
         cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = %s WHERE kunci = %s", (isi, kunci))
         con.commit()
