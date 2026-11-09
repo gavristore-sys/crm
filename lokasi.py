@@ -116,6 +116,18 @@ def cari_alamat(alamat, timeout=10):
     return (lat, lng) if _valid(lat, lng) else None
 
 
+def alamat_dari_titik(lat, lng, timeout=10):
+    """Alamat teks untuk sebuah koordinat (OpenStreetMap Nominatim reverse); '' bila gagal."""
+    import requests
+    try:
+        r = requests.get("https://nominatim.openstreetmap.org/reverse", timeout=timeout,
+                         params={"lat": lat, "lon": lng, "format": "json", "zoom": 18, "addressdetails": 0},
+                         headers={"User-Agent": "crm-cilacap/1.0 (jayatrade.com)", "Accept-Language": "id,en;q=0.5"})
+        return _rapi(r.json().get("display_name", ""))
+    except Exception:   # noqa: BLE001
+        return ""
+
+
 def tautan_peta(lat, lng):
     return f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
 
@@ -287,6 +299,8 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
             cat = st.text_input("Catatan (opsional)")
             if st.form_submit_button("Simpan lokasi", type="primary"):
                 lat, lng, sumber = _tentukan_titik(link, alamat)
+                if lat is not None and not _rapi(alamat):
+                    alamat = alamat_dari_titik(lat, lng)   # alamat kosong: ambil dari lokasi pada tautan
                 try:
                     if lat is None:
                         if str(link).strip():
@@ -305,7 +319,7 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                     st.error(f"Gagal menyimpan: {e}")
                 else:
                     st.session_state["pesan"] = ("Lokasi disimpan (titik dicari dari alamat, cek di peta)."
-                                                 if sumber == "alamat" else "Lokasi disimpan.")
+                                                 if sumber == "alamat" else "Lokasi disimpan; alamat kosong diisi otomatis dari titik peta.")
                     st.rerun()
     if titik:
         with st.expander("Ubah / sembunyikan lokasi"):
@@ -328,6 +342,8 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                             if not k:
                                 raise ValueError("Titik tidak terbaca dari tautan/koordinat itu.")
                             lat, lng = k
+                            if not _rapi(alamat_e):
+                                alamat_e = alamat_dari_titik(lat, lng)
                         ubah_lokasi(ws, idl, {"nama_customer": nama_customer, "jenis": jenis_e, "nama": nama_e,
                                               "nama_pic": p_e, "alamat": alamat_e, "lat": lat, "lng": lng,
                                               "link": link_e or e.get("link", ""), "catatan": cat_e},
