@@ -32,6 +32,8 @@ TOPIK_BERITA = {
     "Minyak & energi": ["harga minyak mentah Brent", "OPEC produksi minyak", "harga BBM Indonesia"],
     "Ekonomi": ["ekonomi Indonesia", "rupiah dolar AS kurs", "suku bunga Bank Indonesia"],
     "Politik & kebijakan": ["politik Indonesia kebijakan pemerintah", "anggaran infrastruktur APBN"],
+    "CNN": ["site:cnn.com oil prices OPEC", "site:cnn.com Middle East oil supply geopolitics", "site:cnnindonesia.com minyak harga",
+            "site:cnnindonesia.com ekonomi energi"],
     "Geopolitik & pasokan minyak": ["geopolitik harga minyak dunia", "Timur Tengah konflik pasokan minyak", "Selat Hormuz Laut Merah pengiriman minyak",
                                     "sanksi minyak Rusia Iran Venezuela", "OPEC+ pemangkasan produksi minyak"],
 }

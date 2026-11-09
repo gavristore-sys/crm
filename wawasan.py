@@ -906,6 +906,38 @@ def _ambil_tulis(dsn, sql, params=()):
         cur.execute(sql, params)
 
 
+REPO_GH, WORKFLOW_GH = "gavristore-sys/crm", "pasar.yml"
+
+
+def _jalankan_workflow():
+    """Memicu workflow GitHub 'Data pasar & berita' (workflow_dispatch). Butuh github_token di Secrets (hak Actions: write pada repo)."""
+    import json as _json
+    import urllib.request
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{REPO_GH}/actions/workflows/{WORKFLOW_GH}/dispatches",
+        data=_json.dumps({"ref": "main"}).encode(), method="POST",
+        headers={"Authorization": "Bearer " + st.secrets["github_token"], "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json", "User-Agent": "crm-cilacap"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.status
+
+
+def _tombol_ambil_data():
+    if "github_token" not in st.secrets:
+        with st.expander("Ambil data sekarang (perlu pengaturan sekali)"):
+            st.markdown("Tombol ini menjalankan workflow **Data pasar & berita** di GitHub. Supaya aktif, isi `github_token` di Secrets "
+                        "dengan token GitHub (fine-grained, hanya repo `crm`, izin **Actions: Read and write**). "
+                        "Token dibuat di GitHub > Settings > Developer settings > Personal access tokens.")
+        return
+    if st.button("Ambil data pasar dan berita sekarang", icon=":material/refresh:", key="wa_jalan_wf",
+                 help="Menjalankan workflow Data pasar & berita di GitHub. Hasil muncul di sini sekitar 1-2 menit kemudian."):
+        try:
+            _jalankan_workflow()
+            st.success("Pengambilan data dimulai. Tunggu sekitar 1-2 menit, lalu muat ulang halaman ini.")
+        except Exception as e:   # noqa: BLE001
+            st.error(f"Gagal memulai: {e}. Periksa github_token (izin Actions: Read and write untuk repo crm).")
+
+
 def tampil(pengguna, ai=None, model=None):
     """Titik masuk dari app.py. Hanya admin."""
     if (pengguna or {}).get("peran") != "admin":
@@ -916,6 +948,7 @@ def tampil(pengguna, ai=None, model=None):
         return
     dsn = _dsn()
     st.caption("Data pasar eksternal (otomatis tiap hari) dan info internal. Info internal ikut menjadi bahan chatbot dan analisa harga/pasokan aspal.")
+    _tombol_ambil_data()
     t1, t2, t3, t4, t5 = st.tabs(["Pasar", "Berita", "Info internal", "Ringkasan", "Sumber data"])
     try:
         with t1:
