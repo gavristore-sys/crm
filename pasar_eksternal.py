@@ -35,13 +35,13 @@ TOPIK_BERITA = {
     "CNN": ["site:cnn.com oil prices OPEC", "site:cnn.com Middle East oil supply geopolitics", "site:cnnindonesia.com minyak harga",
             "site:cnnindonesia.com ekonomi energi"],
     "Proyek PU Jawa Tengah": ["proyek jalan Jawa Tengah Kementerian PU BBPJN", "preservasi jalan nasional Jawa Tengah", "tender jalan Jawa Tengah pengaspalan",
-                              "Bina Marga Jawa Tengah proyek jalan", "jalan Pantura Pantai Selatan Jawa Tengah perbaikan", "site:bisnis.com proyek jalan Jawa Tengah"],
+                              "Bina Marga Jawa Tengah proyek jalan", "jalan Pantura Pantai Selatan Jawa Tengah perbaikan"],
     "Proyek PU Jawa Barat": ["proyek jalan Jawa Barat Kementerian PU BBPJN", "preservasi jalan nasional Jawa Barat", "tender jalan Jawa Barat pengaspalan",
-                             "Bina Marga Jawa Barat proyek jalan", "jalan tol dan jalan nasional Jawa Barat pembangunan", "site:bisnis.com proyek jalan Jawa Barat"],
+                             "Bina Marga Jawa Barat proyek jalan", "jalan tol dan jalan nasional Jawa Barat pembangunan"],
     "Pergerakan harga minyak": ["harga minyak hari ini naik turun", "oil prices Brent WTI today", "harga minyak dunia turun", "harga minyak dunia naik",
-                                "harga minyak mentah stok AS EIA", "forecast oil price outlook analis", "site:arabnews.com oil prices", "site:bisnis.com harga minyak"],
+                                "harga minyak mentah stok AS EIA", "forecast oil price outlook analis"],
     "Geopolitik & pasokan minyak": ["geopolitik harga minyak dunia", "Timur Tengah konflik pasokan minyak", "Selat Hormuz Laut Merah pengiriman minyak",
-                                    "sanksi minyak Rusia Iran Venezuela", "OPEC+ pemangkasan produksi minyak", "site:arabnews.com OPEC oil supply"],
+                                    "sanksi minyak Rusia Iran Venezuela", "OPEC+ pemangkasan produksi minyak"],
 }
 
 
@@ -414,6 +414,68 @@ def sumber_berita(contoh=None, per_kueri=8):
 
 
 # ---------------------------------------------------------------- database
+# Bing News RSS: tautan menuju artikel asli + cuplikan isi. Dipakai untuk situs yang memblokir server (Cloudflare),
+# misalnya Arab News dan Bisnis.com, serta pencarian proyek jalan daerah. (kueri, pasar bahasa)
+KUERI_BING = {
+    "Pergerakan harga minyak": [("site:arabnews.com oil prices", "en-US"), ("site:bisnis.com harga minyak", "id-ID")],
+    "Geopolitik & pasokan minyak": [("site:arabnews.com OPEC oil supply", "en-US"), ("site:arabnews.com Iran Hormuz oil", "en-US"),
+                                    ("site:bisnis.com geopolitik minyak", "id-ID")],
+    "Proyek PU Jawa Tengah": [("site:bisnis.com jalan Jawa Tengah", "id-ID"), ("proyek jalan Jawa Tengah BBPJN", "id-ID"),
+                              ("preservasi jalan Jawa Tengah", "id-ID")],
+    "Proyek PU Jawa Barat": [("site:bisnis.com jalan Jawa Barat", "id-ID"), ("proyek jalan Jawa Barat BBPJN", "id-ID"),
+                             ("preservasi jalan Jawa Barat", "id-ID")],
+    "Aspal & infrastruktur": [("site:bisnis.com aspal", "id-ID"), ("site:bisnis.com Kementerian PU jalan", "id-ID")],
+}
+CUPLIKAN = {}   # tautan -> cuplikan isi dari RSS (dipakai saat membuat pasar.dokumen)
+DOMAIN_TERTUTUP = ("arabnews.com", "bisnis.com")   # isi artikel tidak bisa diambil dari server (tantangan Cloudflare)
+
+
+def _url_bing(link):
+    """Tautan Bing (apiclick.aspx?...&url=...) -> alamat artikel asli."""
+    if "bing.com" in link and "url=" in link:
+        u = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("url")
+        if u:
+            return u[0]
+    return link
+
+
+def sumber_bing(contoh=None, per_kueri=10, hari=10):
+    batas = datetime.now(timezone.utc) - timedelta(days=hari)
+    out, ok_kueri = {}, 0
+    for topik, daftar in KUERI_BING.items():
+        for q, mkt in daftar:
+            try:
+                url = "https://www.bing.com/news/search?q=" + urllib.parse.quote_plus(q) + "&format=rss&mkt=" + mkt
+                isi = contoh[q] if contoh else ambil(url, tunggu=20)
+                n = 0
+                for it in list(ET.fromstring(isi).iter("item"))[:per_kueri]:
+                    judul = unescape((it.findtext("title") or "").strip())
+                    tautan = _url_bing((it.findtext("link") or "").strip())
+                    cup = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(it.findtext("description") or ""))).strip()
+                    sumber = ""
+                    for anak in it:
+                        if anak.tag.endswith("}Source") or anak.tag == "Source":
+                            sumber = (anak.text or "").strip()
+                    if not sumber:
+                        sumber = urllib.parse.urlparse(tautan).netloc.replace("www.", "")
+                    try:
+                        tgl = parsedate_to_datetime(it.findtext("pubDate")).astimezone(timezone.utc)
+                    except Exception:   # noqa: BLE001
+                        tgl = datetime.now(timezone.utc)
+                    if judul and tautan.startswith("http") and tgl >= batas and tautan not in out:
+                        out[tautan] = (tgl, judul, sumber, tautan, topik)
+                        if cup:
+                            CUPLIKAN[tautan] = cup[:700]
+                        n += 1
+                ok_kueri += 1
+                print(f"  bing '{q}': {n} berita", file=sys.stderr)
+            except Exception as e:   # noqa: BLE001
+                print(f"  bing '{q}': {type(e).__name__}: {e}", file=sys.stderr)
+    if not ok_kueri:
+        raise ValueError("semua pencarian Bing gagal")
+    return list(out.values())
+
+
 FEED_MEDIA = [
     "https://www.antaranews.com/rss/ekonomi.xml", "https://www.antaranews.com/rss/terkini.xml",
     "https://jateng.antaranews.com/rss/terkini.xml", "https://jabar.antaranews.com/rss/terkini.xml",
@@ -530,6 +592,7 @@ SUMBER = [
     ("MyPertamina (Dexlite resmi)", sumber_mypertamina, "harga"),
     ("Google News (berita)", sumber_berita, "berita"),
     ("Berita media (RSS langsung)", sumber_media, "berita"),
+    ("Bing News (tautan asli + cuplikan)", sumber_bing, "berita"),
 ]
 
 
@@ -569,7 +632,9 @@ def dokumen_harga(cur, rows_harga):
 def dokumen_berita(rows_berita):
     docs = []
     for tgl, judul, sumber, tautan, topik in rows_berita:
-        docs.append((f"berita:{tautan}", "berita", tgl.date(), judul, f"{judul}. Sumber: {sumber or 'tidak diketahui'}.", topik, sumber, tautan, "{}"))
+        cup = CUPLIKAN.get(tautan, "")
+        isi = f"{judul}. {cup} Sumber: {sumber or 'tidak diketahui'}." if cup else f"{judul}. Sumber: {sumber or 'tidak diketahui'}."
+        docs.append((f"berita:{tautan}", "berita", tgl.date(), judul, isi, topik, sumber, tautan, "{}"))
     return docs
 
 
@@ -617,7 +682,7 @@ def perkaya_berita(con, cetak=print, maks=60):
     import time
     cur = con.cursor()
     cur.execute(f"SELECT kunci, judul, tautan, sumber FROM {SKEMA}.dokumen WHERE jenis = 'berita' AND topik = ANY(%s) "
-                f"AND tanggal >= current_date - 14 AND length(isi) < 300 AND isi NOT LIKE %s AND tautan NOT LIKE '%%news.google.com%%' ORDER BY tanggal DESC LIMIT %s",
+                f"AND tanggal >= current_date - 14 AND length(isi) < 900 AND isi NOT LIKE %s AND tautan NOT LIKE '%%news.google.com%%' ORDER BY tanggal DESC LIMIT %s",
                 (list(TOPIK_ISI), "%" + TANDA_GAGAL + "%", maks))
     antre = cur.fetchall()
     ok = 0
@@ -625,14 +690,19 @@ def perkaya_berita(con, cetak=print, maks=60):
     for kunci, judul, tautan, sumber in antre:
         if time.time() - mulai > 900:   # paling lama 15 menit per jalan
             break
-        try:
-            teks, alasan = _teks_artikel(tautan)
-        except Exception as e:   # noqa: BLE001
-            teks, alasan = None, f"{type(e).__name__}: {e}"[:150]
-        if not teks:
-            cetak(f"[isi gagal] {judul[:50]} | {alasan}")
-        isi = f"{judul}. Sumber: {sumber or 'tidak diketahui'}.\n\n{teks}" if teks else f"{judul}. Sumber: {sumber or 'tidak diketahui'}. {TANDA_GAGAL}"
-        cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = %s WHERE kunci = %s", (isi, kunci))
+        if any(d in tautan for d in DOMAIN_TERTUTUP):
+            teks, alasan = None, "situs memblokir server (Cloudflare); yang tersimpan judul + cuplikan"
+        else:
+            try:
+                teks, alasan = _teks_artikel(tautan)
+            except Exception as e:   # noqa: BLE001
+                teks, alasan = None, f"{type(e).__name__}: {e}"[:150]
+        if teks:
+            cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = %s WHERE kunci = %s", (f"{judul}. Sumber: {sumber or 'tidak diketahui'}.\n\n{teks}", kunci))
+        else:
+            if not any(d in tautan for d in DOMAIN_TERTUTUP):
+                cetak(f"[isi gagal] {judul[:50]} | {alasan}")
+            cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = isi || ' ' || %s WHERE kunci = %s", (TANDA_GAGAL, kunci))
         con.commit()
         ok += bool(teks)
     cetak(f"[isi berita] {ok} dari {len(antre)} berita terisi lengkap")
