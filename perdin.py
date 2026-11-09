@@ -81,7 +81,12 @@ def simpan(ws, d, oleh):
     return nomor
 
 
-def pdf(d, logo=None):
+TRANSPORT_CETAK = [["Transport Rumah ke Bandara /Stasiun KA /", "terminal bis / pelabuhan (PP)"], ["Transport ke kota tujuan (PP)"],
+                   ["Transport Bandara / Stasiun KA / terminal bis", "ke hotel / pelabuhan (PP)"]]
+
+
+def _gambar(d, S):
+    """Gambar surat dengan skala huruf dan jarak S; kembalikan (pdf, posisi y paling bawah)."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
@@ -89,128 +94,138 @@ def pdf(d, logo=None):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     W, H = A4
-    L, R = 15 * mm, W - 15 * mm
-    y = H - 13 * mm
+    L, R = 14 * mm, W - 14 * mm
+    y = H - 12 * mm
     B, N = "Times-Bold", "Times-Roman"
     c.setTitle("Surat Tugas Perjalanan Dinas")
-    c.setFont(B, 10); c.drawString(L, y, "PT Jaya Trade Indonesia"); y -= 3.8 * mm
-    c.setFont(B, 6.5); c.drawString(L, y, "DAN PERUSAHAAN ANAK"); y -= 7 * mm
-    c.setFont(B, 10.5); c.drawCentredString(W / 2, y, "SURAT TUGAS"); y -= 4.6 * mm
-    c.drawCentredString(W / 2, y, "PERJALANAN DINAS DALAM NEGERI"); y -= 5.4 * mm
-    XI = L + 45 * mm
-    PH = 4.1 * mm   # jarak baris isian
+    c.setFont(B, 10.5 * S); c.drawString(L, y, "PT JAYA TRADE INDONESIA"); y -= 4.2 * mm * S
+    c.setFont(B, 7 * S); c.drawString(L, y, "DAN PERUSAHAAN ANAK"); y -= 8 * mm * S
+    c.setFont(B, 11 * S); c.drawCentredString(W / 2, y, "SURAT TUGAS"); y -= 5.2 * mm * S
+    c.drawCentredString(W / 2, y, "PERJALANAN DINAS DALAM NEGERI"); y -= 6 * mm * S
+    XI = L + 46 * mm
+    PH = 4.9 * mm * S
+    FI = 9.3 * S
 
     def baris(label, isi, tebal=True, extra=None, geser=0):
         nonlocal y
-        c.setFont(B if tebal else N, 8.5)
-        c.drawString(L, y, label)
-        c.setFont(N, 8.5)
-        c.drawString(XI - 3 * mm, y, ":")
-        c.drawString(XI + geser, y, str(isi))
+        c.setFont(B if tebal else N, FI); c.drawString(L, y, label)
+        c.setFont(N, FI); c.drawString(XI - 3 * mm, y, ":"); c.drawString(XI + geser, y, str(isi))
         if extra:
-            c.drawString(L + 125 * mm, y, extra)
+            c.drawString(L + 128 * mm, y, "Golongan :"); c.setFont(B, FI); c.drawString(L + 146 * mm, y, extra)
         y -= PH
     hari, malam = d["hari"], d["malam"]
     baris("1. Nama", d["nama"].upper())
-    baris("2. Jabatan", d["jabatan"].upper(), extra=f"Golongan :  {d['golongan'].upper()}" if d.get("golongan") else None)
+    baris("2. Jabatan", d["jabatan"].upper(), extra=d["golongan"].upper() if d.get("golongan") else None)
     baris("3. Seksi / Unit", d["unit"].upper())
     baris("4. Kota Tujuan", d["kota"].upper())
-    baris("Kota", f"{tgl_id(d['tgl_berangkat'])}        S/d        {tgl_id(d['tgl_kembali'])}", tebal=False)
+    baris("Kota", f"{tgl_id(d['tgl_berangkat'])}            S/d          {tgl_id(d['tgl_kembali'])}", tebal=False)
     baris("5. Tanggal Berangkat", tgl_id(d["tgl_berangkat"]))
     baris("6. Tanggal Kembali", tgl_id(d["tgl_kembali"]))
-    baris("7. Lama Perjalanan", f"{hari}", geser=0)
-    c.setFont(N, 8.5); c.drawString(XI + 14 * mm, y + PH, "Hari"); c.drawString(XI + 24 * mm, y + PH, f"{malam}"); c.drawString(XI + 31 * mm, y + PH, "Malam")
+    baris("7. Lama Perjalanan", f"{hari}")
+    c.setFont(N, FI); c.drawString(XI + 28 * mm, y + PH, "Hari"); c.drawString(XI + 41 * mm, y + PH, f"{malam}"); c.drawString(XI + 50 * mm, y + PH, "Malam")
     baris("8. Keperluan", d["keperluan"])
     baris("", "", tebal=False)
-    baris("9. Transportasi", d["transportasi"].upper(), geser=3 * mm)
+    baris("9. Transportasi", d["transportasi"].upper(), geser=4 * mm)
     baris("10. Biaya ini menjadi beban", d["beban"])
-    c.setFont(B, 8.5); c.drawString(L, y, "11. Keterangan Tambahan")
+    c.setFont(B, FI); c.drawString(L, y, "11. Keterangan Tambahan")
     if d.get("keterangan"):
-        c.setFont(N, 8.5); c.drawString(XI - 3 * mm, y, ": " + d["keterangan"])
-    y -= 2.4 * mm
-    # tabel biaya: label | rencana | realisasi
-    xk, xr = L + 135 * mm - 38 * mm + 38 * mm - 38 * mm, R   # dihitung di bawah
-    x1 = L + 92 * mm          # batas kolom label
-    x2 = x1 + (R - x1) / 2    # batas rencana | realisasi
-    xk = x2
+        c.setFont(N, FI); c.drawString(XI - 3 * mm, y, ": " + d["keterangan"])
+    y -= 3 * mm * S
+    x1 = L + 86 * mm
+    x2 = x1 + 38 * mm
     top = y
-    c.setFont(B, 8.5)
-    c.drawString(L + 1.2 * mm, y - 4 * mm, "12. KOMPONEN BIAYA PERJALANAN DINAS")
-    c.drawCentredString((x1 + x2) / 2, y - 3.8 * mm, "RENCANA")
-    c.setFont(B, 7.6)
-    c.drawCentredString((x2 + R) / 2, y - 3.8 * mm, "REALISASI PERJALANAN DINAS")
-    c.setFont(N, 6.5)
-    c.drawCentredString((x1 + x2) / 2, y - 7.6 * mm, "Dari Tgl   -  -     S/d   -  -")
-    c.setFont(B, 6.5)
-    c.drawCentredString((x2 + R) / 2, y - 7.6 * mm, f"Dari Tgl {tgl_id(d['tgl_berangkat'])} S/d {tgl_id(d['tgl_kembali'])}")
-    y -= 8.4 * mm
+    c.setFont(B, 9.6 * S); c.drawString(L + 1.2 * mm, y - 4.6 * mm * S, "12. KOMPONEN BIAYA PERJALANAN DINAS")
+    c.drawCentredString((x1 + x2) / 2, y - 4.4 * mm * S, "RENCANA")
+    c.setFont(B, 8.6 * S); c.drawCentredString((x2 + R) / 2, y - 4.4 * mm * S, "REALISASI PERJALANAN DINAS")
+    c.setFont(N, 7 * S); c.drawCentredString((x1 + x2) / 2, y - 8.6 * mm * S, "Dari Tgl   -  -     S/d   -  -")
+    c.setFont(B, 7 * S); c.drawCentredString((x2 + R) / 2, y - 8.6 * mm * S, f"Dari Tgl {tgl_id(d['tgl_berangkat'])} S/d {tgl_id(d['tgl_kembali'])}")
+    y -= 9.6 * mm * S
     c.line(L, y, R, y)
-    P2 = 3.75 * mm
+    P2 = 4.7 * mm * S
+    FT = 9.2 * S
+
     def judul(t):
         nonlocal y
-        y -= P2; c.setFont(B, 8.3); c.drawString(L + 1.2 * mm, y, t)
+        y -= P2; c.setFont(B, 9.6 * S); c.drawString(L + 1.2 * mm, y, t)
+
     def nilai(a, b, tebal=False):
-        c.setFont(B if tebal else N, 8.2)
+        c.setFont(B if tebal else N, FT)
         for x0, x1_, v in ((x1, x2, a), (x2, R, b)):
-            c.drawString(x0 + 8 * mm, y, "Rp."); c.drawRightString(x1_ - 2 * mm, y, rp(v))
+            c.drawString(x0 + 7 * mm, y, "Rp."); c.drawRightString(x1_ - 2 * mm, y, rp(v))
+
     def item(label, a, b, awal=""):
         nonlocal y
+        baris_ = label if isinstance(label, list) else [label]
         y -= P2
-        c.setFont(N, 7.6)
-        c.drawString(L + 1.2 * mm, y, (awal + " " if awal else "") + label[:68])
+        c.setFont(N, FT)
+        c.drawString(L + 1.2 * mm, y, (awal + "  " if awal else "") + baris_[0])
         nilai(a, b)
+        for ekor in baris_[1:]:
+            y -= P2 * 0.92
+            c.setFont(N, FT); c.drawString(L + 6 * mm, y, ekor)
+
     def jumlah(a, b, label="JUMLAH", x=None):
         nonlocal y
-        y -= P2 + 0.4 * mm
-        c.setFont(B, 8.3); c.drawString(x or L + 52 * mm, y, label)
+        y -= P2 + 0.6 * mm * S
+        c.setFont(B, 9.6 * S); c.drawString(x or L + 50 * mm, y, label)
         nilai(a, b, True)
     judul("Transport")
     for i, (lb, a, b) in enumerate(h["trans"]):
-        item(lb, a, b, "abc"[i] + ".")
+        item(TRANSPORT_CETAK[i], a, b, "abc"[i] + ".")
     jumlah(*h["jml"]["transport"])
-    y -= 1.2 * mm; judul("Akomodasi")
+    y -= 1.6 * mm * S; judul("Akomodasi")
     for i, (lb, a, b) in enumerate(h["akom"]):
         item(lb, a, b, "ab"[i] + ".")
     jumlah(*h["jml"]["akom"])
-    y -= 1.2 * mm; judul("Lain-lain")
+    y -= 1.6 * mm * S; judul("Lain-lain")
     for lb, a, b in h["lain"]:
         item(lb, a, b, "-")
     jumlah(*h["jml"]["lain"])
-    y -= 1.4 * mm
+    y -= 1.8 * mm * S
     jumlah(*h["sub"], "SUB. TOTAL", L + 1.2 * mm)
-    y -= 1.6 * mm; judul("Uang Makan dan Uang Saku")
+    y -= 2 * mm * S; judul("Uang Makan dan Uang Saku")
     for i, (lb, a, b) in enumerate(h["makan"]):
         item(lb, a, b, "ab"[i] + ".")
-    jumlah(*h["jml"]["makan"], "SUB. TOTAL", L + 40 * mm)
-    y -= 1.4 * mm
+    jumlah(*h["jml"]["makan"], "SUB. TOTAL", L + 42 * mm)
+    y -= 2 * mm * S
     jumlah(*h["grand"], "GRAND.  TOTAL", L + 38 * mm)
-    y -= 1.8 * mm
-    # kotak tabel dan garis kolom
+    yg = y
+    y -= 2.4 * mm * S
     ttd = [("Tempat / Tanggal,", d.get("tempat_tanggal", "")), ("Penerima Tugas,", d["nama"]), ("Pemberi Tugas,", d.get("pemberi", "")),
            ("Mengetahui Bagian Umum,", d.get("mengetahui", ""))]
-    TH = 15 * mm
+    TH = 13 * mm * S
     bawah = y - TH * len(ttd)
     c.line(L, y, R, y)
-    c.setLineWidth(0.7); c.rect(L, bawah, R - L, top - bawah); c.setLineWidth(0.5)
+    c.setLineWidth(0.9); c.rect(L, bawah, R - L, top - bawah); c.setLineWidth(0.5)
     c.line(x1, top, x1, bawah); c.line(x2, top, x2, bawah)
-    # kotak tanda tangan: label di kolom kiri, dua kolom kosong untuk tanda tangan
+    # grand total diberi kotak tebal seperti di form Excel
+    c.setLineWidth(1.1); c.rect(x1, yg - 1.5 * mm, R - x1, 5.6 * mm, stroke=1, fill=0); c.setLineWidth(0.5)
     ty = y
     for lb, nm in ttd:
         ty -= TH
         c.line(L, ty, R, ty)
-        c.setFont(N, 8.5); c.drawString(L + 5 * mm, ty + TH - 4.2 * mm, lb)
-        if nm and lb.startswith("Tempat"):   # tempat/tanggal tampil di dua kolom kanan, seperti di form Excel
-            c.setFont(N, 10.5)
-            c.drawCentredString((x1 + x2) / 2, ty + TH - 5 * mm, nm)
-            c.drawCentredString((x2 + R) / 2, ty + TH - 5 * mm, nm)
-        elif nm and lb.startswith("Penerima"):   # nama penerima di dua kolom kanan (ruang tanda tangan di atasnya)
-            c.setFont(B, 8.5)
-            c.drawCentredString((x1 + x2) / 2, ty + 2.2 * mm, nm.upper())
-            c.drawCentredString((x2 + R) / 2, ty + 2.2 * mm, nm.upper())
+        c.setFont(N, FI + 0.4); c.drawString(L + 6 * mm, ty + TH - 5 * mm * S, lb)
+        if nm and lb.startswith("Tempat"):
+            c.setFont(N, 10.8 * S)
+            c.drawCentredString((x1 + x2) / 2, ty + TH - 5 * mm * S, nm)
+            c.drawCentredString((x2 + R) / 2, ty + TH - 5 * mm * S, nm)
+        elif nm and lb.startswith("Penerima"):
+            c.setFont(B, 9 * S)
+            c.drawCentredString((x1 + x2) / 2, ty + 2.4 * mm, nm.upper())
+            c.drawCentredString((x2 + R) / 2, ty + 2.4 * mm, nm.upper())
         elif nm:
-            c.setFont(B, 8.2); c.drawString(L + 5 * mm, ty + 2 * mm, nm.upper())
+            c.setFont(B, 9 * S); c.drawString(L + 6 * mm, ty + 2.4 * mm, nm.upper())
     c.save()
-    return buf.getvalue()
+    return buf.getvalue(), bawah
+
+
+def pdf(d, logo=None):
+    """Huruf dan jarak diperbesar semaksimal mungkin selama surat tetap satu halaman A4."""
+    for S in [1.1 - 0.02 * i for i in range(16)]:
+        data, bawah = _gambar(d, S)
+        if bawah >= 12 * 2.8346:   # sisa tepi bawah >= 12 mm
+            return data
+    return data
 
 
 def _data(st, ws):
