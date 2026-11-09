@@ -515,7 +515,7 @@ def tulis(cur, jenis, rows):
 
 TOPIK_ISI = ("Proyek PU Jawa Tengah", "Proyek PU Jawa Barat", "Geopolitik & pasokan minyak", "Pergerakan harga minyak", "Minyak & energi",
              "Aspal & infrastruktur", "CNN")
-TANDA_GAGAL = "[isi tidak dapat diambil]"
+TANDA_GAGAL = "[isi belum berhasil diambil]"
 
 
 def _teks_artikel(tautan):
