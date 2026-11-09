@@ -56,27 +56,45 @@ def koordinat_dari_teks(teks):
 def _ambil_url(url, timeout=8):
     import requests
     return requests.get(url, timeout=timeout, allow_redirects=True,
+                        cookies={"CONSENT": "YES+cb", "SOCS": "CAI"},   # lewati halaman persetujuan cookie Google
                         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                                          "Chrome/124.0 Safari/537.36", "Accept-Language": "id,en;q=0.8"})
+                                               "Chrome/124.0 Safari/537.36", "Accept-Language": "id,en;q=0.8"})
+
+
+def _nama_tempat(url):
+    """Nama tempat dari tautan /maps/place/NAMA/... (untuk dicari lewat nama bila koordinat tidak ada)."""
+    from urllib.parse import unquote, unquote_plus
+    m = re.search(r"/maps/place/([^/@?]+)", unquote(str(url)))
+    return _rapi(unquote_plus(m.group(1))) if m else ""
 
 
 def koordinat_dari_tautan(teks):
-    """Seperti koordinat_dari_teks, tetapi tautan pendek (maps.app.goo.gl, goo.gl/maps) diikuti dulu ke tautan panjangnya."""
+    """Seperti koordinat_dari_teks, tetapi tautan pendek (maps.app.goo.gl, goo.gl/maps) diikuti dulu ke tautan panjangnya.
+    Bila halaman tujuan tidak memuat koordinat, nama tempat pada tautan dicari lewat OpenStreetMap."""
     k = koordinat_dari_teks(teks)
     if k:
         return k
     t = str(teks or "").strip()
     if not re.match(r"^https?://(maps\.app\.goo\.gl|goo\.gl/maps|g\.co/kgs|www\.google\.[a-z.]+/maps|maps\.google\.[a-z.]+)", t):
         return None
+    t = re.sub(r"[?&]g_st=[^&]*", "", t).rstrip("?&")   # parameter pelacak tidak diperlukan
     try:
         r = _ambil_url(t)
     except Exception:   # noqa: BLE001
         return None
-    for u in [h.headers.get("Location", "") for h in r.history] + [r.url]:
+    urls = [h.headers.get("Location", "") for h in r.history] + [r.url]
+    for u in urls:
         k = koordinat_dari_teks(u)
         if k:
             return k
-    return koordinat_dari_teks(r.text[:400000])
+    k = koordinat_dari_teks(r.text[:400000])
+    if k:
+        return k
+    for u in reversed(urls):
+        nama = _nama_tempat(u)
+        if nama:
+            return cari_alamat(nama)
+    return None
 
 
 def cari_alamat(alamat, timeout=10):
