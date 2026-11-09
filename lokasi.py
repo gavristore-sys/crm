@@ -161,36 +161,110 @@ def _titik_dari_nama(teks):
     return None
 
 
-def info_tautan(teks):
-    """Dari tautan Google Maps (panjang atau pendek), koordinat teks, atau 'lat, lng' -> {'lat','lng','alamat'} atau None.
-    Hanya tautan tujuan yang dibaca, BUKAN isi halamannya: halaman Google berisi koordinat bawaan yang salah."""
-    k = koordinat_dari_teks(teks)
-    if k:
-        # '@lat,lng' saja = pusat tampilan peta, bukan pin -> ketepatan tidak diketahui
-        pusat = "@" in str(teks) and not re.search(r"!3d-?\d", str(teks))
-        return {"lat": k[0], "lng": k[1], "alamat": "", "akurasi": None if pusat else 1}
-    t = str(teks or "").strip()
-    if not re.match(r"^https?://(maps\.app\.goo\.gl|goo\.gl/maps|g\.co/kgs|www\.google\.[a-z.]+/maps|maps\.google\.[a-z.]+)", t):
+# ---- ID tempat Google (ftid '0x<sel S2>:0x<id>') -> koordinat ----
+_S2_IJ = [0] * (1 << 10)
+
+
+def _s2_isi(level, i, j, oo, pos, o):
+    if level == 4:
+        _S2_IJ[(pos << 2) + oo] = (((i << 4) + j) << 2) + o
+        return
+    urut = [[0, 1, 3, 2], [0, 2, 3, 1], [3, 2, 0, 1], [3, 1, 0, 2]][o]
+    for k in range(4):
+        _s2_isi(level + 1, (i << 1) + (urut[k] >> 1), (j << 1) + (urut[k] & 1), oo, (pos << 2) + k,
+                o ^ [1, 0, 0, 3][k])
+
+
+for _o in range(4):
+    _s2_isi(0, 0, 0, _o, 0, _o)
+
+
+def s2_ke_latlng(cid):
+    """Titik tengah sel S2 (CellId 64-bit) -> (lat, lng, level)."""
+    import math
+    face, bits, i, j = cid >> 61, (cid >> 61) & 1, 0, 0
+    for k in range(7, -1, -1):
+        nb = 4 if k < 7 else 2
+        bits += ((cid >> (k * 8 + 1)) & ((1 << (2 * nb)) - 1)) << 2
+        bits = _S2_IJ[bits]
+        i += (bits >> 6) << (k * 4)
+        j += ((bits >> 2) & 15) << (k * 4)
+        bits &= 3
+    level = 30 - ((cid & -cid).bit_length() - 1) // 2
+    ukuran = 1 << (30 - level)
+    ci, cj = (i & ~(ukuran - 1)) + ukuran / 2, (j & ~(ukuran - 1)) + ukuran / 2
+
+    def uv(st_):
+        return (4 * st_ * st_ - 1) / 3 if st_ >= 0.5 else (1 - 4 * (1 - st_) ** 2) / 3
+    u, v = uv(ci / 2 ** 30), uv(cj / 2 ** 30)
+    x, y, z = [(1, u, v), (-u, 1, v), (-u, -v, 1), (-1, -v, -u), (v, -1, -u), (v, u, -1)][face]
+    return math.degrees(math.atan2(z, math.hypot(x, y))), math.degrees(math.atan2(y, x)), level
+
+
+def titik_ftid(url):
+    """(lat, lng) dari ID tempat Google pada tautan ('!1s0x...:0x...' atau 'ftid=0x...:0x...'); None bila tidak ada."""
+    from urllib.parse import unquote
+    m = re.search(r"(?:!1s|ftid=)0x([0-9a-fA-F]{6,16}):0x[0-9a-fA-F]+", unquote(str(url)))
+    if not m:
         return None
-    t = re.sub(r"[?&]g_st=[^&]*", "", t).rstrip("?&")   # parameter pelacak tidak diperlukan
     try:
-        r = _ambil_url(t)
+        lat, lng, level = s2_ke_latlng(int(m.group(1), 16))
     except Exception:   # noqa: BLE001
         return None
-    urls = [h.headers.get("Location", "") for h in r.history] + [r.url]
+    return (lat, lng) if level >= 20 and _valid(lat, lng) else None   # level 20 ~ 10 m; ID tempat biasanya level 30
+
+
+def _alamat_tempat(u):
+    """Nama + alamat tempat dari tautan /maps/place/, tanpa Plus Code di depannya."""
+    nama = _nama_tempat(u)
+    m = _PLUS.match(nama)
+    return _rapi(m.group(2)) if m else nama
+
+
+def _analisa(urls):
+    """Cari titik setepat mungkin dari daftar tautan Google: pin (!3d!4d) > ID tempat > Plus Code / nama > pusat peta."""
     for u in urls:
-        k = koordinat_dari_teks(u)
+        if re.search(r"!3d-?\d", u):
+            k = koordinat_dari_teks(u)
+            if k:
+                return {"lat": k[0], "lng": k[1], "alamat": _alamat_tempat(u), "akurasi": 1}
+    for u in urls:
+        k = titik_ftid(u)
         if k:
-            pusat = "@" in u and not re.search(r"!3d-?\d", u)
-            return {"lat": k[0], "lng": k[1], "alamat": _nama_tempat(u) if "/maps/place/" in u else "",
-                    "akurasi": None if pusat else 1}
+            return {"lat": k[0], "lng": k[1], "alamat": _alamat_tempat(u), "akurasi": 2}
     for u in reversed(urls):
         nama = _nama_tempat(u)
         if nama:
             hasil = _titik_dari_nama(nama)
             if hasil:
                 return {"lat": hasil[0], "lng": hasil[1], "alamat": hasil[2], "akurasi": hasil[3]}
+    for u in urls:
+        k = koordinat_dari_teks(u)
+        if k:   # '@lat,lng' / q= ... : pusat tampilan peta, bukan pin -> ketepatan tidak diketahui
+            pusat = "@" in u
+            return {"lat": k[0], "lng": k[1], "alamat": _alamat_tempat(u), "akurasi": None if pusat else 1}
     return None
+
+
+def info_tautan(teks):
+    """Dari tautan Google Maps (panjang atau pendek), atau koordinat 'lat, lng' -> {'lat','lng','alamat','akurasi'} atau None.
+    Hanya alamat tautan yang dibaca, BUKAN isi halamannya: halaman Google berisi koordinat bawaan yang salah."""
+    t = str(teks or "").strip()
+    if not re.match(r"^https?://", t):
+        k = koordinat_dari_teks(t)
+        return {"lat": k[0], "lng": k[1], "alamat": "", "akurasi": 1} if k else None
+    if not re.match(r"^https?://(maps\.app\.goo\.gl|goo\.gl/maps|g\.co/kgs|(www\.)?google\.[a-z.]+/maps|maps\.google\.[a-z.]+)", t):
+        return None
+    t = re.sub(r"[?&]g_st=[^&]*", "", t).rstrip("?&")   # parameter pelacak tidak diperlukan
+    if "/maps/" in t and "goo.gl" not in t:   # tautan panjang: cukup dibaca, tanpa membuka
+        hasil = _analisa([t])
+        if hasil and hasil["akurasi"] is not None:
+            return hasil
+    try:
+        r = _ambil_url(t)
+    except Exception:   # noqa: BLE001
+        return _analisa([t])
+    return _analisa([t] + [h.headers.get("Location", "") for h in r.history] + [r.url])
 
 
 def koordinat_dari_tautan(teks):

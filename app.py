@@ -41,7 +41,7 @@ from kontak import KOLOM as KOLOM_KONTAK, BEBERAPA, CAKUPAN, GRUP, SATU, berlaku
 from kontak import tambah_kontak, tampil_nomor, ubah_kontak, uraikan_cakupan, ws_kontak
 from kontak import baca as baca_kontak
 import lokasi as lok
-if not hasattr(lok, "MAKS_METER"):   # modul lama masih tersimpan di memori server setelah deploy -> muat ulang
+if not hasattr(lok, "titik_ftid"):   # modul lama masih tersimpan di memori server setelah deploy -> muat ulang
     import importlib
     lok = importlib.reload(lok)
 from keluhan import KATEGORI, PRIORITAS, STATUS as STATUS_KELUHAN, TERBUKA, tambah_keluhan, ubah_keluhan, umur_hari, ws_keluhan
