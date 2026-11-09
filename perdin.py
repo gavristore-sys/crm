@@ -82,7 +82,6 @@ def simpan(ws, d, oleh):
 
 
 def pdf(d, logo=None):
-    from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
@@ -90,100 +89,118 @@ def pdf(d, logo=None):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     W, H = A4
-    L, R = 18 * mm, W - 18 * mm
-    y = H - 16 * mm
-    B, N = "Helvetica-Bold", "Helvetica"
+    L, R = 15 * mm, W - 15 * mm
+    y = H - 13 * mm
+    B, N = "Times-Bold", "Times-Roman"
     c.setTitle("Surat Tugas Perjalanan Dinas")
-    c.setFont(B, 10); c.drawString(L, y, "PT JAYA TRADE INDONESIA"); y -= 4 * mm
-    c.setFont(B, 7); c.drawString(L, y, "DAN PERUSAHAAN ANAK"); y -= 8 * mm
-    c.setFont(B, 11); c.drawCentredString(W / 2, y, "SURAT TUGAS"); y -= 5 * mm
-    c.drawCentredString(W / 2, y, "PERJALANAN DINAS DALAM NEGERI"); y -= 7 * mm
-    def baris(no, label, isi, extra=None):
+    c.setFont(B, 10); c.drawString(L, y, "PT Jaya Trade Indonesia"); y -= 3.8 * mm
+    c.setFont(B, 6.5); c.drawString(L, y, "DAN PERUSAHAAN ANAK"); y -= 7 * mm
+    c.setFont(B, 10.5); c.drawCentredString(W / 2, y, "SURAT TUGAS"); y -= 4.6 * mm
+    c.drawCentredString(W / 2, y, "PERJALANAN DINAS DALAM NEGERI"); y -= 5.4 * mm
+    XI = L + 45 * mm
+    PH = 4.1 * mm   # jarak baris isian
+
+    def baris(label, isi, tebal=True, extra=None, geser=0):
         nonlocal y
-        c.setFont(B, 8.5); c.drawString(L, y, f"{no} {label}")
-        c.setFont(N, 8.5); c.drawString(L + 42 * mm, y, ": " + str(isi))
+        c.setFont(B if tebal else N, 8.5)
+        c.drawString(L, y, label)
+        c.setFont(N, 8.5)
+        c.drawString(XI - 3 * mm, y, ":")
+        c.drawString(XI + geser, y, str(isi))
         if extra:
-            c.drawString(L + 105 * mm, y, extra)
-        y -= 4.6 * mm
+            c.drawString(L + 125 * mm, y, extra)
+        y -= PH
     hari, malam = d["hari"], d["malam"]
-    baris("1.", "Nama", d["nama"].upper())
-    baris("2.", "Jabatan", d["jabatan"].upper(), f"Golongan :  {d['golongan']}" if d.get("golongan") else None)
-    baris("3.", "Seksi / Unit", d["unit"].upper())
-    baris("4.", "Kota Tujuan", d["kota"].upper())
-    baris("5.", "Tanggal Berangkat", tgl_id(d["tgl_berangkat"]))
-    baris("6.", "Tanggal Kembali", tgl_id(d["tgl_kembali"]))
-    baris("7.", "Lama Perjalanan", f"{hari} Hari   {malam} Malam")
-    baris("8.", "Keperluan", d["keperluan"])
-    baris("9.", "Transportasi", d["transportasi"].upper())
-    baris("10.", "Biaya ini menjadi beban", d["beban"])
-    baris("11.", "Keterangan Tambahan", d.get("keterangan", ""))
-    y -= 2 * mm
-    # tabel biaya
-    xk = L + 131 * mm   # tepi kanan kolom rencana
-    xr = R             # kolom realisasi (nilai kanan)
+    baris("1. Nama", d["nama"].upper())
+    baris("2. Jabatan", d["jabatan"].upper(), extra=f"Golongan :  {d['golongan'].upper()}" if d.get("golongan") else None)
+    baris("3. Seksi / Unit", d["unit"].upper())
+    baris("4. Kota Tujuan", d["kota"].upper())
+    baris("Kota", f"{tgl_id(d['tgl_berangkat'])}        S/d        {tgl_id(d['tgl_kembali'])}", tebal=False)
+    baris("5. Tanggal Berangkat", tgl_id(d["tgl_berangkat"]))
+    baris("6. Tanggal Kembali", tgl_id(d["tgl_kembali"]))
+    baris("7. Lama Perjalanan", f"{hari}", geser=0)
+    c.setFont(N, 8.5); c.drawString(XI + 14 * mm, y + PH, "Hari"); c.drawString(XI + 24 * mm, y + PH, f"{malam}"); c.drawString(XI + 31 * mm, y + PH, "Malam")
+    baris("8. Keperluan", d["keperluan"])
+    baris("", "", tebal=False)
+    baris("9. Transportasi", d["transportasi"].upper(), geser=3 * mm)
+    baris("10. Biaya ini menjadi beban", d["beban"])
+    c.setFont(B, 8.5); c.drawString(L, y, "11. Keterangan Tambahan")
+    if d.get("keterangan"):
+        c.setFont(N, 8.5); c.drawString(XI - 3 * mm, y, ": " + d["keterangan"])
+    y -= 2.4 * mm
+    # tabel biaya: label | rencana | realisasi
+    xk, xr = L + 135 * mm - 38 * mm + 38 * mm - 38 * mm, R   # dihitung di bawah
+    x1 = L + 92 * mm          # batas kolom label
+    x2 = x1 + (R - x1) / 2    # batas rencana | realisasi
+    xk = x2
     top = y
     c.setFont(B, 8.5)
-    c.drawString(L + 1.5 * mm, y - 4 * mm, "12. KOMPONEN BIAYA PERJALANAN DINAS")
-    c.drawCentredString(xk - 21.5 * mm, y - 4 * mm, "RENCANA")
-    c.drawCentredString(xr - 21.5 * mm, y - 4 * mm, "REALISASI")
+    c.drawString(L + 1.2 * mm, y - 4 * mm, "12. KOMPONEN BIAYA PERJALANAN DINAS")
+    c.drawCentredString((x1 + x2) / 2, y - 3.8 * mm, "RENCANA")
+    c.setFont(B, 7.6)
+    c.drawCentredString((x2 + R) / 2, y - 3.8 * mm, "REALISASI PERJALANAN DINAS")
     c.setFont(N, 6.5)
-    c.drawCentredString(xk - 21.5 * mm, y - 8 * mm, "Dari Tgl   -  -    S/d   -  -")
-    c.drawCentredString(xr - 21.5 * mm, y - 8 * mm, f"Dari Tgl {tgl_id(d['tgl_berangkat'])} S/d {tgl_id(d['tgl_kembali'])}")
-    y -= 10 * mm
+    c.drawCentredString((x1 + x2) / 2, y - 7.6 * mm, "Dari Tgl   -  -     S/d   -  -")
+    c.setFont(B, 6.5)
+    c.drawCentredString((x2 + R) / 2, y - 7.6 * mm, f"Dari Tgl {tgl_id(d['tgl_berangkat'])} S/d {tgl_id(d['tgl_kembali'])}")
+    y -= 8.4 * mm
     c.line(L, y, R, y)
+    P2 = 3.75 * mm
     def judul(t):
         nonlocal y
-        y -= 4.2 * mm; c.setFont(B, 8.5); c.drawString(L + 1.5 * mm, y, t)
-    def item(label, a, b, huruf=""):
+        y -= P2; c.setFont(B, 8.3); c.drawString(L + 1.2 * mm, y, t)
+    def nilai(a, b, tebal=False):
+        c.setFont(B if tebal else N, 8.2)
+        for x0, x1_, v in ((x1, x2, a), (x2, R, b)):
+            c.drawString(x0 + 8 * mm, y, "Rp."); c.drawRightString(x1_ - 2 * mm, y, rp(v))
+    def item(label, a, b, awal=""):
         nonlocal y
-        y -= 4.2 * mm
-        c.setFont(N, 7.8)
-        c.drawString(L + 1.5 * mm, y, (huruf + " " if huruf else "") + label[:64])
-        for x, v in ((xk, a), (xr, b)):
-            c.drawString(x - 41 * mm, y, "Rp."); c.drawRightString(x - 2 * mm, y, rp(v))
-    def jumlah(a, b, label="JUMLAH"):
+        y -= P2
+        c.setFont(N, 7.6)
+        c.drawString(L + 1.2 * mm, y, (awal + " " if awal else "") + label[:68])
+        nilai(a, b)
+    def jumlah(a, b, label="JUMLAH", x=None):
         nonlocal y
-        y -= 4.4 * mm
-        c.setFont(B, 8.3); c.drawString(L + 50 * mm, y, label)
-        for x, v in ((xk, a), (xr, b)):
-            c.drawString(x - 41 * mm, y, "Rp."); c.drawRightString(x - 2 * mm, y, rp(v))
+        y -= P2 + 0.4 * mm
+        c.setFont(B, 8.3); c.drawString(x or L + 52 * mm, y, label)
+        nilai(a, b, True)
     judul("Transport")
     for i, (lb, a, b) in enumerate(h["trans"]):
         item(lb, a, b, "abc"[i] + ".")
     jumlah(*h["jml"]["transport"])
-    y -= 1.5 * mm; judul("Akomodasi")
+    y -= 1.2 * mm; judul("Akomodasi")
     for i, (lb, a, b) in enumerate(h["akom"]):
         item(lb, a, b, "ab"[i] + ".")
     jumlah(*h["jml"]["akom"])
-    y -= 1.5 * mm; judul("Lain-lain")
+    y -= 1.2 * mm; judul("Lain-lain")
     for lb, a, b in h["lain"]:
         item(lb, a, b, "-")
     jumlah(*h["jml"]["lain"])
-    y -= 2 * mm
-    jumlah(*h["sub"], "SUB. TOTAL")
-    y -= 2.5 * mm; judul("Uang Makan dan Uang Saku")
+    y -= 1.4 * mm
+    jumlah(*h["sub"], "SUB. TOTAL", L + 1.2 * mm)
+    y -= 1.6 * mm; judul("Uang Makan dan Uang Saku")
     for i, (lb, a, b) in enumerate(h["makan"]):
         item(lb, a, b, "ab"[i] + ".")
-    jumlah(*h["jml"]["makan"], "SUB. TOTAL")
-    y -= 2 * mm
-    jumlah(*h["grand"], "GRAND. TOTAL")
-    y -= 3 * mm
-    c.line(L, y, R, y)
-    # kotak tabel
-    c.rect(L, y, R - L, top - y)
-    c.line(L + 88 * mm, top, L + 88 * mm, y)
-    c.line(xk, top, xk, y)
-    # tanda tangan
+    jumlah(*h["jml"]["makan"], "SUB. TOTAL", L + 40 * mm)
+    y -= 1.4 * mm
+    jumlah(*h["grand"], "GRAND.  TOTAL", L + 38 * mm)
+    y -= 1.8 * mm
+    # kotak tabel dan garis kolom
     ttd = [("Tempat / Tanggal,", d.get("tempat_tanggal", "")), ("Penerima Tugas,", d["nama"]), ("Pemberi Tugas,", d.get("pemberi", "")),
            ("Mengetahui Bagian Umum,", d.get("mengetahui", ""))]
+    TH = 11.5 * mm
+    bawah = y - TH * len(ttd)
+    c.line(L, y, R, y)
+    c.setLineWidth(0.7); c.rect(L, bawah, R - L, top - bawah); c.setLineWidth(0.5)
+    c.line(x1, top, x1, bawah); c.line(x2, top, x2, bawah)
+    # kotak tanda tangan: label di kolom kiri, dua kolom kosong untuk tanda tangan
     ty = y
     for lb, nm in ttd:
-        c.setFont(N, 8.5)
-        c.rect(L, ty - 17 * mm, R - L, 17 * mm)
-        c.drawString(L + 6 * mm, ty - 5 * mm, lb)
+        ty -= TH
+        c.line(L, ty, R, ty)
+        c.setFont(N, 8.5); c.drawString(L + 5 * mm, ty + TH - 4.2 * mm, lb)
         if nm:
-            c.setFont(B, 8.5); c.drawString(L + 6 * mm, ty - 14 * mm, nm.upper() if lb != "Tempat / Tanggal," else nm)
-        ty -= 17 * mm
+            c.setFont(B, 8.2); c.drawString(L + 5 * mm, ty + 2 * mm, nm if lb.startswith("Tempat") else nm.upper())
     c.save()
     return buf.getvalue()
 
@@ -203,7 +220,7 @@ def _data(st, ws):
     rec = next(r for r in data if r["id"] == pilih)
     d = json.loads(rec["isi"])
     b1, b2 = st.columns(2)
-    b1.download_button("Cetak PDF", pdf(d), f"Surat_Tugas_{str(rec['nama']).replace(' ', '_')}_{rec['tgl_berangkat']}.pdf", "application/pdf", key="pd_unduh_lama")
+    b1.download_button("Cetak surat tugas (PDF)", pdf(d), f"Surat_Tugas_{str(rec['nama']).replace(' ', '_')}_{rec['tgl_berangkat']}.pdf", "application/pdf", key="pd_unduh_lama")
 
     def _pakai():
         st.session_state["pd_isi"] = d
@@ -309,7 +326,7 @@ def _input(st, ws, pengguna, hari_ini):
         return
     c1, c2 = st.columns(2)
     nama_berkas = f"Surat_Tugas_{d['nama'].replace(' ', '_')}_{d['tgl_berangkat']}.pdf"
-    if c1.download_button("Cetak PDF", pdf(d), nama_berkas, "application/pdf", key=k("unduh"), type="primary"):
+    if c1.download_button("Cetak surat tugas (PDF)", pdf(d), nama_berkas, "application/pdf", key=k("unduh"), type="primary"):
         pass
     if c2.button("Simpan ke data surat tugas", key=k("simpan")):
         no = simpan(ws, d, pengguna["username"])
