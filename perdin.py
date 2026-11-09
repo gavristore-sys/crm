@@ -186,7 +186,7 @@ def pdf(d, logo=None):
     jumlah(*h["grand"], "GRAND.  TOTAL", L + 38 * mm)
     y -= 1.8 * mm
     # kotak tabel dan garis kolom
-    ttd = [("Tempat / Tanggal,", d.get("tempat_tanggal", "")), ("Penerima Tugas,", d["nama"]), ("Pemberi Tugas,", d.get("pemberi", "")),
+    ttd = [("Tempat / Tanggal,", d.get("tempat_tanggal", "")), ("Penerima Tugas,", ""), ("Pemberi Tugas,", d.get("pemberi", "")),
            ("Mengetahui Bagian Umum,", d.get("mengetahui", ""))]
     TH = 11.5 * mm
     bawah = y - TH * len(ttd)
@@ -199,8 +199,12 @@ def pdf(d, logo=None):
         ty -= TH
         c.line(L, ty, R, ty)
         c.setFont(N, 8.5); c.drawString(L + 5 * mm, ty + TH - 4.2 * mm, lb)
-        if nm:
-            c.setFont(B, 8.2); c.drawString(L + 5 * mm, ty + 2 * mm, nm if lb.startswith("Tempat") else nm.upper())
+        if nm and lb.startswith("Tempat"):   # tempat/tanggal tampil di dua kolom kanan, seperti di form Excel
+            c.setFont(N, 8.5)
+            c.drawCentredString((x1 + x2) / 2, ty + TH - 4.2 * mm, nm)
+            c.drawCentredString((x2 + R) / 2, ty + TH - 4.2 * mm, nm)
+        elif nm:
+            c.setFont(B, 8.2); c.drawString(L + 5 * mm, ty + 2 * mm, nm.upper())
     c.save()
     return buf.getvalue()
 
