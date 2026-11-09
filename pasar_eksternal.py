@@ -34,6 +34,8 @@ TOPIK_BERITA = {
     "Politik & kebijakan": ["politik Indonesia kebijakan pemerintah", "anggaran infrastruktur APBN"],
     "CNN": ["site:cnn.com oil prices OPEC", "site:cnn.com Middle East oil supply geopolitics", "site:cnnindonesia.com minyak harga",
             "site:cnnindonesia.com ekonomi energi"],
+    "Pergerakan harga minyak": ["harga minyak hari ini naik turun", "oil prices Brent WTI today", "harga minyak dunia turun", "harga minyak dunia naik",
+                                "harga minyak mentah stok AS EIA", "forecast oil price outlook analis"],
     "Geopolitik & pasokan minyak": ["geopolitik harga minyak dunia", "Timur Tengah konflik pasokan minyak", "Selat Hormuz Laut Merah pengiriman minyak",
                                     "sanksi minyak Rusia Iran Venezuela", "OPEC+ pemangkasan produksi minyak"],
 }
