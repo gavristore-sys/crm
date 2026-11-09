@@ -101,35 +101,63 @@ def olc_pulihkan(pendek, ref_lat, ref_lng):
     return (lat, lng) if _valid(lat, lng) else None
 
 
+MAKS_METER = 20   # titik yang ketepatannya tidak bisa dijamin <= 20 m ditolak
+
+
+def jarak_m(a, b):
+    """Jarak (meter) antara dua titik (lat, lng)."""
+    from math import asin, cos, radians, sin, sqrt
+    la1, lo1, la2, lo2 = map(radians, (a[0], a[1], b[0], b[1]))
+    h = sin((la2 - la1) / 2) ** 2 + cos(la1) * cos(la2) * sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6371000 * asin(sqrt(h))
+
+
+def akurasi_plus(kode):
+    """Perkiraan ketepatan (meter, jarak terjauh dari titik tengah) sebuah Plus Code."""
+    n = len(kode.split("+", 1)[1]) if "+" in kode else 0
+    return 3 if n >= 3 else 10 if n == 2 else 9999
+
+
 def _titik_dari_nama(teks):
-    """(lat, lng, alamat) dari teks tempat Google: 'KODE+XX Nama, Desa, Kecamatan, Kab, Provinsi 12345'."""
+    """(lat, lng, alamat, akurasi_m) dari teks tempat Google: 'KODE+XX Nama, Desa, Kecamatan, Kab, Provinsi 12345'.
+    akurasi_m None = hanya perkiraan dari nama tempat (ketepatan tidak diketahui)."""
     import time
     m = _PLUS.match(teks)
-    kode, sisa = (m.group(1), m.group(2)) if m else ("", teks)
+    kode, sisa = (m.group(1).upper(), m.group(2)) if m else ("", teks)
     sisa = _rapi(sisa)
+    akurasi = akurasi_plus(kode) if kode else None
     if KUNCI["google"]:   # Google memahami Plus Code pendek + nama wilayah secara langsung
         g = google_geocode(address=teks)
-        return (g[0], g[1], sisa or g[2]) if g else None
+        if not g:
+            return None
+        return g[0], g[1], sisa or g[2], (akurasi if kode else (5 if g[3] == "ROOFTOP" else None))
     bagian = [b.strip() for b in re.sub(r"\s+\d{5}$", "", sisa).split(",") if b.strip()]
     if kode and len(kode.split("+")[0]) == 8:
         lat, lng = olc_decode(kode)
-        return lat, lng, sisa
-    # titik acuan kasar dari wilayah (3 bagian terakhir, lalu 2) -> pulihkan Plus Code pendek, atau cari nama langsung
-    for n in (3, 2):
-        if len(bagian) < n:
-            continue
-        ref = cari_alamat(", ".join(bagian[-n:]))
-        time.sleep(1.1)   # batas Nominatim: 1 permintaan per detik
-        if ref and kode:
-            k = olc_pulihkan(kode, *ref)
+        return lat, lng, sisa, akurasi
+    if kode:
+        # Plus Code pendek: butuh titik acuan wilayah (cukup dalam radius ~50 km). Dicek dengan dua acuan berbeda;
+        # bila hasilnya tidak sama, nama wilayah ambigu dan titik tidak disimpan (lebih baik gagal daripada salah 100 km).
+        hasil = []
+        for n in (3, 2):
+            if len(bagian) < n:
+                continue
+            ref = cari_alamat(", ".join(bagian[-n:]))
+            time.sleep(1.1)   # batas Nominatim: 1 permintaan per detik
+            k = olc_pulihkan(kode, *ref) if ref else None
             if k:
-                return k[0], k[1], sisa
-        if ref and not kode:
-            break
-    if not kode and bagian:
+                hasil.append(k)
+        if not hasil:
+            return None
+        if len(hasil) > 1 and jarak_m(hasil[0], hasil[1]) > MAKS_METER:
+            raise ValueError("Wilayah pada tautan ambigu, titik bisa salah kabupaten. "
+                             "Tempel koordinat angka dari Google Maps saja (tekan lama titiknya, salin angkanya).")
+        return hasil[0][0], hasil[0][1], sisa, akurasi
+    if bagian:
         k = cari_alamat(", ".join(bagian))
+        time.sleep(1.1)
         if k:
-            return k[0], k[1], sisa
+            return k[0], k[1], sisa, None
     return None
 
 
@@ -138,7 +166,9 @@ def info_tautan(teks):
     Hanya tautan tujuan yang dibaca, BUKAN isi halamannya: halaman Google berisi koordinat bawaan yang salah."""
     k = koordinat_dari_teks(teks)
     if k:
-        return {"lat": k[0], "lng": k[1], "alamat": ""}
+        # '@lat,lng' saja = pusat tampilan peta, bukan pin -> ketepatan tidak diketahui
+        pusat = "@" in str(teks) and not re.search(r"!3d-?\d", str(teks))
+        return {"lat": k[0], "lng": k[1], "alamat": "", "akurasi": None if pusat else 1}
     t = str(teks or "").strip()
     if not re.match(r"^https?://(maps\.app\.goo\.gl|goo\.gl/maps|g\.co/kgs|www\.google\.[a-z.]+/maps|maps\.google\.[a-z.]+)", t):
         return None
@@ -151,13 +181,15 @@ def info_tautan(teks):
     for u in urls:
         k = koordinat_dari_teks(u)
         if k:
-            return {"lat": k[0], "lng": k[1], "alamat": _nama_tempat(u) if "/maps/place/" in u else ""}
+            pusat = "@" in u and not re.search(r"!3d-?\d", u)
+            return {"lat": k[0], "lng": k[1], "alamat": _nama_tempat(u) if "/maps/place/" in u else "",
+                    "akurasi": None if pusat else 1}
     for u in reversed(urls):
         nama = _nama_tempat(u)
         if nama:
             hasil = _titik_dari_nama(nama)
             if hasil:
-                return {"lat": hasil[0], "lng": hasil[1], "alamat": hasil[2]}
+                return {"lat": hasil[0], "lng": hasil[1], "alamat": hasil[2], "akurasi": hasil[3]}
     return None
 
 
@@ -194,7 +226,8 @@ def google_geocode(timeout=10, **params):
     hasil = data["results"][0]
     loc = hasil["geometry"]["location"]
     lat, lng = float(loc["lat"]), float(loc["lng"])
-    return (lat, lng, _rapi(hasil.get("formatted_address", ""))) if _valid(lat, lng) else None
+    return ((lat, lng, _rapi(hasil.get("formatted_address", "")), hasil["geometry"].get("location_type", ""))
+            if _valid(lat, lng) else None)
 
 
 def cari_alamat(alamat, timeout=10):
@@ -343,16 +376,34 @@ def _nama_tampil(t):
     return teks
 
 
+PESAN_KURANG_TEPAT = ("Ketepatan titik ini tidak bisa dijamin {m} m ({sebab}). Supaya tepat: di Google Maps tekan lama "
+                      "titik lokasinya, lalu salin tautan Bagikan dari pin itu, atau salin angka koordinatnya "
+                      "(contoh -7.657812, 109.640516) dan tempel di sini.")
+
+
 def _tentukan_titik(link, alamat):
-    """(lat, lng, sumber, alamat_dari_tautan) dari tautan/koordinat, atau dari alamat; (None, None, '', '') bila gagal."""
-    i = info_tautan(link) if str(link).strip() else None
-    if i:
-        return i["lat"], i["lng"], "tautan", i["alamat"]
+    """(lat, lng, akurasi_m, alamat_dari_tautan). Titik yang ketepatannya > MAKS_METER atau tidak diketahui -> ValueError.
+    Tautan/koordinat diutamakan; alamat saja hanya diterima bila Google memberi titik setepat gedung (ROOFTOP)."""
+    if str(link).strip():
+        i = info_tautan(link)
+        if not i:
+            if GALAT["google"]:
+                raise ValueError(GALAT["google"])
+            raise ValueError("Tautan itu tidak bisa dibaca otomatis. Di Google Maps tekan lama titiknya, salin angka "
+                             "koordinat yang muncul (contoh -7.657812, 109.640516) dan tempel di sini.")
+        if i["akurasi"] is None or i["akurasi"] > MAKS_METER:
+            sebab = "tautan hanya berisi pusat tampilan peta atau nama tempat, bukan pin"
+            raise ValueError(PESAN_KURANG_TEPAT.format(m=MAKS_METER, sebab=sebab))
+        return i["lat"], i["lng"], i["akurasi"], i["alamat"]
     if _rapi(alamat):
-        k = cari_alamat(alamat)
-        if k:
-            return k[0], k[1], "alamat", ""
-    return None, None, "", ""
+        if KUNCI["google"]:
+            g = google_geocode(address=_rapi(alamat), components="country:ID")
+            if g and g[3] == "ROOFTOP":
+                return g[0], g[1], 5, ""
+            if GALAT["google"]:
+                raise ValueError(GALAT["google"])
+        raise ValueError(PESAN_KURANG_TEPAT.format(m=MAKS_METER, sebab="titik hanya dicari dari alamat"))
+    raise ValueError("Isi tautan Google Maps atau koordinat lokasi.")
 
 
 def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=True):
@@ -401,23 +452,13 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
             link = st.text_input("Tautan Google Maps atau koordinat",
                                  placeholder="Tempel tautan dari Google Maps, atau ketik: -7.7285, 109.0150",
                                  help="Di Google Maps: tekan lama titik lokasi → Bagikan → Salin tautan. "
-                                      "Bila dikosongkan, titik dicari dari alamat.")
+                                      f"Titik harus tepat ≤ {MAKS_METER} m: pakai tautan dari pin atau koordinat angka.")
             cat = st.text_input("Catatan (opsional)")
             if st.form_submit_button("Simpan lokasi", type="primary"):
-                lat, lng, sumber, alamat_tautan = _tentukan_titik(link, alamat)
-                if lat is not None and not _rapi(alamat):   # alamat kosong: ambil dari tautan, atau dari titik petanya
-                    alamat = alamat_tautan or alamat_dari_titik(lat, lng)
                 try:
-                    if lat is None and GALAT["google"]:
-                        raise ValueError(GALAT["google"])
-                    if lat is None:
-                        if str(link).strip():
-                            raise ValueError(
-                                "Tautan itu tidak bisa dibaca otomatis (tautan pendek Google kadang tidak memuat koordinat). "
-                                "Cara cepat: di Google Maps tekan lama titiknya, lalu salin angka koordinat yang muncul "
-                                "di kolom pencarian (contoh -7.7285, 109.0150) dan tempel di sini.")
-                        raise ValueError("Titik tidak ditemukan. Tempel tautan Google Maps / koordinat, "
-                                         "atau tulis alamat lebih lengkap (jalan, kota).")
+                    lat, lng, akurasi, alamat_tautan = _tentukan_titik(link, alamat)
+                    if not _rapi(alamat):   # alamat kosong: ambil dari tautan, atau dari titik petanya
+                        alamat = alamat_tautan or alamat_dari_titik(lat, lng)
                     tambah_lokasi(ws, {"nama_customer": nama_customer, "jenis": jenis, "nama": nama, "nama_pic": p,
                                        "alamat": alamat, "lat": lat, "lng": lng, "link": link, "catatan": cat},
                                   pengguna["username"])
@@ -426,8 +467,7 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                 except Exception as e:   # noqa: BLE001
                     st.error(f"Gagal menyimpan: {e}")
                 else:
-                    st.session_state["pesan"] = ("Lokasi disimpan (titik dicari dari alamat, cek di peta)."
-                                                 if sumber == "alamat" else "Lokasi disimpan; alamat kosong diisi otomatis dari titik peta.")
+                    st.session_state["pesan"] = f"Lokasi disimpan (ketepatan sekitar ±{akurasi} m)."
                     st.rerun()
     if titik:
         with st.expander("Ubah / sembunyikan lokasi"):
@@ -446,12 +486,9 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                     lat, lng = e["lat"], e["lng"]
                     try:
                         if str(link_e).strip():
-                            i_e = info_tautan(link_e)
-                            if not i_e:
-                                raise ValueError("Titik tidak terbaca dari tautan/koordinat itu.")
-                            lat, lng = i_e["lat"], i_e["lng"]
+                            lat, lng, _ak, alamat_t = _tentukan_titik(link_e, "")
                             if not _rapi(alamat_e):
-                                alamat_e = i_e["alamat"] or alamat_dari_titik(lat, lng)
+                                alamat_e = alamat_t or alamat_dari_titik(lat, lng)
                         ubah_lokasi(ws, idl, {"nama_customer": nama_customer, "jenis": jenis_e, "nama": nama_e,
                                               "nama_pic": p_e, "alamat": alamat_e, "lat": lat, "lng": lng,
                                               "link": link_e or e.get("link", ""), "catatan": cat_e},
