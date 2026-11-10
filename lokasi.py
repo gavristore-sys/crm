@@ -661,14 +661,20 @@ def tampil_gabungan(st, sh, api_key=""):
     if not titik:
         st.info("Belum ada lokasi tersimpan. Tambahkan dari Aktivitas → Per customer → Lokasi.")
         return
-    c1, c2 = st.columns([2, 3])
-    jenis = c1.multiselect("Jenis lokasi", JENIS, default=JENIS, key="pg_jenis")
-    cari = c2.text_input("Cari customer / nama tempat / PIC", key="pg_cari").strip().lower()
-    tampil = [t for t in titik if t["jenis"] in jenis and (
-        not cari or cari in " ".join(str(t.get(k, "")) for k in ("nama_customer", "nama", "nama_pic", "alamat")).lower())]
-    st.caption(f"{len(tampil)} dari {len(titik)} lokasi · {len({kunci_nama(t['nama_customer']) for t in tampil})} customer")
+    jenis = st.multiselect("Jenis lokasi", JENIS, default=JENIS, key="pg_jenis")
+    # kotak pencarian ada tepat di atas tabel; nilainya dibaca di sini supaya peta ikut tersaring
+    cari = str(st.session_state.get("pg_cari", "")).strip().lower()
+    kata = cari.split()
+
+    def cocok(t):
+        teks = " ".join(str(t.get(k, "")) for k in ("nama_customer", "jenis", "nama", "nama_pic", "alamat", "catatan")).lower()
+        return all(k in teks for k in kata)   # semua kata harus ada, urutan bebas
+    tampil = [t for t in titik if t["jenis"] in jenis and cocok(t)]
+    st.caption(f"{len(tampil)} dari {len(titik)} lokasi · {len({kunci_nama(t['nama_customer']) for t in tampil})} customer"
+               + (f" · pencarian: “{cari}”" if cari else ""))
     if not tampil:
-        st.warning("Tidak ada lokasi yang cocok dengan filter.")
+        st.warning("Tidak ada lokasi yang cocok. Ubah kata pencarian atau jenis lokasi.")
+        st.text_input("🔍 Cari customer, nama tempat, PIC, atau alamat", key="pg_cari")
         return
     # kunci tabel ikut filter, supaya pilihan baris lama tidak menunjuk titik yang salah setelah filter berubah
     import hashlib
@@ -679,9 +685,13 @@ def tampil_gabungan(st, sh, api_key=""):
         pilih = int(baris[0]) if baris else None
     except Exception:   # noqa: BLE001
         pilih = None
+    if pilih is None and cari and len(tampil) == 1:   # hasil pencarian tinggal satu -> langsung disorot
+        pilih = 0
     st.components.v1.html(html_peta_gabungan(tampil, api_key, pilih=pilih), height=570)
     if not api_key:
         st.caption("Peta ini memakai OpenStreetMap. Untuk tampilan Google Maps penuh, isi `google_maps_api_key` di Secrets.")
+    st.text_input("🔍 Cari customer, nama tempat, PIC, atau alamat", key="pg_cari",
+                  placeholder="mis. panca, AMP cilacap, pak agus", help="Peta dan tabel ikut tersaring. Beberapa kata boleh, urutan bebas.")
     st.caption("Klik satu baris di tabel untuk menyorot titiknya di peta; klik lagi untuk melepas.")
     st.dataframe([{"Customer": t["nama_customer"], "Jenis": t["jenis"], "Nama tempat": t.get("nama", ""),
                    "PIC": t.get("nama_pic", ""), "Alamat": t.get("alamat", ""),
