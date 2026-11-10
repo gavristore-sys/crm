@@ -4915,6 +4915,18 @@ if tab_beranda is not None:
             label_bln = [f"{i_ + 1:02d} {n_}" for i_, n_ in enumerate(nama_bln)]
             warna_tk = ["#E42328", "#8E8A8B"]
 
+            def _id(x, d=0):
+                return f"{x:,.{d}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+            def legenda_nilai(pv, satuan, d, awal=""):
+                """Legenda Tunai/Kredit berisi total setahun dan persentasenya (mengisi ruang kosong di kanan grafik)."""
+                tot = float(pv.sum().sum())
+                lab = {k_: f"{k_}: {awal}{_id(float(pv[k_].sum()), d)} {satuan} ({_id(100 * float(pv[k_].sum()) / tot if tot else 0, 0)}%)"
+                       for k_ in ["Tunai", "Kredit"]}
+                return alt.Legend(title=[f"Total {th_pil}", f"{awal}{_id(tot, d)} {satuan}"], titleFontSize=13, titlePadding=8,
+                                  labelFontSize=12, labelLimit=320, symbolSize=180, rowPadding=8,
+                                  labelExpr=f"datum.label == 'Tunai' ? '{lab['Tunai']}' : '{lab['Kredit']}'")
+
             def tabel_bulanan(kolom, bagi):
                 pv = d_th.pivot_table(index="bulan", columns="kategori", values=kolom, aggfunc="sum", fill_value=0.0) / bagi
                 pv = pv.reindex(columns=["Tunai", "Kredit"], fill_value=0.0)
@@ -4932,7 +4944,8 @@ if tab_beranda is not None:
                     alt.Chart(_vl).mark_bar().encode(
                         x=alt.X("bulan:N", sort=list(_vm.index), title=None, axis=alt.Axis(labelAngle=-90)),
                         y=alt.Y("ton:Q", title="Ton", axis=alt.Axis(format=",.0f")),
-                        color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk), title=None),
+                        color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk),
+                                        legend=legenda_nilai(_vm, "ton", 0)),
                         tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("jenis:N", title="Jenis"),
                                  alt.Tooltip("ton:Q", title="Ton", format=",.1f")]),
                     use_container_width=True)
@@ -4945,7 +4958,8 @@ if tab_beranda is not None:
                     alt.Chart(_pl).mark_bar().encode(
                         x=alt.X("bulan:N", sort=list(_pm.index), title=None, axis=alt.Axis(labelAngle=-90)),
                         y=alt.Y("miliar:Q", title="Rp miliar", axis=alt.Axis(format=",.1f")),
-                        color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk), title=None),
+                        color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk),
+                                        legend=legenda_nilai(_pm, "miliar", 2, "Rp ")),
                         tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("jenis:N", title="Jenis"),
                                  alt.Tooltip("miliar:Q", title="Rp miliar", format=",.2f")]),
                     use_container_width=True)
@@ -4963,25 +4977,33 @@ if tab_beranda is not None:
                     st.caption("Belum ada penjualan berkwitansi pada periode ini.")
                 else:
                     _tp = (top_ / 1e9).rename("miliar").reset_index()
-                    st.altair_chart(
-                        alt.Chart(_tp).mark_bar(color="#E42328").encode(
-                            y=alt.Y("customer:N", sort="-x", title=None, axis=alt.Axis(labelLimit=260)),
-                            x=alt.X("miliar:Q", title="Rp miliar", axis=alt.Axis(format=",.1f")),
-                            tooltip=[alt.Tooltip("customer:N", title="Customer"),
-                                     alt.Tooltip("miliar:Q", title="Rp miliar", format=",.2f")]),
-                        use_container_width=True)
+                    _tp["label"] = [_id(v_, 2) for v_ in _tp["miliar"]]
+                    _dt = alt.Chart(_tp).encode(
+                        y=alt.Y("customer:N", sort="-x", title=None, axis=alt.Axis(labelLimit=260)),
+                        x=alt.X("miliar:Q", title="Rp miliar", axis=alt.Axis(format=",.1f"),
+                                scale=alt.Scale(domain=[0, float(_tp["miliar"].max()) * 1.18])),
+                        tooltip=[alt.Tooltip("customer:N", title="Customer"),
+                                 alt.Tooltip("miliar:Q", title="Rp miliar", format=",.2f")])
+                    st.altair_chart(_dt.mark_bar(color="#E42328")
+                                    + _dt.mark_text(align="left", dx=4, fontSize=11, color="#444").encode(text="label:N"),
+                                    use_container_width=True)
+                    st.caption(f"Total 10 customer: Rp {_id(float(_tp['miliar'].sum()), 2)} miliar")
             with h2_:
                 st.markdown(f"**Volume pengiriman per bulan {th_pil} (ton)**")
                 vol_t = d_th.groupby("bulan")["kg"].sum() / 1000.0
                 vol_t = vol_t.reindex([f"{th_pil}-{m_:02d}" for m_ in range(1, 13)], fill_value=0.0)
                 vol_t.index = label_bln
                 _vt = vol_t.rename("ton").rename_axis("bulan").reset_index()
-                st.altair_chart(
-                    alt.Chart(_vt).mark_bar(color="#E42328").encode(
-                        x=alt.X("bulan:N", sort=list(vol_t.index), title=None, axis=alt.Axis(labelAngle=-90)),
-                        y=alt.Y("ton:Q", title="Ton", axis=alt.Axis(format=",.0f")),
-                        tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("ton:Q", title="Ton", format=",.1f")]),
-                    use_container_width=True)
+                _vt["label"] = [_id(v_, 0) if v_ > 0 else "" for v_ in _vt["ton"]]
+                _dv = alt.Chart(_vt).encode(
+                    x=alt.X("bulan:N", sort=list(vol_t.index), title=None, axis=alt.Axis(labelAngle=-90)),
+                    y=alt.Y("ton:Q", title="Ton", axis=alt.Axis(format=",.0f"),
+                            scale=alt.Scale(domain=[0, max(float(_vt["ton"].max()), 1.0) * 1.12])),
+                    tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("ton:Q", title="Ton", format=",.1f")])
+                st.altair_chart(_dv.mark_bar(color="#E42328")
+                                + _dv.mark_text(baseline="bottom", dy=-3, fontSize=11, color="#444").encode(text="label:N"),
+                                use_container_width=True)
+                st.caption(f"Total {th_pil}: {_id(float(_vt['ton'].sum()), 0)} ton")
 
 if tab_cepat is not None:
     with tab_cepat:
