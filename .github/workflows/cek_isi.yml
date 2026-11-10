@@ -1,0 +1,21 @@
+name: Cek isi artikel
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: "Kata kunci domain (mis. kontan), kosong = 3 artikel terbaru"
+        required: false
+        default: ""
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install psycopg2-binary requests trafilatura
+      - run: python cek_isi.py "$DOMAIN"
+        env:
+          DOMAIN: ${{ github.event.inputs.domain }}
+          PASAR_DATABASE_URL: ${{ secrets.PASAR_DATABASE_URL }}
