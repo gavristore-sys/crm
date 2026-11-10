@@ -4908,11 +4908,26 @@ if tab_beranda is not None:
         if dasar_hdr:
             d_all = pd.DataFrame(dasar_hdr)
             d_all["kategori"] = d_all["kategori"].replace({pjl.BELUM_KWT: "Belum dikwitansi", pjl.TANPA_KWT: "Belum dikwitansi"})
-            tahun_l = sorted({b_[:4] for b_ in d_all["bulan"].unique()}, reverse=True)
-            th_pil = st.selectbox("Tahun grafik", tahun_l, index=0, key="bt_tahun")
-            d_th = d_all[d_all["bulan"].str[:4] == th_pil]
+            if "tgl" not in d_all.columns:   # data cache lama tanpa tanggal: pakai tanggal 1 bulan itu
+                d_all["tgl"] = d_all["bulan"] + "-01"
+            d_all["tgl"] = d_all["tgl"].astype(str).str[:10]
+            _hr = hari_ini()
+            p1_, p2_ = st.columns(2)
+            tgl_a = p1_.date_input("Periode dari", value=date(_hr.year, 1, 1), format="DD/MM/YYYY", key="bt_dari")
+            tgl_b = p2_.date_input("Sampai", value=_hr, format="DD/MM/YYYY", key="bt_sampai")
+            if tgl_a > tgl_b:
+                tgl_a, tgl_b = tgl_b, tgl_a
+            d_th = d_all[(d_all["tgl"] >= tgl_a.isoformat()) & (d_all["tgl"] <= tgl_b.isoformat())]
             nama_bln = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
-            label_bln = [f"{i_ + 1:02d} {n_}" for i_, n_ in enumerate(nama_bln)]
+            bln_per = []   # semua bulan dalam periode, 'YYYY-MM'
+            _y, _m = tgl_a.year, tgl_a.month
+            while (_y, _m) <= (tgl_b.year, tgl_b.month):
+                bln_per.append(f"{_y}-{_m:02d}")
+                _y, _m = (_y + 1, 1) if _m == 12 else (_y, _m + 1)
+            _satu_th = tgl_a.year == tgl_b.year
+            label_bln = [f"{b_[5:]} {nama_bln[int(b_[5:]) - 1]}" if _satu_th else f"{nama_bln[int(b_[5:]) - 1]} {b_[2:4]}"
+                         for b_ in bln_per]
+            th_pil = f"{tgl_a.strftime('%d/%m/%Y')} – {tgl_b.strftime('%d/%m/%Y')}"   # teks periode untuk judul
             warna_tk = ["#E42328", "#8E8A8B"]
 
             def _id(x, d=0):
@@ -4923,20 +4938,20 @@ if tab_beranda is not None:
                 tot = float(pv.sum().sum())
                 lab = {k_: f"{k_}: {awal}{_id(float(pv[k_].sum()), d)} {satuan} ({_id(100 * float(pv[k_].sum()) / tot if tot else 0, 0)}%)"
                        for k_ in ["Tunai", "Kredit"]}
-                return alt.Legend(title=[f"Total {th_pil}", f"{awal}{_id(tot, d)} {satuan}"], titleFontSize=13, titlePadding=8,
+                return alt.Legend(title=["Total periode", f"{awal}{_id(tot, d)} {satuan}"], titleFontSize=13, titlePadding=8,
                                   labelFontSize=12, labelLimit=320, symbolSize=180, rowPadding=8,
                                   labelExpr=f"datum.label == 'Tunai' ? '{lab['Tunai']}' : '{lab['Kredit']}'")
 
             def tabel_bulanan(kolom, bagi):
                 pv = d_th.pivot_table(index="bulan", columns="kategori", values=kolom, aggfunc="sum", fill_value=0.0) / bagi
                 pv = pv.reindex(columns=["Tunai", "Kredit"], fill_value=0.0)
-                pv = pv.reindex([f"{th_pil}-{m_:02d}" for m_ in range(1, 13)], fill_value=0.0)
+                pv = pv.reindex(bln_per, fill_value=0.0)
                 pv.index = label_bln
                 return pv
 
             g1_, g2_ = st.columns(2)
             with g1_:
-                st.markdown(f"**Volume tunai vs kredit per bulan {th_pil} (ton)**")
+                st.markdown(f"**Volume tunai vs kredit per bulan (ton)**  \n:gray[{th_pil}]")
                 _vm = tabel_bulanan("kg", 1000.0)
                 _vm.index.name = "bulan"
                 _vl = _vm.reset_index().melt("bulan", var_name="jenis", value_name="ton")
@@ -4950,7 +4965,7 @@ if tab_beranda is not None:
                                  alt.Tooltip("ton:Q", title="Ton", format=",.1f")]),
                     use_container_width=True)
             with g2_:
-                st.markdown(f"**Penjualan tunai vs kredit per bulan {th_pil} (Rp miliar)**")
+                st.markdown(f"**Penjualan tunai vs kredit per bulan (Rp miliar)**  \n:gray[{th_pil}]")
                 _pm = tabel_bulanan("nilai", 1e9)
                 _pm.index.name = "bulan"
                 _pl = _pm.reset_index().melt("bulan", var_name="jenis", value_name="miliar")
@@ -4966,13 +4981,9 @@ if tab_beranda is not None:
             st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi; kredit = selain itu. Rincian per customer ada di menu Penjualan & Pengiriman, tampilan Penjualan tunai & kredit.")
             h1_, h2_ = st.columns(2)
             with h1_:
-                opsi_per = {f"Satu tahun {th_pil}": 99, "3 bulan terakhir": 3, "Bulan terbaru": 1}
-                per_pil = st.selectbox("Periode 10 customer terbesar", list(opsi_per), key="bt_periode")
-                bln_th = sorted(d_th["bulan"].unique())
-                d_top = d_th[d_th["bulan"].isin(bln_th[-opsi_per[per_pil]:])]
-                top_ = d_top.groupby("customer")["nilai"].sum()
+                top_ = d_th.groupby("customer")["nilai"].sum()
                 top_ = top_[top_ > 0].sort_values(ascending=False).head(10)
-                st.markdown(f"**10 customer penjualan terbesar (Rp miliar) · {per_pil.lower()}**")
+                st.markdown(f"**10 customer penjualan terbesar (Rp miliar)**  \n:gray[{th_pil}]")
                 if top_.empty:
                     st.caption("Belum ada penjualan berkwitansi pada periode ini.")
                 else:
@@ -4989,9 +5000,9 @@ if tab_beranda is not None:
                                     use_container_width=True)
                     st.caption(f"Total 10 customer: Rp {_id(float(_tp['miliar'].sum()), 2)} miliar")
             with h2_:
-                st.markdown(f"**Volume pengiriman per bulan {th_pil} (ton)**")
+                st.markdown(f"**Volume pengiriman per bulan (ton)**  \n:gray[{th_pil}]")
                 vol_t = d_th.groupby("bulan")["kg"].sum() / 1000.0
-                vol_t = vol_t.reindex([f"{th_pil}-{m_:02d}" for m_ in range(1, 13)], fill_value=0.0)
+                vol_t = vol_t.reindex(bln_per, fill_value=0.0)
                 vol_t.index = label_bln
                 _vt = vol_t.rename("ton").rename_axis("bulan").reset_index()
                 _vt["label"] = [_id(v_, 0) if v_ > 0 else "" for v_ in _vt["ton"]]
@@ -5003,7 +5014,7 @@ if tab_beranda is not None:
                 st.altair_chart(_dv.mark_bar(color="#E42328")
                                 + _dv.mark_text(baseline="bottom", dy=-3, fontSize=11, color="#444").encode(text="label:N"),
                                 use_container_width=True)
-                st.caption(f"Total {th_pil}: {_id(float(_vt['ton'].sum()), 0)} ton")
+                st.caption(f"Total periode: {_id(float(_vt['ton'].sum()), 0)} ton")
 
 if tab_cepat is not None:
     with tab_cepat:
