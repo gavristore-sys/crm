@@ -413,7 +413,7 @@ def _siap(rec):
     if lat is None or lng is None or not _valid(lat, lng):
         raise ValueError("Koordinat belum valid. Tempel tautan Google Maps, atau isi 'lat, lng', atau isi alamat lengkap.")
     return {"nama_customer": cust, "jenis": jenis, "nama": _rapi(rec.get("nama", "")),
-            "nama_pic": _rapi(rec.get("nama_pic", "")), "alamat": _rapi(rec.get("alamat", "")),
+            "nama_pic": _rapi(rec.get("nama_pic") or ""), "alamat": _rapi(rec.get("alamat", "")),
             "lat": round(lat, 6), "lng": round(lng, 6), "link": str(rec.get("link", "")).strip(),
             "catatan": str(rec.get("catatan", "")).strip()}
 
@@ -521,7 +521,8 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
             a, b = st.columns(2)
             jenis = a.selectbox("Jenis", JENIS)
             nama = b.text_input("Nama tempat (opsional)", placeholder="mis. AMP Cilacap, Rumah Pak Budi")
-            p = st.selectbox("PIC terkait (opsional)", pic)
+            p = st.selectbox("PIC terkait (opsional)", pic, accept_new_options=True,
+                             help="Daftar kontak PIC customer ini dan customer lain dalam grupnya. Nama baru boleh diketik.")
             alamat = st.text_area("Alamat (opsional)", height=70)
             link = st.text_input("Tautan Google Maps atau koordinat",
                                  placeholder="Tempel tautan dari Google Maps, atau ketik: -7.7285, 109.0150",
@@ -551,7 +552,9 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
                 a, b = st.columns(2)
                 jenis_e = a.selectbox("Jenis", JENIS, index=JENIS.index(e["jenis"]) if e["jenis"] in JENIS else 0)
                 nama_e = b.text_input("Nama tempat", value=str(e.get("nama", "")))
-                p_e = st.selectbox("PIC terkait", pic, index=pic.index(e["nama_pic"]) if e["nama_pic"] in pic else 0)
+                pic_e = pic + ([e["nama_pic"]] if e["nama_pic"] and e["nama_pic"] not in pic else [])
+                p_e = st.selectbox("PIC terkait", pic_e, index=pic_e.index(e["nama_pic"]) if e["nama_pic"] in pic_e else 0,
+                                   accept_new_options=True)
                 alamat_e = st.text_area("Alamat", value=str(e.get("alamat", "")), height=70)
                 link_e = st.text_input("Tautan Google Maps atau koordinat baru (kosongkan bila titik tidak berubah)")
                 cat_e = st.text_input("Catatan", value=str(e.get("catatan", "")))

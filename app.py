@@ -2853,8 +2853,14 @@ if tab_akt is not None and _akt_utama == "Per customer":
             elif sub_a == "Kontak":
                 bagian_kontak(kunci_a, r_a["nama_customer"], riwayat_a, f"a{r_a['id']}", serumpun_a)
             elif sub_a == "Lokasi":
-                _kt_a = kontak_berlaku(kunci_a, serumpun_a)
-                _pic_a = sorted({n for n in _kt_a[_kt_a["aktif"].str.strip().str.lower() != "tidak"]["nama_pic"] if n.strip()})
+                # PIC: kontak customer ini + semua kontak customer lain di grup yang sama
+                _grp_a = {str(g_).strip() for g_ in serumpun_a["kd_group"] if str(g_).strip()}
+                _kunci_grp = ({kunci_nama(n_) for n_ in df[df["kd_group"].astype(str).str.strip().isin(_grp_a)]["nama_customer"]}
+                              if _grp_a else set()) | {kunci_a}
+                _kt_all = muat_kontak()
+                _kt_a = pd.concat([kontak_berlaku(kunci_a, serumpun_a), _kt_all[_kt_all["kunci"].isin(_kunci_grp)]])
+                _pic_a = sorted({n_ for n_ in _kt_a[_kt_a["aktif"].str.strip().str.lower() != "tidak"]["nama_pic"] if str(n_).strip()},
+                                key=str.lower)
                 _sh_a = buka_sheet()
                 lok.pakai_kunci_google(_rahasia("google_geocoding_key", "") or _rahasia("google_maps_api_key", ""))
                 if _sh_a is None:
