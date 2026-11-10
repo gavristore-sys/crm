@@ -511,6 +511,7 @@ def ban_resmi(dari_bulan=None, sampai_bulan=None, nopol=None):
         return {"error": "Data pembelian ban masih kosong."}
     bln = sorted({r["tgl"][:7] for r in baris if (not dari_bulan or r["tgl"][:7] >= dari_bulan[:7]) and (not sampai_bulan or r["tgl"][:7] <= sampai_bulan[:7])})
     sj = None
+    sj_km = None
     try:
         import laporan_armada as LA
         import pandas as pd
@@ -519,9 +520,17 @@ def ban_resmi(dari_bulan=None, sampai_bulan=None, nopol=None):
         kol = getattr(SJ, "KOLOM", None)
         if kol:
             sj_df = sj_df.reindex(columns=kol).fillna("").astype(str)
-        sj = LA.siapkan_sj(sj_df, LA.muat_rute(sh))
+        _rute = LA.muat_rute(sh)
+        sj = LA.siapkan_sj(sj_df, _rute)
+        # km untuk interval pembelian: prioritas jml_km surat jalan, bila kosong pakai jarak dari kas jalan (tabel rute)
+        sj_km = LA.siapkan_sj(sj_df, None)
+        km_rute = sj["km"].reindex(sj_km.index)
+        kosong = (sj_km["km"] <= 0) & (km_rute > 0)
+        sj_km["km"] = sj_km["km"].where(~kosong, km_rute)
+        sj_km["km_dari_rute"] = kosong
     except Exception:   # noqa: BLE001
         sj = None
+        sj_km = None
     pol_k = {B.norm_pol(r["no_pol"]) for r in KD.baca(sh)}
     rk = BN.ringkas(baris, pol_k, bln or None, sj, KD.baca(sh))
     if nopol:
@@ -534,7 +543,11 @@ def ban_resmi(dari_bulan=None, sampai_bulan=None, nopol=None):
             "periode": f"{bln[0]} s/d {bln[-1]}" if bln else "-", "total": {j: {k: round(v) for k, v in x.items()} for j, x in tot.items()},
             "per_mobil": [{k: f(v) for k, v in r.items()} for r in rk.to_dict("records")][:40],
             "rincian": [{"tgl": r["tgl"], "nopol": r["no_pol"], "jenis": r["jenis"], "jml_ban": r["jml_ban"], "total": r["total"],
-                         "keterangan": r["keterangan"][:60]} for r in sorted(det, key=lambda r: r["tgl"], reverse=True)[:40]]}
+                         "keterangan": r["keterangan"][:60]} for r in sorted(det, key=lambda r: r["tgl"], reverse=True)[:40]],
+            "interval_pembelian": BN.interval_pembelian(baris, sj_km, bln or None, nopol)[:80],
+            "catatan_interval": "interval_pembelian = ritase, volume (kg), dan km tiap mobil dari pembelian ban sebelumnya sampai tanggal beli ini (pembelian pertama: sejak awal data "
+                                "surat jalan; baris '(sampai kini)': sejak pembelian terakhir). km dari jml_km surat jalan; bila kosong diambil dari jarak kas jalan "
+                                "(sj_km_dari_kas_jalan = jumlah surat jalan yang kmnya dari kas jalan). Tanpa filter nopol hanya 80 baris pertama (urut nopol)."}
 
 
 # ------------------------------------------------------------------ PDF memakai format menu yang sudah ada
@@ -762,7 +775,7 @@ ALAT = [
     {"name": "biaya_armada_resmi", "description": "Biaya armada per mobil menurut rumus menu Laporan armada: total biaya, Rp/kg, Rp/rit, Rp/km, per kategori, overhead.", "input_schema": {"type": "object", "properties": {"dari_bulan": {"type": "string", "description": "YYYY-MM (bawaan 2026-01)"}, "sampai_bulan": {"type": "string", "description": "YYYY-MM"}}}},
     {"name": "kas_jalan_resmi", "description": "Kas jalan/ongkos angkut per rute dan customer dari parameter rute + harga Dexlite berlaku.", "input_schema": {"type": "object", "properties": {"customer": {"type": "string", "description": "Sebagian nama customer/AMP."}}}},
     {"name": "kalkulasi_harga_resmi", "description": "Kalkulasi harga jual per ton menurut rumus menu Kalkulasi Harga: laba kotor, laba operasi (Rp dan %) dari harga jual, atau harga minimum untuk target laba operasi; riwayat=true menampilkan hasil kalkulasi yang pernah disimpan. USD/kurs otomatis dari kedatangan aspal terbaru.", "input_schema": {"type": "object", "properties": {"harga_incl_ppn": {"type": "number", "description": "Harga jual Rp per ton, termasuk PPN."}, "customer": {"type": "string", "description": "Sebagian nama customer/AMP untuk angkutan dari kas jalan (muatan 17-18 ton)."}, "angkutan": {"type": "number", "description": "Angkutan Rp per ton (menimpa customer)."}, "bulan_bayar": {"type": "number", "description": "Lama kredit (bulan), bawaan 1."}, "usd": {"type": "number", "description": "USD per ton (bawaan: kedatangan terbaru)."}, "kurs": {"type": "number", "description": "Kurs (bawaan: kedatangan terbaru)."}, "provisi": {"type": "number", "description": "Provisi sebagai pecahan dari HPP, mis. 0.01."}, "bea_masuk": {"type": "number", "description": "Bea masuk Rp per ton."}, "target_persen": {"type": "number", "description": "Target laba operasi %, untuk harga minimum."}, "riwayat": {"type": "boolean", "description": "Tampilkan kalkulasi tersimpan."}}}},
-    {"name": "ban_resmi", "description": "Pembelian ban per mobil menurut rumus menu Pembelian ban: jumlah ban dan Rp vulkanisir/baru, terakhir beli, volume, ritase, km, rincian transaksi.", "input_schema": {"type": "object", "properties": {"dari_bulan": {"type": "string", "description": "YYYY-MM"}, "sampai_bulan": {"type": "string", "description": "YYYY-MM"}, "nopol": {"type": "string", "description": "Sebagian nopol."}}}},
+    {"name": "ban_resmi", "description": "Pembelian ban per mobil menurut rumus menu Pembelian ban: jumlah ban dan Rp vulkanisir/baru, terakhir beli, volume, ritase, km, rincian transaksi, dan interval_pembelian (ritase/km/volume antara dua pembelian ban berurutan tiap mobil; isi nopol agar lengkap).", "input_schema": {"type": "object", "properties": {"dari_bulan": {"type": "string", "description": "YYYY-MM"}, "sampai_bulan": {"type": "string", "description": "YYYY-MM"}, "nopol": {"type": "string", "description": "Sebagian nopol."}}}},
     {"name": "daftar_format_pdf", "description": "WAJIB dipanggil lebih dulu setiap pengguna meminta membuat PDF/laporan cetak. Mengembalikan format PDF yang sudah ada di menu aplikasi untuk topik itu, untuk ditawarkan ke pengguna.", "input_schema": {"type": "object", "properties": {"topik": {"type": "string", "description": "Topik PDF dengan kata pengguna, mis. 'rekap piutang PT X', 'kalkulasi harga', 'penawaran'."}}}},
     {"name": "buat_pdf_format", "description": "Buat PDF memakai format pilihan pengguna (setelah daftar_format_pdf ditampilkan dan pengguna memilih). Berkas muncul sebagai tombol unduh.", "input_schema": {"type": "object", "properties": {"format": {"type": "string", "enum": ["rekap_piutang_customer", "lembar_kalkulasi", "surat_penawaran", "ringkasan_asisten"]}, "customer": {"type": "string", "description": "Nama customer (rekap piutang; atau rute angkutan kalkulasi)."}, "harga_incl_ppn": {"type": "number", "description": "Harga jual Rp per ton termasuk PPN (lembar kalkulasi)."}, "angkutan": {"type": "number", "description": "Angkutan Rp per ton (lembar kalkulasi)."}, "bulan_bayar": {"type": "number"}, "usd": {"type": "number"}, "kurs": {"type": "number"}, "provisi": {"type": "number", "description": "Pecahan dari HPP, mis. 0.01."}, "bea_masuk": {"type": "number"}, "kepada": {"type": "string", "description": "Penerima surat penawaran."}, "produk": {"type": "array", "items": {"type": "object", "properties": {"nama": {"type": "string"}, "harga": {"type": "number", "description": "Rp per ton"}}, "required": ["nama", "harga"]}}, "perihal": {"type": "string"}, "syarat": {"type": "string", "description": "Cash before delivery atau Kredit"}, "hari": {"type": "integer", "description": "Tempo kredit (hari)."}, "amp": {"type": "string"}, "nomor": {"type": "string", "description": "Nomor surat bila pengguna menyebut."}, "up": {"type": "string"}, "ttd_nama": {"type": "string"}, "ttd_jabatan": {"type": "string"}, "judul": {"type": "string", "description": "Judul (ringkasan_asisten)."}, "isi": {"type": "string", "description": "Isi markdown (ringkasan_asisten)."}}, "required": ["format"]}},
     {"name": "cari_dokumen", "description": "Cari teks pada info internal, berita, dan dokumen pasar (pasar.dokumen).",

@@ -278,3 +278,41 @@ def panel_ban(sh, admin=False, sj_df=None):
             simpan(sh, hasil)
             st.success(f"Tersimpan: {len(hasil)} pembelian ban.")
             st.rerun()
+
+
+def interval_pembelian(baris, sj_km, bulan=None, nopol=None):
+    """Ritase, volume, dan km tiap mobil di antara dua pembelian ban berurutan.
+    baris = hasil baca(); sj_km = DataFrame surat jalan dengan kolom tgl, pol, kg, km, km_dari_rute (bool).
+    Pembelian pertama dihitung sejak awal data surat jalan; baris 'sampai kini' = sejak pembelian terakhir.
+    Satu baris per tanggal beli per mobil (jumlah ban dan Rp dijumlah)."""
+    import pandas as pd
+    from datetime import date
+    from biaya_kas import norm_pol
+    if sj_km is None or len(sj_km) == 0 or not baris:
+        return []
+    d = pd.DataFrame(baris)
+    d["jml"] = d["jml_ban"].map(_n)
+    d["rp"] = d["total"].map(_n)
+    d["tgl"] = d["tgl"].astype(str).str[:10]
+    d["pol"] = d["no_pol"].map(norm_pol)
+    d = d[d["pol"] != ""]
+    if nopol:
+        d = d[d["pol"].str.contains(norm_pol(nopol), regex=False)]
+    hasil = []
+    for pol, g in d.groupby("pol", sort=True):
+        s = sj_km[sj_km["pol"] == pol]
+        tiap = g.groupby("tgl").agg(jml=("jml", "sum"), rp=("rp", "sum"), jenis=("jenis", lambda x: "/".join(sorted(set(map(str, x)))))).reset_index().sort_values("tgl")
+        awal = None
+        for _, t in tiap.iterrows():
+            sel = s[(s["tgl"] <= t["tgl"]) & ((s["tgl"] > awal) if awal else True)]
+            hasil.append({"nopol": g["no_pol"].iloc[0], "tgl_beli": t["tgl"], "jenis": t["jenis"], "jml_ban": round(t["jml"]), "total_rp": round(t["rp"]),
+                          "sejak": awal or "awal data surat jalan", "ritase": int(len(sel)), "volume_kg": round(float(sel["kg"].sum())),
+                          "km": round(float(sel["km"].sum())), "sj_km_dari_kas_jalan": int(sel["km_dari_rute"].sum())})
+            awal = t["tgl"]
+        sel = s[s["tgl"] > awal] if awal else s
+        hasil.append({"nopol": g["no_pol"].iloc[0], "tgl_beli": "(sampai kini)", "jenis": "-", "jml_ban": 0, "total_rp": 0, "sejak": awal,
+                      "ritase": int(len(sel)), "volume_kg": round(float(sel["kg"].sum())), "km": round(float(sel["km"].sum())),
+                      "sj_km_dari_kas_jalan": int(sel["km_dari_rute"].sum())})
+    if bulan:
+        hasil = [h for h in hasil if h["tgl_beli"] == "(sampai kini)" or h["tgl_beli"][:7] in bulan]
+    return hasil
