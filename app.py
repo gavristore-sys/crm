@@ -3490,14 +3490,15 @@ if tab_sj is not None:
                                        "Umur terlama": lambda d_: d_.sort_values("terlama", ascending=False, na_position="last"),
                                        "Nama customer": lambda d_: d_.sort_values("customer", key=lambda x_: x_.str.upper())}[ur_pp](tp_)
                             tn_ = pd.DataFrame(tanpa_).sort_values("plafon", ascending=False) if tanpa_ else pd.DataFrame(columns=tp_.columns)
-                            lebih_ = tp_[tp_["status"] == "Melebihi plafon"] if len(tp_) else tp_
-                            pp1, pp2, pp3, pp4, pp5 = st.columns(5)
-                            pp1.metric("Customer berpiutang", len(tp_))
-                            pp2.metric("Total piutang", rp(tp_["piutang"].sum() if len(tp_) else 0))
-                            pp3.metric("Melebihi plafon", len(lebih_), help="Piutang lebih besar dari plafon.")
-                            pp4.metric("Total kelebihan", rp(-lebih_["sisa_plafon"].sum()) if len(lebih_) else rp(0))
-                            pp5.metric("Berplafon tanpa piutang", len(tn_))
                             semua_ = pd.concat([tp_, tn_], ignore_index=True)
+                            pp1, pp2, pp3, pp4, pp5 = st.columns(5)
+                            pp1.metric("Total plafon", rp(float(semua_["plafon"].sum())))
+                            pp2.metric("Total piutang", rp(float(tp_["piutang"].sum()) if len(tp_) else 0))
+                            pp3.metric("Sisa plafon", rp(float(pd.to_numeric(semua_["sisa_plafon"], errors="coerce").sum())),
+                                       help="Jumlah sisa plafon semua customer berplafon (plafon dikurangi piutangnya). "
+                                            "Piutang customer tanpa plafon tidak ikut dikurangkan.")
+                            pp4.metric("Customer berpiutang", len(tp_))
+                            pp5.metric("Berplafon tanpa piutang", len(tn_))
 
                             def _warna_pp(r_):
                                 w_ = {"Melebihi plafon": "background-color:#fde2e1", "Hampir habis (< 10%)": "background-color:#fff4d6",
