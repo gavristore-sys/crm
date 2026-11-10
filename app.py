@@ -4830,7 +4830,8 @@ if tab_beranda is not None:
         if dasar_hdr and "Pelanggan dan Grup" in menu_ok:   # grafik harga jual rata-rata per bulan / per tahun
             try:
                 import altair as alt
-                _pj_b = pd.DataFrame([{"bulan": r_["bulan"], "kategori": r_["kategori"], "nilai": r_["nilai"], "kg": r_["kg"]} for r_ in dasar_hdr
+                _pj_b = pd.DataFrame([{"bulan": r_["bulan"], "tgl": str(r_.get("tgl") or r_["bulan"] + "-01")[:10], "kategori": r_["kategori"],
+                                       "nilai": r_["nilai"], "kg": r_["kg"]} for r_ in dasar_hdr
                                       if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT)])
                 if len(_pj_b):
                     with st.expander("📈 Rata-rata harga jual", expanded=True):
@@ -4838,11 +4839,20 @@ if tab_beranda is not None:
                         _kat_b = _c1_b.radio("Jenis penjualan", ["Semua", "Tunai", "Kredit"], horizontal=True, key="hdr_harga_kat")
                         _per_b = _c2_b.radio("Periode", ["Per bulan", "Per tahun"], horizontal=True, key="hdr_harga_per")
                         _thn_b = _per_b == "Per tahun"
+                        _hr_b = hari_ini()
+                        _awal_b = (date.fromisoformat(_pj_b["tgl"].min()) if _thn_b and len(_pj_b) else date(_hr_b.year, 1, 1))
+                        _d1_b, _d2_b = st.columns(2)
+                        _sfx_b = "th" if _thn_b else "bl"   # bawaan berbeda: per bulan dari 1 Jan tahun ini, per tahun dari data pertama
+                        _a_b = _d1_b.date_input("Periode dari", value=_awal_b, format="DD/MM/YYYY", key=f"hdr_harga_dari_{_sfx_b}")
+                        _z_b = _d2_b.date_input("Sampai", value=_hr_b, format="DD/MM/YYYY", key=f"hdr_harga_sampai_{_sfx_b}")
+                        if _a_b > _z_b:
+                            _a_b, _z_b = _z_b, _a_b
+                        _pj_b = _pj_b[(_pj_b["tgl"] >= _a_b.isoformat()) & (_pj_b["tgl"] <= _z_b.isoformat())]
                         if _kat_b != "Semua":
                             _pj_b = _pj_b[_pj_b["kategori"] == (pjl.TUNAI if _kat_b == "Tunai" else pjl.KREDIT)]
                         _pj_b["periode"] = _pj_b["bulan"].str[:4] if _thn_b else _pj_b["bulan"]
                         _g_b = _pj_b.groupby("periode", as_index=False).agg(nilai=("nilai", "sum"), kg=("kg", "sum"))
-                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values("periode").tail(10 if _thn_b else 12).copy()
+                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values("periode").copy()
                         if len(_g_b):
                             _g_b["harga_ton"] = _g_b["nilai"] / _g_b["kg"] * 1000
                             _g_b["ton"] = _g_b["kg"] / 1000
@@ -4864,6 +4874,8 @@ if tab_beranda is not None:
                                 _ket_b += f", {(_ak_b['harga_ton'] / _sb_b - 1) * 100:+.1f}% dibanding {_sb_lbl.lower()} sebelumnya".replace(".", ",")
                             _tambah_b = " Tahun berjalan baru sampai data terakhir." if _thn_b else ""
                             st.caption(_ket_b + ". Rata-rata tertimbang: total nilai kwitansi dibagi total kg surat jalan yang sudah berkwitansi pada " + ("tahun" if _thn_b else "bulan") + " itu (tanggal DO)." + _tambah_b)
+                        else:
+                            st.caption("Belum ada penjualan berkwitansi pada periode ini.")
             except Exception as e_:   # noqa: BLE001  grafik tidak boleh merusak Beranda
                 st.caption(f"Grafik harga jual belum bisa ditampilkan: {type(e_).__name__}")
 
