@@ -4912,22 +4912,26 @@ if tab_beranda is not None:
                 d_all["tgl"] = d_all["bulan"] + "-01"
             d_all["tgl"] = d_all["tgl"].astype(str).str[:10]
             _hr = hari_ini()
-            p1_, p2_ = st.columns(2)
-            tgl_a = p1_.date_input("Periode dari", value=date(_hr.year, 1, 1), format="DD/MM/YYYY", key="bt_dari")
-            tgl_b = p2_.date_input("Sampai", value=_hr, format="DD/MM/YYYY", key="bt_sampai")
-            if tgl_a > tgl_b:
-                tgl_a, tgl_b = tgl_b, tgl_a
-            d_th = d_all[(d_all["tgl"] >= tgl_a.isoformat()) & (d_all["tgl"] <= tgl_b.isoformat())]
             nama_bln = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
-            bln_per = []   # semua bulan dalam periode, 'YYYY-MM'
-            _y, _m = tgl_a.year, tgl_a.month
-            while (_y, _m) <= (tgl_b.year, tgl_b.month):
-                bln_per.append(f"{_y}-{_m:02d}")
-                _y, _m = (_y + 1, 1) if _m == 12 else (_y, _m + 1)
-            _satu_th = tgl_a.year == tgl_b.year
-            label_bln = [f"{b_[5:]} {nama_bln[int(b_[5:]) - 1]}" if _satu_th else f"{nama_bln[int(b_[5:]) - 1]} {b_[2:4]}"
-                         for b_ in bln_per]
-            th_pil = f"{tgl_a.strftime('%d/%m/%Y')} – {tgl_b.strftime('%d/%m/%Y')}"   # teks periode untuk judul
+
+            def pilih_periode(kunci, wadah):
+                """Dua isian tanggal (bawaan 1 Jan tahun berjalan s/d hari ini) -> (data periode, daftar bulan, label bulan, teks)."""
+                k1_, k2_ = wadah.columns(2)
+                a_ = k1_.date_input("Periode dari", value=date(_hr.year, 1, 1), format="DD/MM/YYYY", key=f"{kunci}_dari")
+                b_ = k2_.date_input("Sampai", value=_hr, format="DD/MM/YYYY", key=f"{kunci}_sampai")
+                if a_ > b_:
+                    a_, b_ = b_, a_
+                dt_ = d_all[(d_all["tgl"] >= a_.isoformat()) & (d_all["tgl"] <= b_.isoformat())]
+                bl_, (y_, m_) = [], (a_.year, a_.month)
+                while (y_, m_) <= (b_.year, b_.month):
+                    bl_.append(f"{y_}-{m_:02d}")
+                    y_, m_ = (y_ + 1, 1) if m_ == 12 else (y_, m_ + 1)
+                lab_ = [f"{x_[5:]} {nama_bln[int(x_[5:]) - 1]}" if a_.year == b_.year else f"{nama_bln[int(x_[5:]) - 1]} {x_[2:4]}"
+                        for x_ in bl_]
+                return dt_, bl_, lab_, f"{a_.strftime('%d/%m/%Y')} – {b_.strftime('%d/%m/%Y')}"
+
+            d_th, bln_per, label_bln, th_pil = pilih_periode("bt", st)
+            TINGGI_BAWAH = 330   # tinggi sama untuk dua grafik bawah supaya rata
             warna_tk = ["#E42328", "#8E8A8B"]
 
             def _id(x, d=0):
@@ -4981,9 +4985,10 @@ if tab_beranda is not None:
             st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi; kredit = selain itu. Rincian per customer ada di menu Penjualan & Pengiriman, tampilan Penjualan tunai & kredit.")
             h1_, h2_ = st.columns(2)
             with h1_:
-                top_ = d_th.groupby("customer")["nilai"].sum()
+                st.markdown("**10 customer penjualan terbesar (Rp miliar)**")
+                d_tp, _, _, _ = pilih_periode("bt_top", st)
+                top_ = d_tp.groupby("customer")["nilai"].sum()
                 top_ = top_[top_ > 0].sort_values(ascending=False).head(10)
-                st.markdown(f"**10 customer penjualan terbesar (Rp miliar)**  \n:gray[{th_pil}]")
                 if top_.empty:
                     st.caption("Belum ada penjualan berkwitansi pada periode ini.")
                 else:
@@ -4995,24 +5000,29 @@ if tab_beranda is not None:
                                 scale=alt.Scale(domain=[0, float(_tp["miliar"].max()) * 1.18])),
                         tooltip=[alt.Tooltip("customer:N", title="Customer"),
                                  alt.Tooltip("miliar:Q", title="Rp miliar", format=",.2f")])
-                    st.altair_chart(_dt.mark_bar(color="#E42328")
-                                    + _dt.mark_text(align="left", dx=4, fontSize=11, color="#444").encode(text="label:N"),
+                    st.altair_chart((_dt.mark_bar(color="#E42328")
+                                     + _dt.mark_text(align="left", dx=4, fontSize=11, color="#444").encode(text="label:N")
+                                     ).properties(height=TINGGI_BAWAH),
                                     use_container_width=True)
                     st.caption(f"Total 10 customer: Rp {_id(float(_tp['miliar'].sum()), 2)} miliar")
             with h2_:
-                st.markdown(f"**Volume pengiriman per bulan (ton)**  \n:gray[{th_pil}]")
-                vol_t = d_th.groupby("bulan")["kg"].sum() / 1000.0
-                vol_t = vol_t.reindex(bln_per, fill_value=0.0)
-                vol_t.index = label_bln
+                st.markdown("**Volume pengiriman per bulan (ton)**")
+                d_vp, bln_vp, lab_vp, _ = pilih_periode("bt_vol", st)
+                vol_t = d_vp.groupby("bulan")["kg"].sum() / 1000.0
+                vol_t = vol_t.reindex(bln_vp, fill_value=0.0)
+                vol_t.index = lab_vp
                 _vt = vol_t.rename("ton").rename_axis("bulan").reset_index()
                 _vt["label"] = [_id(v_, 0) if v_ > 0 else "" for v_ in _vt["ton"]]
                 _dv = alt.Chart(_vt).encode(
-                    x=alt.X("bulan:N", sort=list(vol_t.index), title=None, axis=alt.Axis(labelAngle=-90)),
+                    # label bulan mendatar + judul sumbu, sama seperti grafik kiri -> tinggi dan dasar grafik rata
+                    x=alt.X("bulan:N", sort=list(vol_t.index), title="Bulan",
+                            axis=alt.Axis(labelAngle=0, labelOverlap=True, labelFontSize=10)),
                     y=alt.Y("ton:Q", title="Ton", axis=alt.Axis(format=",.0f"),
                             scale=alt.Scale(domain=[0, max(float(_vt["ton"].max()), 1.0) * 1.12])),
                     tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("ton:Q", title="Ton", format=",.1f")])
-                st.altair_chart(_dv.mark_bar(color="#E42328")
-                                + _dv.mark_text(baseline="bottom", dy=-3, fontSize=11, color="#444").encode(text="label:N"),
+                st.altair_chart((_dv.mark_bar(color="#E42328")
+                                 + _dv.mark_text(baseline="bottom", dy=-3, fontSize=11, color="#444").encode(text="label:N")
+                                 ).properties(height=TINGGI_BAWAH),
                                 use_container_width=True)
                 st.caption(f"Total periode: {_id(float(_vt['ton'].sum()), 0)} ton")
 
