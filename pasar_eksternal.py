@@ -658,54 +658,120 @@ TOPIK_ISI = ("Proyek PU Jawa Tengah", "Proyek PU Jawa Barat", "Geopolitik & paso
 TANDA_GAGAL = "[isi belum berhasil diambil]"
 
 
-def _teks_artikel(tautan):
-    """Buka tautan Google News -> alamat asli -> teks artikel. Mengembalikan (teks, alasan_gagal)."""
+UA_BROWSER = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/124.0.0.0 Safari/537.36")
+
+
+def buka_google_news(tautan):
+    """Tautan Google News -> alamat asli artikel. ('', alasan) bila gagal."""
     from googlenewsdecoder import gnewsdecoder
+    d = gnewsdecoder(tautan, interval=1)
+    u = (d.get("decoded_url") or "").strip()   # versi pustaka sekarang memakai kunci 'success', bukan 'status'
+    if not u:
+        return "", "tautan Google tidak bisa dibuka: " + str(d.get("message", ""))[:120]
+    return u, ""
+
+
+def _cuplikan_bing(judul, maks=1200):
+    """Cuplikan awal artikel dari Bing News untuk judul ini; '' bila tidak ketemu.
+    Dipakai bila situsnya memblokir server, supaya setidaknya paragraf pertama tersimpan."""
+    import urllib.parse
+    import xml.etree.ElementTree as ET
+    from html import unescape
+    kunci_j = " ".join(str(judul or "").split())[:90]
+    if len(kunci_j) < 15:
+        return ""
+    try:
+        isi = ambil(f"https://www.bing.com/news/search?q={urllib.parse.quote(kunci_j)}&format=rss&mkt=id-ID", tunggu=20)
+        for it in ET.fromstring(isi).iter("item"):
+            jd = " ".join(unescape(it.findtext("title") or "").split()).lower()
+            if jd[:40] and jd[:40] in kunci_j.lower() or kunci_j.lower()[:40] in jd:
+                return " ".join(unescape(it.findtext("description") or "").split())[:maks]
+    except Exception:   # noqa: BLE001
+        return ""
+    return ""
+
+
+def _teks_artikel(tautan):
+    """Buka tautan (Google News -> alamat asli) lalu ambil teks artikel.
+    Mengembalikan (teks, alasan_gagal, alamat_asli). Situs yang menolak sesekali dicoba ulang beberapa kali."""
+    import time
     import trafilatura
     u = tautan
     if "news.google.com" in tautan:
-        d = gnewsdecoder(tautan, interval=1)
-        if not d.get("status"):
-            return None, "tautan Google tidak bisa dibuka: " + str(d.get("message", ""))[:120]
-        u = d["decoded_url"]
-    html = trafilatura.fetch_url(u)
-    if not html:
-        return None, f"situs tidak bisa diambil ({u[:70]})"
-    teks = (trafilatura.extract(html, include_comments=False, include_tables=False) or "").strip()
-    if len(teks) < 200:
-        return None, f"teks artikel kosong/pendek ({u[:70]})"
-    return teks[:6000], ""
+        u, alasan = buka_google_news(tautan)
+        if not u:
+            return None, alasan, ""
+    alasan = ""
+    for ke in range(3):   # sebagian situs (mis. Kontan) menolak sesekali: jeda lalu coba lagi
+        if ke:
+            time.sleep(4 * ke)
+        try:
+            import requests
+            r = requests.get(u, timeout=25, allow_redirects=True,
+                             headers={"User-Agent": UA_BROWSER, "Accept-Language": "id,en;q=0.8",
+                                      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"})
+        except Exception as e:   # noqa: BLE001
+            alasan = f"{type(e).__name__}: {e}"[:110]
+            continue
+        if not r.ok:
+            alasan = f"situs menolak server (HTTP {r.status_code})"
+            continue
+        teks = (trafilatura.extract(r.text, include_comments=False, include_tables=False) or "").strip()
+        if len(teks) >= 200:
+            return teks[:6000], "", u
+        alasan = f"teks artikel kosong/pendek ({len(teks)} huruf)"
+    html = trafilatura.fetch_url(u)   # cadangan terakhir: pengunduh bawaan trafilatura
+    if html:
+        teks = (trafilatura.extract(html, include_comments=False, include_tables=False) or "").strip()
+        if len(teks) >= 200:
+            return teks[:6000], "", u
+    return None, f"{alasan} ({u[:70]})", u
 
 
 def perkaya_berita(con, cetak=print, maks=60):
-    """Isi lengkap berita topik penting (14 hari terakhir) disimpan di pasar.dokumen.isi; yang belum terisi diambil bertahap, terbaru dulu."""
+    """Isi lengkap berita topik penting (14 hari terakhir) disimpan di pasar.dokumen.isi; yang belum terisi diambil bertahap, terbaru dulu.
+    Tautan Google News dibuka dulu ke alamat aslinya, lalu alamat itu ikut disimpan supaya bisa diklik."""
     import time
     cur = con.cursor()
+    # berita Google News dulu ditandai gagal karena pembuka tautannya salah baca; tanda itu dilepas supaya dicoba lagi
+    cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = replace(isi, ' ' || %s, '') WHERE jenis = 'berita' "
+                f"AND isi LIKE %s AND tautan LIKE '%%news.google.com%%'", (TANDA_GAGAL, "%" + TANDA_GAGAL + "%"))
+    con.commit()
     cur.execute(f"SELECT kunci, judul, tautan, sumber FROM {SKEMA}.dokumen WHERE jenis = 'berita' AND topik = ANY(%s) "
-                f"AND tanggal >= current_date - 14 AND length(isi) < 900 AND isi NOT LIKE %s AND tautan NOT LIKE '%%news.google.com%%' ORDER BY tanggal DESC LIMIT %s",
+                f"AND tanggal >= current_date - 14 AND length(isi) < 900 AND isi NOT LIKE %s ORDER BY tanggal DESC LIMIT %s",
                 (list(TOPIK_ISI), "%" + TANDA_GAGAL + "%", maks))
     antre = cur.fetchall()
-    ok = 0
+    ok = sebagian = 0
     mulai = time.time()
     for kunci, judul, tautan, sumber in antre:
         if time.time() - mulai > 900:   # paling lama 15 menit per jalan
             break
+        asli = ""
         if any(d in tautan for d in DOMAIN_TERTUTUP):
-            teks, alasan = None, "situs memblokir server (Cloudflare); yang tersimpan judul + cuplikan"
+            teks, alasan = None, "situs memblokir server (Cloudflare)"
         else:
             try:
-                teks, alasan = _teks_artikel(tautan)
+                teks, alasan, asli = _teks_artikel(tautan)
             except Exception as e:   # noqa: BLE001
                 teks, alasan = None, f"{type(e).__name__}: {e}"[:150]
+        kepala = f"{judul}. Sumber: {sumber or 'tidak diketahui'}."
+        if asli and asli != tautan:   # simpan alamat asli artikel, bukan tautan Google News
+            cur.execute(f"UPDATE {SKEMA}.dokumen SET tautan = %s WHERE kunci = %s", (asli, kunci))
         if teks:
-            cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = %s WHERE kunci = %s", (f"{judul}. Sumber: {sumber or 'tidak diketahui'}.\n\n{teks}", kunci))
+            cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = %s WHERE kunci = %s", (f"{kepala}\n\n{teks}", kunci))
+            ok += 1
         else:
-            if not any(d in tautan for d in DOMAIN_TERTUTUP):
+            cuplik = _cuplikan_bing(judul)   # situs menolak: setidaknya simpan paragraf pembuka dari Bing News
+            if len(cuplik) > 120:
+                cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = %s WHERE kunci = %s",
+                            (f"{kepala}\n\n{cuplik}\n\n[cuplikan awal; isi lengkap di tautan — {alasan}]", kunci))
+                sebagian += 1
+            else:
                 cetak(f"[isi gagal] {judul[:50]} | {alasan}")
-            cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = isi || ' ' || %s WHERE kunci = %s", (TANDA_GAGAL, kunci))
+                cur.execute(f"UPDATE {SKEMA}.dokumen SET isi = isi || ' ' || %s WHERE kunci = %s", (TANDA_GAGAL, kunci))
         con.commit()
-        ok += bool(teks)
-    cetak(f"[isi berita] {ok} dari {len(antre)} berita terisi lengkap")
+    cetak(f"[isi berita] {ok} dari {len(antre)} berita terisi lengkap, {sebagian} terisi cuplikan awal")
 
 
 def jalankan(dsn=None, uji=False, cetak=print):
