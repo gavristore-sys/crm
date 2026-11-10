@@ -1,38 +1,62 @@
-"""Uji pengambilan isi artikel Kontan setelah tautan Google News dibuka."""
-import re
-import xml.etree.ElementTree as ET
+"""Uji cara lain membaca isi artikel Kontan yang memblokir server."""
+import json
+import urllib.parse
 
 import requests
 import trafilatura
-from googlenewsdecoder import gnewsdecoder
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 H = {"User-Agent": UA, "Accept-Language": "id,en;q=0.8"}
+U = "https://investasi.kontan.co.id/news/harga-minyak-turun-selasa-1011-pagi-didukung-harapan-berakhirnya-konflik-as-iran"
 
-r = requests.get("https://news.google.com/rss/search?q=kontan+minyak&hl=id&gl=ID&ceid=ID:id", timeout=25, headers=H)
-items = list(ET.fromstring(r.content).iter("item"))[:2]
-for it in items:
-    gn = (it.findtext("link") or "").strip()
-    d = gnewsdecoder(gn, interval=1)
-    print(f"\n== {(it.findtext('title') or '')[:70]}")
-    print(f"   hasil decoder: keys={list(d)} status={d.get('status')!r}")
-    u = d.get("decoded_url")
-    print(f"   url asli: {u}")
-    if not u:
-        continue
-    for nama, kw in [("requests biasa", {}),
-                     ("requests + referer google", {"headers": {**H, "Referer": "https://news.google.com/"}}),
-                     ("tanpa www/subdomain amp", None)]:
+print("== a. pembaca teks pihak ketiga (r.jina.ai)")
+try:
+    r = requests.get("https://r.jina.ai/" + U, timeout=40, headers={"User-Agent": UA})
+    print(f"   HTTP {r.status_code} | {len(r.text)} huruf: {r.text[:400]!r}")
+except Exception as e:   # noqa: BLE001
+    print(f"   GAGAL {type(e).__name__}: {str(e)[:120]}")
+
+print("\n== b. arsip web (Wayback Machine)")
+try:
+    r = requests.get("https://archive.org/wayback/available", params={"url": U}, timeout=30, headers=H)
+    d = r.json().get("archived_snapshots", {}).get("closest", {})
+    print(f"   {r.status_code} | {json.dumps(d)[:200]}")
+    if d.get("url"):
+        ra = requests.get(d["url"], timeout=40, headers=H)
+        t = (trafilatura.extract(ra.text) or "").strip()
+        print(f"   isi arsip -> HTTP {ra.status_code} | {len(t)} huruf: {t[:250]!r}")
+except Exception as e:   # noqa: BLE001
+    print(f"   GAGAL {type(e).__name__}: {str(e)[:120]}")
+
+print("\n== c. cuplikan Bing News untuk judul yang sama")
+try:
+    q = urllib.parse.quote('"Harga Minyak Turun Selasa" kontan')
+    r = requests.get(f"https://www.bing.com/news/search?q={q}&format=rss&mkt=id-ID", timeout=30, headers=H)
+    import xml.etree.ElementTree as ET
+    for it in list(ET.fromstring(r.content).iter("item"))[:3]:
+        print(f"   {(it.findtext('title') or '')[:70]}\n      cuplikan: {(it.findtext('description') or '')[:220]!r}")
+except Exception as e:   # noqa: BLE001
+    print(f"   GAGAL {type(e).__name__}: {str(e)[:120]}")
+
+print("\n== d. berita sama dari media lain (Google News, topik serupa)")
+try:
+    import xml.etree.ElementTree as ET
+    r = requests.get("https://news.google.com/rss/search?q=harga+minyak+turun+konflik+AS+Iran&hl=id&gl=ID&ceid=ID:id", timeout=25, headers=H)
+    from googlenewsdecoder import gnewsdecoder
+    n = 0
+    for it in list(ET.fromstring(r.content).iter("item"))[:6]:
+        d = gnewsdecoder((it.findtext("link") or "").strip(), interval=1)
+        u = d.get("decoded_url")
+        if not u:
+            continue
         try:
-            if kw is None:
-                ua = re.sub(r"https://([a-z]+)\.kontan", r"https://amp.kontan", u)
-                ra = requests.get(ua, timeout=25, headers=H)
-            else:
-                ra = requests.get(u, timeout=25, headers=kw.get("headers", H))
-            teks = (trafilatura.extract(ra.text, include_comments=False, include_tables=False) or "").strip()
-            print(f"   [{nama}] HTTP {ra.status_code} | {len(ra.text)} byte | extract {len(teks)} huruf: {teks[:160]!r}")
-        except Exception as e:   # noqa: BLE001
-            print(f"   [{nama}] GAGAL {type(e).__name__}: {str(e)[:100]}")
-    html = trafilatura.fetch_url(u)
-    t2 = (trafilatura.extract(html) or "").strip() if html else ""
-    print(f"   [trafilatura.fetch_url] {len(html) if html else 0} byte | extract {len(t2)} huruf: {t2[:160]!r}")
+            ra = requests.get(u, timeout=20, headers=H)
+            t = (trafilatura.extract(ra.text) or "").strip()
+        except Exception:   # noqa: BLE001
+            ra, t = None, ""
+        print(f"   {urllib.parse.urlparse(u).netloc:28s} HTTP {ra.status_code if ra else '-'} | {len(t)} huruf")
+        n += 1
+        if n >= 5:
+            break
+except Exception as e:   # noqa: BLE001
+    print(f"   GAGAL {type(e).__name__}: {str(e)[:120]}")
