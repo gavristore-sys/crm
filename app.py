@@ -3493,13 +3493,13 @@ if tab_sj is not None:
                             tn_ = pd.DataFrame(tanpa_).sort_values("plafon", ascending=False) if tanpa_ else pd.DataFrame(columns=tp_.columns)
                             semua_ = pd.concat([tp_, tn_], ignore_index=True)
                             pp1, pp2, pp3, pp4, pp5 = st.columns(5)
-                            pp1.metric("Total plafon", rp(float(semua_["plafon"].sum())))
-                            pp2.metric("Total piutang", rp(float(tp_["piutang"].sum()) if len(tp_) else 0))
-                            pp3.metric("Sisa plafon", rp(float(pd.to_numeric(semua_["sisa_plafon"], errors="coerce").sum())),
+                            pp1.metric("Total plafon", rp_ringkas(float(semua_["plafon"].sum())))
+                            pp2.metric("Total piutang", rp_ringkas(float(tp_["piutang"].sum()) if len(tp_) else 0))
+                            pp3.metric("Sisa plafon", rp_ringkas(float(pd.to_numeric(semua_["sisa_plafon"], errors="coerce").sum())),
                                        help="Jumlah sisa plafon semua customer berplafon (plafon dikurangi piutangnya). "
                                             "Piutang customer tanpa plafon tidak ikut dikurangkan.")
                             pp4.metric("Customer berpiutang", len(tp_))
-                            pp5.metric("Berplafon tanpa piutang", len(tn_))
+                            pp5.metric("Berplafon, tanpa piutang", len(tn_))
 
                             def _warna_pp(r_):
                                 w_ = {"Melebihi plafon": "background-color:#fde2e1", "Hampir habis (< 10%)": "background-color:#fff4d6",
