@@ -4930,58 +4930,47 @@ if tab_beranda is not None:
                         for x_ in bl_]
                 return dt_, bl_, lab_, f"{a_.strftime('%d/%m/%Y')} – {b_.strftime('%d/%m/%Y')}"
 
-            d_th, bln_per, label_bln, th_pil = pilih_periode("bt", st)
             TINGGI_BAWAH = 330   # tinggi sama untuk dua grafik bawah supaya rata
             warna_tk = ["#E42328", "#8E8A8B"]
 
             def _id(x, d=0):
                 return f"{x:,.{d}f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
-            def legenda_nilai(pv, satuan, d, awal=""):
-                """Legenda Tunai/Kredit berisi total setahun dan persentasenya (mengisi ruang kosong di kanan grafik)."""
+            def ringkasan_tk(pv, satuan, d, awal=""):
+                """Teks di bawah grafik: total periode, lalu tunai dan kredit beserta persentasenya."""
                 tot = float(pv.sum().sum())
-                lab = {k_: f"{k_}: {awal}{_id(float(pv[k_].sum()), d)} {satuan} ({_id(100 * float(pv[k_].sum()) / tot if tot else 0, 0)}%)"
-                       for k_ in ["Tunai", "Kredit"]}
-                return alt.Legend(title=["Total periode", f"{awal}{_id(tot, d)} {satuan}"], titleFontSize=13, titlePadding=8,
-                                  labelFontSize=12, labelLimit=320, symbolSize=180, rowPadding=8,
-                                  labelExpr=f"datum.label == 'Tunai' ? '{lab['Tunai']}' : '{lab['Kredit']}'")
+                bag = [f"{k_} {awal}{_id(float(pv[k_].sum()), d)} {satuan} ({_id(100 * float(pv[k_].sum()) / tot if tot else 0, 0)}%)"
+                       for k_ in ["Tunai", "Kredit"]]
+                return f"**Total periode: {awal}{_id(tot, d)} {satuan}**  \n:red[■] {bag[0]}  ·  :gray[■] {bag[1]}"
 
-            def tabel_bulanan(kolom, bagi):
-                pv = d_th.pivot_table(index="bulan", columns="kategori", values=kolom, aggfunc="sum", fill_value=0.0) / bagi
+            def tabel_bulanan(dt_, bl_, lab_, kolom, bagi):
+                pv = dt_.pivot_table(index="bulan", columns="kategori", values=kolom, aggfunc="sum", fill_value=0.0) / bagi
                 pv = pv.reindex(columns=["Tunai", "Kredit"], fill_value=0.0)
-                pv = pv.reindex(bln_per, fill_value=0.0)
-                pv.index = label_bln
+                pv = pv.reindex(bl_, fill_value=0.0)
+                pv.index = lab_
+                pv.index.name = "bulan"
                 return pv
+
+            def grafik_tk(pv, nama, judul_y, fmt_y, fmt_tip):
+                lg_ = pv.reset_index().melt("bulan", var_name="jenis", value_name=nama)
+                return alt.Chart(lg_).mark_bar().encode(
+                    x=alt.X("bulan:N", sort=list(pv.index), title=None, axis=alt.Axis(labelAngle=-90)),
+                    y=alt.Y(f"{nama}:Q", title=judul_y, axis=alt.Axis(format=fmt_y)),
+                    color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk), title=None),
+                    tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("jenis:N", title="Jenis"),
+                             alt.Tooltip(f"{nama}:Q", title=judul_y, format=fmt_tip)]).properties(height=TINGGI_BAWAH)
 
             g1_, g2_ = st.columns(2)
             with g1_:
-                st.markdown(f"**Volume tunai vs kredit per bulan (ton)**  \n:gray[{th_pil}]")
-                _vm = tabel_bulanan("kg", 1000.0)
-                _vm.index.name = "bulan"
-                _vl = _vm.reset_index().melt("bulan", var_name="jenis", value_name="ton")
-                st.altair_chart(
-                    alt.Chart(_vl).mark_bar().encode(
-                        x=alt.X("bulan:N", sort=list(_vm.index), title=None, axis=alt.Axis(labelAngle=-90)),
-                        y=alt.Y("ton:Q", title="Ton", axis=alt.Axis(format=",.0f")),
-                        color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk),
-                                        legend=legenda_nilai(_vm, "ton", 0)),
-                        tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("jenis:N", title="Jenis"),
-                                 alt.Tooltip("ton:Q", title="Ton", format=",.1f")]),
-                    use_container_width=True)
+                st.markdown("**Volume tunai vs kredit per bulan (ton)**")
+                _vm = tabel_bulanan(*pilih_periode("bt_vtk", st)[:3], "kg", 1000.0)
+                st.altair_chart(grafik_tk(_vm, "ton", "Ton", ",.0f", ",.1f"), use_container_width=True)
+                st.markdown(ringkasan_tk(_vm, "ton", 0))
             with g2_:
-                st.markdown(f"**Penjualan tunai vs kredit per bulan (Rp miliar)**  \n:gray[{th_pil}]")
-                _pm = tabel_bulanan("nilai", 1e9)
-                _pm.index.name = "bulan"
-                _pl = _pm.reset_index().melt("bulan", var_name="jenis", value_name="miliar")
-                st.altair_chart(
-                    alt.Chart(_pl).mark_bar().encode(
-                        x=alt.X("bulan:N", sort=list(_pm.index), title=None, axis=alt.Axis(labelAngle=-90)),
-                        y=alt.Y("miliar:Q", title="Rp miliar", axis=alt.Axis(format=",.1f")),
-                        color=alt.Color("jenis:N", scale=alt.Scale(domain=["Tunai", "Kredit"], range=warna_tk),
-                                        legend=legenda_nilai(_pm, "miliar", 2, "Rp ")),
-                        tooltip=[alt.Tooltip("bulan:N", title="Bulan"), alt.Tooltip("jenis:N", title="Jenis"),
-                                 alt.Tooltip("miliar:Q", title="Rp miliar", format=",.2f")]),
-                    use_container_width=True)
+                st.markdown("**Penjualan tunai vs kredit per bulan (Rp miliar)**")
+                _pm = tabel_bulanan(*pilih_periode("bt_ptk", st)[:3], "nilai", 1e9)
+                st.altair_chart(grafik_tk(_pm, "miliar", "Rp miliar", ",.1f", ",.2f"), use_container_width=True)
+                st.markdown(ringkasan_tk(_pm, "miliar", 2, "Rp "))
             st.caption("Tunai = dibayar paling lama 1 hari setelah kwitansi; kredit = selain itu. Rincian per customer ada di menu Penjualan & Pengiriman, tampilan Penjualan tunai & kredit.")
             h1_, h2_ = st.columns(2)
             with h1_:
