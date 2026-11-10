@@ -3491,6 +3491,31 @@ if tab_sj is not None:
                                        f"{dasar_pi.lower()}. Plafon dari limit kredit sistem (dbm001"
                                        + (f", bulan {bln_limit[4:]}-{bln_limit[:4]}" if bln_limit else "") + "); bila kosong, dari plafon di data pelanggan CRM. "
                                        "Sisa plafon negatif = melebihi plafon (merah); kuning = sisa kurang dari 10% plafon.")
+                        # di bawahnya: customer yang punya plafon tetapi tidak punya piutang (plafon masih utuh)
+                        nama_k_ = {}
+                        for n_ in df["nama_customer"]:
+                            nama_k_.setdefault(kunci_nama(n_), n_)
+                        sudah_ = {kunci_nama(c_) for c_ in rk_}
+                        tanpa_ = []
+                        for k_ in set(limit_k.index if hasattr(limit_k, "index") else limit_k) | set(plf_crm.index):
+                            if not k_ or k_ in sudah_:
+                                continue
+                            plf_ = float(limit_k.get(k_, 0) or 0) or float(plf_crm.get(k_, 0) or 0)
+                            nm_ = nama_k_.get(k_, k_)
+                            if plf_ <= 0 or (pengguna["peran"] != "admin" and k_ not in kunci_boleh) or not lolos(nm_):
+                                continue
+                            tanpa_.append({"customer": nm_, "plafon": plf_, "sisa_plafon": plf_})
+                        st.markdown(f"**Customer dengan plafon, tanpa piutang ({len(tanpa_)})**")
+                        if tanpa_:
+                            tt_ = pd.DataFrame(tanpa_).sort_values("plafon", ascending=False)
+                            tt_.insert(0, "no", range(1, len(tt_) + 1))
+                            st.dataframe(tt_, hide_index=True, width="stretch",
+                                         column_config={"no": st.column_config.NumberColumn("No", width="small"), "customer": "Customer",
+                                                        "plafon": st.column_config.NumberColumn("Plafon", format="localized"),
+                                                        "sisa_plafon": st.column_config.NumberColumn("Sisa plafon", format="localized")})
+                            st.caption(f"Total plafon belum terpakai: {rp(tt_['plafon'].sum())}")
+                        else:
+                            st.caption("Tidak ada.")
                     elif mode_pi == "Rekap":
                         ringkas_u = [g_ for g_ in ringkas_umur_piutang(piu, dasar_pi) if tampil_lunas or g_["total"] > 1000]
                         if not ringkas_u:
