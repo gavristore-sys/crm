@@ -3388,7 +3388,7 @@ if tab_sj is not None:
                     n1, n2, n3, n4 = st.columns([2, 2, 3, 3])
                     sd = n1.date_input("Sampai tanggal", value=hari_ini(), key="pi_sd")
                     limit_k, bln_limit = limit_pada(muat_pen("LimitCus").to_dict("records"), sd)
-                    mode_pi = n2.radio("Tampilan piutang", ["Rekap", "Detail"], horizontal=True, key="pi_mode")
+                    mode_pi = n2.radio("Tampilan piutang", ["Rekap", "Detail", "Plafon & piutang"], horizontal=True, key="pi_mode")
                     dasar_pi = n3.radio("Umur piutang dihitung dari", ["Tanggal kwitansi", "Tanggal tanda terima"], horizontal=True, key="pi_dasar",
                                         help="Tanggal kwitansi = sama seperti laporan Analisa Posisi Piutang di sistem internal.")
                     tampil_lunas = True   # baris yang sudah lunas sebelum bulan ini sudah disaring di bangun_piutang; sisanya (ada saldo awal atau kwitansi dibuka bulan ini) selalu tampil
@@ -3430,7 +3430,68 @@ if tab_sj is not None:
                     bk_cols = ([BELUM_TTK_UMUR] if dasar_pi == "Tanggal tanda terima" else []) + BUCKET_UMUR
                     nm_ang = ["Saldo awal", "Kwitansi dibuka", "Pembayaran", "Adm biaya", "Total bayar", "Saldo akhir"]
                     tampil_pi = piu if tampil_lunas else bel
-                    if mode_pi == "Rekap":
+                    if mode_pi == "Plafon & piutang":
+                        # customer yang masih punya piutang: plafon, piutang, umur terlama, sisa plafon
+                        detail, ringkas_u = [], []
+                        plf_crm = df.assign(k_=df["nama_customer"].map(kunci_nama),
+                                            p_=pd.to_numeric(df["plafon"], errors="coerce")).groupby("k_")["p_"].max()
+                        kol_umur = "umur_kwt" if dasar_pi == "Tanggal kwitansi" else "umur"
+                        rk_ = {}
+                        for p_ in bel:
+                            if p_["sisa"] <= 1000:
+                                continue
+                            g_ = rk_.setdefault(p_["customer"], {"piutang": 0.0, "kwitansi": 0, "terlama": None, "kwt_terlama": ""})
+                            g_["piutang"] += p_["sisa"]
+                            g_["kwitansi"] += 1
+                            u_ = p_.get(kol_umur)
+                            if u_ is not None and (g_["terlama"] is None or u_ > g_["terlama"]):
+                                g_["terlama"], g_["kwt_terlama"] = u_, p_["no_kwt"]
+                        if not rk_:
+                            st.success("Tidak ada customer yang masih punya piutang untuk filter ini.")
+                        else:
+                            br_ = []
+                            for c_, g_ in rk_.items():
+                                k_ = kunci_nama(c_)
+                                plf_ = float(limit_k.get(k_, 0) or 0) or float(plf_crm.get(k_, 0) or 0)
+                                sisa_ = plf_ - g_["piutang"] if plf_ > 0 else None
+                                status_ = ("Tanpa plafon" if plf_ <= 0 else "Melebihi plafon" if sisa_ < 0
+                                           else "Hampir habis (< 10%)" if sisa_ < 0.1 * plf_ else "Aman")
+                                br_.append({"customer": c_, "plafon": plf_, "piutang": g_["piutang"], "sisa_plafon": sisa_,
+                                            "pakai": (100 * g_["piutang"] / plf_) if plf_ > 0 else None,
+                                            "terlama": int(g_["terlama"]) if g_["terlama"] is not None else None,
+                                            "kwt_terlama": g_["kwt_terlama"], "kwitansi": g_["kwitansi"], "status": status_})
+                            tp_ = pd.DataFrame(br_)
+                            ur_pp = st.radio("Urutkan", ["Sisa plafon terkecil", "Piutang terbesar", "Umur terlama", "Nama customer"],
+                                             horizontal=True, key="pi_pp_urut")
+                            tp_ = {"Sisa plafon terkecil": lambda d_: d_.sort_values("sisa_plafon", na_position="last"),
+                                   "Piutang terbesar": lambda d_: d_.sort_values("piutang", ascending=False),
+                                   "Umur terlama": lambda d_: d_.sort_values("terlama", ascending=False, na_position="last"),
+                                   "Nama customer": lambda d_: d_.sort_values("customer", key=lambda x_: x_.str.upper())}[ur_pp](tp_)
+                            lebih_ = tp_[tp_["status"] == "Melebihi plafon"]
+                            pp1, pp2, pp3, pp4 = st.columns(4)
+                            pp1.metric("Customer berpiutang", len(tp_))
+                            pp2.metric("Total piutang", rp(tp_["piutang"].sum()))
+                            pp3.metric("Melebihi plafon", len(lebih_), help="Piutang lebih besar dari plafon.")
+                            pp4.metric("Total kelebihan", rp(-lebih_["sisa_plafon"].sum()) if len(lebih_) else rp(0))
+
+                            def _warna_pp(r_):
+                                w_ = {"Melebihi plafon": "background-color:#fde2e1", "Hampir habis (< 10%)": "background-color:#fff4d6"}.get(r_["status"], "")
+                                return [w_] * len(r_)
+                            tp_.insert(0, "no", range(1, len(tp_) + 1))
+                            rp_cfg = lambda judul: st.column_config.NumberColumn(judul, format="localized")
+                            st.dataframe(tp_.style.apply(_warna_pp, axis=1),
+                                         hide_index=True, width="stretch",
+                                         column_config={"no": st.column_config.NumberColumn("No", width="small"), "customer": "Customer",
+                                                        "plafon": rp_cfg("Plafon"), "piutang": rp_cfg("Piutang"),
+                                                        "sisa_plafon": rp_cfg("Sisa plafon"),
+                                                        "pakai": st.column_config.NumberColumn("Terpakai (%)", format="%.0f%%"),
+                                                        "terlama": st.column_config.NumberColumn("Umur terlama (hari)", format="%d"),
+                                                        "kwt_terlama": "Kwitansi terlama", "kwitansi": "Kwitansi belum lunas", "status": "Status"})
+                            st.caption(f"Piutang = sisa kwitansi belum lunas s.d. {sd.strftime('%d-%m-%Y')}. Umur terlama dihitung dari "
+                                       f"{dasar_pi.lower()}. Plafon dari limit kredit sistem (dbm001"
+                                       + (f", bulan {bln_limit[4:]}-{bln_limit[:4]}" if bln_limit else "") + "); bila kosong, dari plafon di data pelanggan CRM. "
+                                       "Sisa plafon negatif = melebihi plafon (merah); kuning = sisa kurang dari 10% plafon.")
+                    elif mode_pi == "Rekap":
                         ringkas_u = [g_ for g_ in ringkas_umur_piutang(piu, dasar_pi) if tampil_lunas or g_["total"] > 1000]
                         if not ringkas_u:
                             st.success("Tidak ada piutang yang belum lunas untuk filter ini.")
