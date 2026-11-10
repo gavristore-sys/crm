@@ -799,6 +799,7 @@ def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dok
     pesan.append({"role": "user", "content": pertanyaan})
     sistem = [{"type": "text", "text": _petunjuk(dsn), "cache_control": {"type": "ephemeral"}}]
     log = []
+    didesak = False   # sudah diminta menulis jawaban akhir setelah balasan kosong
     for putaran in range(MAKS_PUTARAN + 1):
         pakai_alat = ALAT if putaran < MAKS_PUTARAN else []
         _tandai_cache(pesan)
@@ -808,9 +809,20 @@ def tanya(ai, model, dsn, riwayat, pertanyaan, jalan=jalankan_sql, cari=cari_dok
         r = ai.messages.create(**kw)
         if getattr(r, "stop_reason", "") != "tool_use":
             teks = _teks(r.content)
+            if not teks and not didesak and isinstance(pesan[-1].get("content"), list):
+                # Model kadang berhenti tanpa teks setelah memegang hasil alat: minta jawaban akhir sekali lagi.
+                didesak = True
+                pesan[-1]["content"].append({"type": "text", "text": (
+                    "Tulis jawaban akhir untuk pertanyaan tadi dari hasil alat di atas. Jika datanya tidak cukup, "
+                    "jelaskan data apa yang ada, apa yang belum bisa dijawab, dan alat/menu mana yang bisa dipakai.")})
+                continue
             if putaran >= MAKS_PUTARAN and not teks:
                 teks = "Pertanyaan ini butuh terlalu banyak langkah. Coba persempit (periode, customer, atau tabel tertentu)."
-            return teks or "(Tidak ada jawaban.)", log
+            if not teks:
+                alasan = getattr(r, "stop_reason", "") or "tidak diketahui"
+                teks = (f"Asisten tidak menghasilkan jawaban (alasan berhenti: {alasan}). Coba ulangi dengan pertanyaan yang lebih spesifik, "
+                        "misalnya sebut nopol atau periode tertentu.")
+            return teks, log
         pesan.append({"role": "assistant", "content": r.content})
         hasil_alat = []
         for b in r.content:
