@@ -703,9 +703,10 @@ def _teks_artikel(tautan):
         if not u:
             return None, alasan, ""
     alasan = ""
-    for ke in range(3):   # sebagian situs (mis. Kontan) menolak sesekali: jeda lalu coba lagi
-        if ke:
-            time.sleep(4 * ke)
+    jeda = [0, 5, 12, 25]   # sebagian situs (mis. Kontan) menolak sesekali karena pembatasan laju: tunggu lalu coba lagi
+    for ke, tunggu in enumerate(jeda):
+        if tunggu:
+            time.sleep(tunggu)
         try:
             import requests
             r = requests.get(u, timeout=25, allow_redirects=True,
@@ -716,6 +717,8 @@ def _teks_artikel(tautan):
             continue
         if not r.ok:
             alasan = f"situs menolak server (HTTP {r.status_code})"
+            if r.status_code not in (403, 429, 503) and ke:
+                break   # penolakan tetap (mis. 404): tidak ada gunanya diulang
             continue
         teks = (trafilatura.extract(r.text, include_comments=False, include_tables=False) or "").strip()
         if len(teks) >= 200:
