@@ -609,13 +609,19 @@ _ISI_POPUP = """function isi(t){var e=function(s){var d=document.createElement('
  return h+'<br><a target="_blank" href="https://www.google.com/maps/search/?api=1&query='+t.lat+','+t.lng+'">Buka di Google Maps</a> · <a target="_blank" href="https://www.google.com/maps/dir/?api=1&destination='+t.lat+','+t.lng+'">Rute</a>'}"""
 
 
-def html_peta_gabungan(titik, api_key="", tinggi=560):
-    """Peta semua titik. Dengan API key Google Maps -> peta Google; tanpa key -> Leaflet dengan peta OpenStreetMap."""
+def html_peta_gabungan(titik, api_key="", tinggi=560, pilih=None):
+    """Peta semua titik. Dengan API key Google Maps -> peta Google; tanpa key -> Leaflet dengan peta OpenStreetMap.
+    pilih = indeks titik yang disorot: titiknya menyala (berdenyut), peta fokus ke sana dan keterangannya terbuka."""
     data = _data_js(titik)
+    pilih = pilih if isinstance(pilih, int) and 0 <= pilih < len(titik) else -1
     legenda = "".join(f'<span style="margin-right:12px"><i style="display:inline-block;width:11px;height:11px;border-radius:50%;'
                       f'background:{w};margin-right:4px"></i>{j}</span>' for j, w in WARNA.items())
     kepala = ('<style>html,body{margin:0;font:13px sans-serif}#p{height:%dpx;border-radius:8px}'
-              '#l{padding:4px 2px}</style><div id="l">%s</div><div id="p"></div>' % (tinggi - 24, legenda))
+              '#l{padding:4px 2px}'
+              '.nyala{width:22px;height:22px;border-radius:50%%;background:#ffeb3b;border:3px solid #fff;'
+              'box-shadow:0 0 0 0 rgba(255,193,7,.9);animation:dn 1.4s infinite}'
+              '@keyframes dn{0%%{box-shadow:0 0 0 0 rgba(255,193,7,.9)}70%%{box-shadow:0 0 0 22px rgba(255,193,7,0)}'
+              '100%%{box-shadow:0 0 0 0 rgba(255,193,7,0)}}</style><div id="l">%s</div><div id="p"></div>' % (tinggi - 24, legenda))
     if api_key:
         skrip = f"""<script>{_ISI_POPUP}
 var D={data};
@@ -623,8 +629,12 @@ function init(){{var m=new google.maps.Map(document.getElementById('p'),{{mapTyp
 var b=new google.maps.LatLngBounds(),w=new google.maps.InfoWindow();
 D.forEach(function(t){{var k=new google.maps.Marker({{position:{{lat:t.lat,lng:t.lng}},map:m,title:t.customer+' — '+t.jenis,
 icon:{{path:google.maps.SymbolPath.CIRCLE,scale:9,fillColor:t.warna,fillOpacity:1,strokeColor:'#fff',strokeWeight:2}}}});
-k.addListener('click',function(){{w.setContent(isi(t));w.open(m,k)}});b.extend(k.getPosition())}});
-if(D.length>1)m.fitBounds(b,40);else if(D.length==1){{m.setCenter(b.getCenter());m.setZoom(15)}}}}
+k.addListener('click',function(){{w.setContent(isi(t));w.open(m,k)}});b.extend(k.getPosition());t.k=k}});
+var P={pilih};
+if(P>=0){{var t=D[P];t.k.setIcon({{path:google.maps.SymbolPath.CIRCLE,scale:14,fillColor:'#ffeb3b',fillOpacity:1,strokeColor:t.warna,strokeWeight:4}});
+t.k.setZIndex(9999);t.k.setAnimation(google.maps.Animation.BOUNCE);m.setCenter(t.k.getPosition());m.setZoom(16);
+w.setContent(isi(t));w.open(m,t.k)}}
+else if(D.length>1)m.fitBounds(b,40);else if(D.length==1){{m.setCenter(b.getCenter());m.setZoom(15)}}}}
 </script><script async src="https://maps.googleapis.com/maps/api/js?key={quote(api_key)}&callback=init"></script>"""
     else:
         skrip = f"""<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -634,7 +644,10 @@ var D={data};var m=L.map('p').setView([-7.2,109.5],8);
 L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',{{maxZoom:19,attribution:'&copy; OpenStreetMap'}}).addTo(m);
 var g=[];D.forEach(function(t){{var k=L.circleMarker([t.lat,t.lng],{{radius:9,color:'#fff',weight:2,fillColor:t.warna,fillOpacity:1}}).addTo(m);
 k.bindPopup(isi(t));g.push([t.lat,t.lng])}});
-if(g.length>1)m.fitBounds(g,{{padding:[40,40]}});else if(g.length==1)m.setView(g[0],15);</script>"""
+var P={pilih};
+if(P>=0){{var t=D[P];var n=L.marker([t.lat,t.lng],{{zIndexOffset:1000,icon:L.divIcon({{className:'',html:'<div class="nyala"></div>',iconSize:[28,28],iconAnchor:[14,14],popupAnchor:[0,-12]}})}}).addTo(m);
+n.bindPopup(isi(t));m.setView([t.lat,t.lng],16);n.openPopup()}}
+else if(g.length>1)m.fitBounds(g,{{padding:[40,40]}});else if(g.length==1)m.setView(g[0],15);</script>"""
     return kepala + skrip
 
 
@@ -657,11 +670,21 @@ def tampil_gabungan(st, sh, api_key=""):
     if not tampil:
         st.warning("Tidak ada lokasi yang cocok dengan filter.")
         return
-    st.components.v1.html(html_peta_gabungan(tampil, api_key), height=570)
+    # kunci tabel ikut filter, supaya pilihan baris lama tidak menunjuk titik yang salah setelah filter berubah
+    import hashlib
+    kunci_tbl = "pg_tabel_" + hashlib.md5(f"{sorted(jenis)}|{cari}|{len(tampil)}".encode()).hexdigest()[:10]
+    pilih = None
+    try:
+        baris = st.session_state.get(kunci_tbl, {}).get("selection", {}).get("rows", [])
+        pilih = int(baris[0]) if baris else None
+    except Exception:   # noqa: BLE001
+        pilih = None
+    st.components.v1.html(html_peta_gabungan(tampil, api_key, pilih=pilih), height=570)
     if not api_key:
         st.caption("Peta ini memakai OpenStreetMap. Untuk tampilan Google Maps penuh, isi `google_maps_api_key` di Secrets.")
+    st.caption("Klik satu baris di tabel untuk menyorot titiknya di peta; klik lagi untuk melepas.")
     st.dataframe([{"Customer": t["nama_customer"], "Jenis": t["jenis"], "Nama tempat": t.get("nama", ""),
                    "PIC": t.get("nama_pic", ""), "Alamat": t.get("alamat", ""),
                    "Google Maps": tautan_peta(t["lat"], t["lng"])} for t in tampil],
-                 hide_index=True, width="stretch",
+                 hide_index=True, width="stretch", key=kunci_tbl, on_select="rerun", selection_mode="single-row",
                  column_config={"Google Maps": st.column_config.LinkColumn("Google Maps", display_text="Buka")})
