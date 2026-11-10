@@ -3437,7 +3437,7 @@ if tab_sj is not None:
                     nm_ang = ["Saldo awal", "Kwitansi dibuka", "Pembayaran", "Adm biaya", "Total bayar", "Saldo akhir"]
                     tampil_pi = piu if tampil_lunas else bel
                     if mode_pi == "Plafon & piutang":
-                        # customer yang masih punya piutang: plafon, piutang, umur terlama, sisa plafon
+                        # satu tabel: customer yang masih punya piutang di atas, customer berplafon tanpa piutang di bawahnya
                         detail, ringkas_u = [], []
                         plf_crm = df.assign(k_=df["nama_customer"].map(kunci_nama),
                                             p_=pd.to_numeric(df["plafon"], errors="coerce")).groupby("k_")["p_"].max()
@@ -3452,76 +3452,71 @@ if tab_sj is not None:
                             u_ = p_.get(kol_umur)
                             if u_ is not None and (g_["terlama"] is None or u_ > g_["terlama"]):
                                 g_["terlama"], g_["kwt_terlama"] = u_, p_["no_kwt"]
-                        if not rk_:
-                            st.success("Tidak ada customer yang masih punya piutang untuk filter ini.")
+
+                        def _plafon(k_):
+                            return float(limit_k.get(k_, 0) or 0) or float(plf_crm.get(k_, 0) or 0)
+                        br_ = []
+                        for c_, g_ in rk_.items():
+                            plf_ = _plafon(kunci_nama(c_))
+                            sisa_ = plf_ - g_["piutang"] if plf_ > 0 else None
+                            status_ = ("Tanpa plafon" if plf_ <= 0 else "Melebihi plafon" if sisa_ < 0
+                                       else "Hampir habis (< 10%)" if sisa_ < 0.1 * plf_ else "Aman")
+                            br_.append({"customer": c_, "plafon": plf_, "piutang": g_["piutang"], "sisa_plafon": sisa_,
+                                        "pakai": (100 * g_["piutang"] / plf_) if plf_ > 0 else None,
+                                        "terlama": int(g_["terlama"]) if g_["terlama"] is not None else None,
+                                        "kwt_terlama": g_["kwt_terlama"], "kwitansi": g_["kwitansi"], "status": status_})
+                        nama_k_ = {}
+                        for n_ in df["nama_customer"]:
+                            nama_k_.setdefault(kunci_nama(n_), n_)
+                        sudah_ = {kunci_nama(c_) for c_ in rk_}
+                        tanpa_ = []
+                        for k_ in set(limit_k) | set(plf_crm.index):
+                            if not k_ or k_ in sudah_:
+                                continue
+                            plf_, nm_ = _plafon(k_), nama_k_.get(k_, k_)
+                            if plf_ <= 0 or (pengguna["peran"] != "admin" and k_ not in kunci_boleh) or not lolos(nm_):
+                                continue
+                            tanpa_.append({"customer": nm_, "plafon": plf_, "piutang": 0.0, "sisa_plafon": plf_, "pakai": 0.0,
+                                           "terlama": None, "kwt_terlama": "", "kwitansi": 0, "status": "Tanpa piutang"})
+                        if not br_ and not tanpa_:
+                            st.success("Tidak ada customer berpiutang atau berplafon untuk filter ini.")
                         else:
-                            br_ = []
-                            for c_, g_ in rk_.items():
-                                k_ = kunci_nama(c_)
-                                plf_ = float(limit_k.get(k_, 0) or 0) or float(plf_crm.get(k_, 0) or 0)
-                                sisa_ = plf_ - g_["piutang"] if plf_ > 0 else None
-                                status_ = ("Tanpa plafon" if plf_ <= 0 else "Melebihi plafon" if sisa_ < 0
-                                           else "Hampir habis (< 10%)" if sisa_ < 0.1 * plf_ else "Aman")
-                                br_.append({"customer": c_, "plafon": plf_, "piutang": g_["piutang"], "sisa_plafon": sisa_,
-                                            "pakai": (100 * g_["piutang"] / plf_) if plf_ > 0 else None,
-                                            "terlama": int(g_["terlama"]) if g_["terlama"] is not None else None,
-                                            "kwt_terlama": g_["kwt_terlama"], "kwitansi": g_["kwitansi"], "status": status_})
-                            tp_ = pd.DataFrame(br_)
-                            ur_pp = st.radio("Urutkan", ["Sisa plafon terkecil", "Piutang terbesar", "Umur terlama", "Nama customer"],
+                            ur_pp = st.radio("Urutkan customer berpiutang", ["Sisa plafon terkecil", "Piutang terbesar", "Umur terlama", "Nama customer"],
                                              horizontal=True, key="pi_pp_urut")
-                            tp_ = {"Sisa plafon terkecil": lambda d_: d_.sort_values("sisa_plafon", na_position="last"),
-                                   "Piutang terbesar": lambda d_: d_.sort_values("piutang", ascending=False),
-                                   "Umur terlama": lambda d_: d_.sort_values("terlama", ascending=False, na_position="last"),
-                                   "Nama customer": lambda d_: d_.sort_values("customer", key=lambda x_: x_.str.upper())}[ur_pp](tp_)
-                            lebih_ = tp_[tp_["status"] == "Melebihi plafon"]
-                            pp1, pp2, pp3, pp4 = st.columns(4)
+                            tp_ = pd.DataFrame(br_, columns=list(tanpa_[0]) if tanpa_ else None)
+                            if len(tp_):
+                                tp_ = {"Sisa plafon terkecil": lambda d_: d_.sort_values("sisa_plafon", na_position="last"),
+                                       "Piutang terbesar": lambda d_: d_.sort_values("piutang", ascending=False),
+                                       "Umur terlama": lambda d_: d_.sort_values("terlama", ascending=False, na_position="last"),
+                                       "Nama customer": lambda d_: d_.sort_values("customer", key=lambda x_: x_.str.upper())}[ur_pp](tp_)
+                            tn_ = pd.DataFrame(tanpa_).sort_values("plafon", ascending=False) if tanpa_ else pd.DataFrame(columns=tp_.columns)
+                            lebih_ = tp_[tp_["status"] == "Melebihi plafon"] if len(tp_) else tp_
+                            pp1, pp2, pp3, pp4, pp5 = st.columns(5)
                             pp1.metric("Customer berpiutang", len(tp_))
-                            pp2.metric("Total piutang", rp(tp_["piutang"].sum()))
+                            pp2.metric("Total piutang", rp(tp_["piutang"].sum() if len(tp_) else 0))
                             pp3.metric("Melebihi plafon", len(lebih_), help="Piutang lebih besar dari plafon.")
                             pp4.metric("Total kelebihan", rp(-lebih_["sisa_plafon"].sum()) if len(lebih_) else rp(0))
+                            pp5.metric("Berplafon tanpa piutang", len(tn_))
+                            semua_ = pd.concat([tp_, tn_], ignore_index=True)
 
                             def _warna_pp(r_):
-                                w_ = {"Melebihi plafon": "background-color:#fde2e1", "Hampir habis (< 10%)": "background-color:#fff4d6"}.get(r_["status"], "")
+                                w_ = {"Melebihi plafon": "background-color:#fde2e1", "Hampir habis (< 10%)": "background-color:#fff4d6",
+                                      "Tanpa piutang": "color:#6b7280"}.get(r_["status"], "")
                                 return [w_] * len(r_)
-                            tp_.insert(0, "no", range(1, len(tp_) + 1))
+                            semua_.insert(0, "no", range(1, len(semua_) + 1))
                             rp_cfg = lambda judul: st.column_config.NumberColumn(judul, format="localized")
-                            st.dataframe(tp_.style.apply(_warna_pp, axis=1),
-                                         hide_index=True, width="stretch",
+                            st.dataframe(semua_.style.apply(_warna_pp, axis=1), hide_index=True, width="stretch",
                                          column_config={"no": st.column_config.NumberColumn("No", width="small"), "customer": "Customer",
                                                         "plafon": rp_cfg("Plafon"), "piutang": rp_cfg("Piutang"),
                                                         "sisa_plafon": rp_cfg("Sisa plafon"),
                                                         "pakai": st.column_config.NumberColumn("Terpakai (%)", format="%.0f%%"),
                                                         "terlama": st.column_config.NumberColumn("Umur terlama (hari)", format="%d"),
                                                         "kwt_terlama": "Kwitansi terlama", "kwitansi": "Kwitansi belum lunas", "status": "Status"})
-                            st.caption(f"Piutang = sisa kwitansi belum lunas s.d. {sd.strftime('%d-%m-%Y')}. Umur terlama dihitung dari "
-                                       f"{dasar_pi.lower()}. Plafon dari limit kredit sistem (dbm001"
+                            st.caption(f"Urutan: {len(tp_)} customer berpiutang di atas (urut {ur_pp.lower()}), lalu {len(tn_)} customer berplafon "
+                                       f"tanpa piutang (abu-abu, urut plafon terbesar). Piutang = sisa kwitansi belum lunas s.d. {sd.strftime('%d-%m-%Y')}; "
+                                       f"umur terlama dihitung dari {dasar_pi.lower()}. Plafon dari limit kredit sistem (dbm001"
                                        + (f", bulan {bln_limit[4:]}-{bln_limit[:4]}" if bln_limit else "") + "); bila kosong, dari plafon di data pelanggan CRM. "
-                                       "Sisa plafon negatif = melebihi plafon (merah); kuning = sisa kurang dari 10% plafon.")
-                        # di bawahnya: customer yang punya plafon tetapi tidak punya piutang (plafon masih utuh)
-                        nama_k_ = {}
-                        for n_ in df["nama_customer"]:
-                            nama_k_.setdefault(kunci_nama(n_), n_)
-                        sudah_ = {kunci_nama(c_) for c_ in rk_}
-                        tanpa_ = []
-                        for k_ in set(limit_k.index if hasattr(limit_k, "index") else limit_k) | set(plf_crm.index):
-                            if not k_ or k_ in sudah_:
-                                continue
-                            plf_ = float(limit_k.get(k_, 0) or 0) or float(plf_crm.get(k_, 0) or 0)
-                            nm_ = nama_k_.get(k_, k_)
-                            if plf_ <= 0 or (pengguna["peran"] != "admin" and k_ not in kunci_boleh) or not lolos(nm_):
-                                continue
-                            tanpa_.append({"customer": nm_, "plafon": plf_, "sisa_plafon": plf_})
-                        st.markdown(f"**Customer dengan plafon, tanpa piutang ({len(tanpa_)})**")
-                        if tanpa_:
-                            tt_ = pd.DataFrame(tanpa_).sort_values("plafon", ascending=False)
-                            tt_.insert(0, "no", range(1, len(tt_) + 1))
-                            st.dataframe(tt_, hide_index=True, width="stretch",
-                                         column_config={"no": st.column_config.NumberColumn("No", width="small"), "customer": "Customer",
-                                                        "plafon": st.column_config.NumberColumn("Plafon", format="localized"),
-                                                        "sisa_plafon": st.column_config.NumberColumn("Sisa plafon", format="localized")})
-                            st.caption(f"Total plafon belum terpakai: {rp(tt_['plafon'].sum())}")
-                        else:
-                            st.caption("Tidak ada.")
+                                       "Merah = melebihi plafon; kuning = sisa kurang dari 10% plafon.")
                     elif mode_pi == "Rekap":
                         ringkas_u = [g_ for g_ in ringkas_umur_piutang(piu, dasar_pi) if tampil_lunas or g_["total"] > 1000]
                         if not ringkas_u:
