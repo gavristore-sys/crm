@@ -2057,6 +2057,8 @@ IKON_MENU = {"Konten": ":material/campaign:", "Wawasan": ":material/insights:", 
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
              "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Pengguna": ":material/admin_panel_settings:"}
 MENU_PP = "Penjualan & Pengiriman"
+# nama tampilan menu; kunci asli tetap dipakai untuk hak akses yang sudah tersimpan
+LABEL_MENU = {"Piutang": "Piutang & Pemakaian Plafon"}
 SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Cek bukti bayar": ":material/receipt_long:",
           "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
           "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
@@ -2123,7 +2125,7 @@ with menu_slot:
     with st.container(key="menu_nav"):
         for i_, item_ in enumerate(item_menu):
             sub_ = item_.startswith(_AWAL_SUB)
-            st.button(item_[len(_AWAL_SUB):] if sub_ else item_, key=f"menu{'sub' if sub_ else ''}_{i_}", icon=ikon_menu[i_],
+            st.button(item_[len(_AWAL_SUB):] if sub_ else LABEL_MENU.get(item_, item_), key=f"menu{'sub' if sub_ else ''}_{i_}", icon=ikon_menu[i_],
                       type="primary" if i_ == idx_aktif else "secondary", width="stretch", on_click=_klik_menu, args=(item_,))
     st.divider()
 # terjemahkan pilihan sidebar menjadi menu + submenu; susun ulang sidebar bila submenu perlu dibuka/ditutup
@@ -2134,7 +2136,7 @@ else:
 if (MENU_PP in nama_tab and st.session_state["nav_menu"] == MENU_PP) != buka_sub:
     st.rerun()
 pilih_menu = st.session_state["nav_menu"]
-st.title("CRM Pelanggan" if pilih_menu == "Beranda" else pilih_menu)   # Beranda: nama aplikasi; menu lain: nama menunya
+st.title("CRM Pelanggan" if pilih_menu == "Beranda" else LABEL_MENU.get(pilih_menu, pilih_menu))   # Beranda: nama aplikasi; menu lain: nama menunya
 if "pesan" in st.session_state:
     st.success(st.session_state.pop("pesan"))
 # hanya menu yang dipilih yang dijalankan (yang lain bernilai None dan blok kodenya dilewati)
@@ -3385,10 +3387,13 @@ if tab_sj is not None:
                     jt_num = pd.to_numeric(df["jt_tempo"], errors="coerce")
                     jt_kcus = {str(i_): int(j_) for i_, j_ in zip(df["id"], jt_num) if pd.notna(j_) and j_ > 0}
                     limit_k = df.assign(k_=df["nama_customer"].map(kunci_nama), p_=pd.to_numeric(df["plafon"], errors="coerce")).groupby("k_")["p_"].max()
+                    bag_pi = st.radio("Bagian", ["Piutang", "Pemakaian plafon"], horizontal=True, key="pi_bagian",
+                                      label_visibility="collapsed")
                     n1, n2, n3, n4 = st.columns([2, 2, 3, 3])
                     sd = n1.date_input("Sampai tanggal", value=hari_ini(), key="pi_sd")
                     limit_k, bln_limit = limit_pada(muat_pen("LimitCus").to_dict("records"), sd)
-                    mode_pi = n2.radio("Tampilan piutang", ["Rekap", "Detail", "Plafon & piutang"], horizontal=True, key="pi_mode")
+                    mode_pi = (n2.radio("Tampilan piutang", ["Rekap", "Detail"], horizontal=True, key="pi_mode")
+                               if bag_pi == "Piutang" else "Plafon & piutang")
                     dasar_pi = n3.radio("Umur piutang dihitung dari", ["Tanggal kwitansi", "Tanggal tanda terima"], horizontal=True, key="pi_dasar",
                                         help="Tanggal kwitansi = sama seperti laporan Analisa Posisi Piutang di sistem internal.")
                     tampil_lunas = True   # baris yang sudah lunas sebelum bulan ini sudah disaring di bangun_piutang; sisanya (ada saldo awal atau kwitansi dibuka bulan ini) selalu tampil
@@ -3414,19 +3419,20 @@ if tab_sj is not None:
                     um_belum = [u_ for u_ in um_l if u_["status"] != "Penuh"]
                     awal_b = sd.replace(day=1)
                     sw, sdb, stb = (sum(p_[k_] for p_ in piu) for k_ in ("awal", "dibuka", "total_bayar"))
-                    m1_, m2_, m3_, m4_, m5_ = st.columns(5)
-                    m1_.metric("Total penjualan", rp(sdb))
-                    m2_.metric("Total pembayaran", rp(stb))
-                    m3_.metric("Total piutang (saldo akhir)", rp(sum(p_["sisa"] for p_ in bel)))
-                    m4_.metric("Piutang > 90 hari", rp(sum(p_["sisa"] for p_ in bel if p_["umur_kwt"] > 90)))
-                    m5_.metric("Kwitansi belum lunas", len(bel))
-                    st.caption(f"Periode {awal_b.strftime('%d-%m-%Y')} s.d. {sd.strftime('%d-%m-%Y')}: saldo awal {rp(sw)} + kwitansi dibuka {rp(sdb)} "
-                               f"- total bayar {rp(stb)} = saldo akhir {rp(sw + sdb - stb)}. Saldo awal = sisa kwitansi sebelum {awal_b.strftime('%d-%m-%Y')}; "
-                               "kwitansi dibuka = kwitansi bertanggal dalam bulan ini sampai tanggal di atas; pembayaran dihitung dari tanggal bayar. "
-                               "Jatuh tempo = tanggal tanda terima + jt_tempo customer di data pelanggan (tanpa jt_tempo tidak dihitung lewat tempo).")
-                    st.caption("Kelebihan bayar pada sebuah kwitansi (saldo awal negatif) dikurangkan dari kwitansi customer yang sama bernomor berurutan, "
-                               "mis. KKJC2512036/I kelebihan bayar Rp39.710.961 menutup sisa KKJC2512037/I. Kelebihan yang tidak punya pasangan tidak ditampilkan.")
-                    st.caption(f"Piutang menghitung semua kwitansi sejak {TAHUN_PIUTANG} yang masih punya saldo pada tanggal laporan (kwitansi lama yang sudah lunas tidak tampil).")
+                    if bag_pi == "Piutang":
+                        m1_, m2_, m3_, m4_, m5_ = st.columns(5)
+                        m1_.metric("Total penjualan", rp(sdb))
+                        m2_.metric("Total pembayaran", rp(stb))
+                        m3_.metric("Total piutang (saldo akhir)", rp(sum(p_["sisa"] for p_ in bel)))
+                        m4_.metric("Piutang > 90 hari", rp(sum(p_["sisa"] for p_ in bel if p_["umur_kwt"] > 90)))
+                        m5_.metric("Kwitansi belum lunas", len(bel))
+                        st.caption(f"Periode {awal_b.strftime('%d-%m-%Y')} s.d. {sd.strftime('%d-%m-%Y')}: saldo awal {rp(sw)} + kwitansi dibuka {rp(sdb)} "
+                                   f"- total bayar {rp(stb)} = saldo akhir {rp(sw + sdb - stb)}. Saldo awal = sisa kwitansi sebelum {awal_b.strftime('%d-%m-%Y')}; "
+                                   "kwitansi dibuka = kwitansi bertanggal dalam bulan ini sampai tanggal di atas; pembayaran dihitung dari tanggal bayar. "
+                                   "Jatuh tempo = tanggal tanda terima + jt_tempo customer di data pelanggan (tanpa jt_tempo tidak dihitung lewat tempo).")
+                        st.caption("Kelebihan bayar pada sebuah kwitansi (saldo awal negatif) dikurangkan dari kwitansi customer yang sama bernomor berurutan, "
+                                   "mis. KKJC2512036/I kelebihan bayar Rp39.710.961 menutup sisa KKJC2512037/I. Kelebihan yang tidak punya pasangan tidak ditampilkan.")
+                        st.caption(f"Piutang menghitung semua kwitansi sejak {TAHUN_PIUTANG} yang masih punya saldo pada tanggal laporan (kwitansi lama yang sudah lunas tidak tampil).")
                     bk_cols = ([BELUM_TTK_UMUR] if dasar_pi == "Tanggal tanda terima" else []) + BUCKET_UMUR
                     nm_ang = ["Saldo awal", "Kwitansi dibuka", "Pembayaran", "Adm biaya", "Total bayar", "Saldo akhir"]
                     tampil_pi = piu if tampil_lunas else bel
@@ -3581,7 +3587,7 @@ if tab_sj is not None:
                                                     for c_ in ["Nilai", "Terbayar", *nm_ang, *bk_cols]})
                         st.download_button("Unduh CSV " + ("detail" if mode_pi == "Detail" else "rincian"), td.to_csv(index=False).encode("utf-8-sig"),
                                            "piutang.csv", "text/csv")
-                    if piu:
+                    if piu and bag_pi == "Piutang":
                         import piutang_pdf
                         _sd_txt, _kini = sd.strftime("%d-%m-%Y"), __import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Jakarta")).strftime("%d-%m-%Y %H:%M:%S")
                         _kb = "bucket" if dasar_pi == "Tanggal kwitansi" else "bucket_ttk"
