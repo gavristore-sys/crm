@@ -146,7 +146,8 @@ def hitung(biaya, kend, sj, bulan=None, rute=None, pp=False):
     tot["Rp/rit"] = bagi(tot["Total biaya"], tot["Ritase"])
     tot["Rp/km"] = bagi(tot["Total biaya"], tot["Jarak (km)"])
     info = {"sj_periode": int(len(s)), "sj_cocok": int(len(s_k)), "sj_km": int((s_k["km"] > 0).sum()), "sj_km_rute": int(s_k["km_rute"].sum()), "sj_kg": int((s_k["kg"] > 0).sum())}
-    return {"mobil": m, "luar": luar, "overhead": overhead, "info": info, "total": tot, "biaya_k": b_k, "sj_k": s_k}
+    return {"mobil": m, "luar": luar, "overhead": overhead, "info": info, "total": tot, "biaya_k": b_k, "sj_k": s_k,
+            "biaya_tanpa": b_tanpa}
 
 
 def _rp(v):
@@ -225,6 +226,25 @@ def panel_laporan(sh, sj_df, unit="", admin=False):
             g = tanpa.groupby("cus").agg(Ritase=("no_do", "count"), Mobil=("no_pol_asli", lambda x: ", ".join(sorted(set(x))))).reset_index()
             g = g.rename(columns={"cus": "Customer (di surat jalan)"}).sort_values("Ritase", ascending=False)
             st.dataframe(g, use_container_width=True, hide_index=True)
+    bt = h.get("biaya_tanpa")
+    if bt is not None and len(bt):
+        with st.expander(f"Rincian overhead tanpa nopol: Rp {_rp(h['overhead'])} ({len(bt)} transaksi)"):
+            st.caption("Biaya kas kecil yang tidak tercatat atas nomor polisi mana pun, misalnya retribusi pelabuhan dan bongkar kapal. "
+                       "Jumlah ini dibagi ke tiap mobil menurut ritasenya dan muncul di kolom 'Overhead terbagi'. Kategori Umum "
+                       "(biaya kantor) tidak termasuk di sini.")
+            kg_ = bt.groupby("kategori")["jumlah"].agg(["sum", "count"]).reset_index()
+            kg_.columns = ["Kategori", "Jumlah (Rp)", "Transaksi"]
+            kg_["Porsi (%)"] = kg_["Jumlah (Rp)"] / h["overhead"] * 100 if h["overhead"] else 0
+            st.dataframe(kg_.sort_values("Jumlah (Rp)", ascending=False).style.format(
+                {"Jumlah (Rp)": _rp, "Porsi (%)": "{:.1f}%".format}), use_container_width=True, hide_index=True)
+            kol_d = [c for c in ("tgl", "bukti", "akun", "keterangan", "kategori", "jumlah") if c in bt.columns]
+            d_ = bt[kol_d].rename(columns={"tgl": "Tanggal", "bukti": "Bukti", "akun": "Akun", "keterangan": "Keterangan",
+                                           "kategori": "Kategori", "jumlah": "Jumlah (Rp)"})
+            st.markdown("**Daftar transaksi**")
+            st.dataframe(d_.sort_values("Jumlah (Rp)", ascending=False).style.format({"Jumlah (Rp)": _rp}),
+                         use_container_width=True, hide_index=True)
+            st.download_button("Unduh rincian (CSV)", d_.to_csv(index=False).encode("utf-8-sig"),
+                               file_name=f"overhead-tanpa-nopol-{'-'.join(bln) if bln else 'semua'}.csv", mime="text/csv")
     luar = h["luar"]
     if len(luar):
         st.markdown("**Di luar data kendaraan** (tidak ikut hitungan per mobil)")
