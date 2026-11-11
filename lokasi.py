@@ -510,8 +510,8 @@ def tampil(st, sh, nama_customer, kunci_c, nama_pic_opsi, pengguna, boleh_ubah=T
         if len(titik) > 1:
             b3.link_button("Semua titik (rute)", tautan_semua([(x["lat"], x["lng"]) for x in titik]),
                            width="stretch", help="Membuka semua lokasi customer ini di Google Maps (maksimal 10 titik).")
-        st.dataframe([{"Jenis": x["jenis"], "Nama tempat": x["nama"], "PIC": x["nama_pic"], "Alamat": x["alamat"],
-                       "Koordinat": f"{x['lat']:.6f}, {x['lng']:.6f}"} for x in titik],
+        st.dataframe([{"No": i + 1, "Jenis": x["jenis"], "Nama tempat": x["nama"], "PIC": x["nama_pic"], "Alamat": x["alamat"],
+                       "Koordinat": f"{x['lat']:.6f}, {x['lng']:.6f}"} for i, x in enumerate(titik)],
                      hide_index=True, width="stretch")
     if not boleh_ubah:
         return
@@ -693,8 +693,8 @@ def tampil_gabungan(st, sh, api_key=""):
     st.text_input("🔍 Cari customer, nama tempat, PIC, atau alamat", key="pg_cari",
                   placeholder="mis. panca, AMP cilacap, pak agus", help="Peta dan tabel ikut tersaring. Beberapa kata boleh, urutan bebas.")
     st.caption("Klik satu baris di tabel untuk menyorot titiknya di peta; klik lagi untuk melepas.")
-    st.dataframe([{"Customer": t["nama_customer"], "Jenis": t["jenis"], "Nama tempat": t.get("nama", ""),
+    st.dataframe([{"No": i + 1, "Customer": t["nama_customer"], "Jenis": t["jenis"], "Nama tempat": t.get("nama", ""),
                    "PIC": t.get("nama_pic", ""), "Alamat": t.get("alamat", ""),
-                   "Google Maps": tautan_peta(t["lat"], t["lng"])} for t in tampil],
+                   "Google Maps": tautan_peta(t["lat"], t["lng"])} for i, t in enumerate(tampil)],
                  hide_index=True, width="stretch", key=kunci_tbl, on_select="rerun", selection_mode="single-row",
                  column_config={"Google Maps": st.column_config.LinkColumn("Google Maps", display_text="Buka")})
