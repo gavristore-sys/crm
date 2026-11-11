@@ -1,5 +1,6 @@
 """Pengumpul data eksternal untuk analisa: harga minyak/bunker/bitumen, kurs, berita, indikator makro.
 
+Termasuk postingan akun Instagram publik (lewat Business Discovery API; butuh IG_TOKEN & IG_USER_ID).
 Dijalankan harian oleh GitHub Actions (atau tombol admin di aplikasi). Data ditulis ke schema `pasar` di database yang sama:
   pasar.harga   (tanggal, seri, nilai, satuan, sumber)   kunci: (tanggal, seri)   -> tiap hari ditimpa/ditambah
   pasar.berita  (tgl, judul, sumber, tautan, topik)       kunci: tautan
@@ -413,6 +414,45 @@ def sumber_berita(contoh=None, per_kueri=8):
     return list(unik.values())
 
 
+# ---------------------------------------------------------------- Instagram (akun publik, Business Discovery)
+def sumber_instagram(per_akun=12):
+    """Postingan terbaru akun Instagram publik yang didaftarkan admin lewat menu Wawasan > Sumber data
+    (pasar.sumber_tambahan, jenis='instagram'). Pakai Graph API Business Discovery: butuh IG_TOKEN (token akses panjang)
+    dan IG_USER_ID (akun Instagram Business milik sendiri yang tertaut token itu) di environment. Tanpa keduanya, dilewati."""
+    token = os.environ.get("IG_TOKEN")
+    ig_id = os.environ.get("IG_USER_ID")
+    out = []
+    if not token or not ig_id:
+        return out
+    for topik, username in sumber_tambahan("instagram"):
+        username = (username or "").strip().lstrip("@")
+        if not username:
+            continue
+        try:
+            fields = (f"business_discovery.username({username}){{media.limit({per_akun})"
+                      f"{{caption,timestamp,permalink,media_type,like_count,comments_count}}}}")
+            url = f"https://graph.facebook.com/v21.0/{ig_id}?fields={urllib.parse.quote(fields)}&access_token={token}"
+            data = json.loads(ambil(url, tunggu=25))
+            if "error" in data:
+                raise ValueError(str(data["error"])[:200])
+            media = (((data.get("business_discovery") or {}).get("media") or {}).get("data") or [])
+            for m in media:
+                tautan = m.get("permalink")
+                if not tautan:
+                    continue
+                cap = " ".join((m.get("caption") or "(tanpa keterangan)").split())[:400]
+                suka, kom = m.get("like_count"), m.get("comments_count")
+                judul = cap + (f" ({suka} suka, {kom} komentar)" if suka is not None else "")
+                try:
+                    tgl = datetime.strptime(m["timestamp"], "%Y-%m-%dT%H:%M:%S%z")
+                except Exception:   # noqa: BLE001
+                    tgl = datetime.now(timezone.utc)
+                out.append((tgl, judul, f"Instagram @{username}", tautan, topik or f"Instagram @{username}"))
+        except Exception as e:   # noqa: BLE001
+            print(f" instagram '@{username}': {type(e).__name__}: {e}", file=sys.stderr)
+    return out
+
+
 # ---------------------------------------------------------------- database
 # Bing News RSS: tautan menuju artikel asli + cuplikan isi. Dipakai untuk situs yang memblokir server (Cloudflare),
 # misalnya Arab News dan Bisnis.com, serta pencarian proyek jalan daerah. (kueri, pasar bahasa)
@@ -593,6 +633,7 @@ SUMBER = [
     ("Google News (berita)", sumber_berita, "berita"),
     ("Berita media (RSS langsung)", sumber_media, "berita"),
     ("Bing News (tautan asli + cuplikan)", sumber_bing, "berita"),
+    ("Instagram (akun publik)", sumber_instagram, "berita"),
 ]
 
 

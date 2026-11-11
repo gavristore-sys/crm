@@ -827,7 +827,7 @@ def _tab_sumber(dsn, pengguna):
     if ekstra:
         for x in ekstra:
             c1, c2, c3 = st.columns([6, 1.6, 1])
-            jenis = "Kata kunci berita" if x["jenis"] == "berita" else "RSS"
+            jenis = {"berita": "Kata kunci berita", "rss": "RSS", "instagram": "Instagram"}.get(x["jenis"], x["jenis"])
             c1.caption(f"**{x['topik']}** · {jenis}: {x['kueri']}" + ("" if x["aktif"] else " · (nonaktif)"))
             if c2.button("Nonaktifkan" if x["aktif"] else "Aktifkan", key=f"wa_sx_t_{x['id']}"):
                 _ambil_tulis(dsn, "update pasar.sumber_tambahan set aktif = not aktif where id = %s", (x["id"],))
@@ -872,6 +872,21 @@ def _tab_sumber(dsn, pengguna):
                         _ambil_tulis(dsn, "insert into pasar.sumber_tambahan (jenis, topik, kueri, dibuat_oleh) values ('rss', %s, %s, %s)", (t.strip(), u, oleh))
                         st.success(f"Terbaca {n} berita. Tersimpan, diambil mulai pengambilan harian berikutnya.")
                         st.rerun()
+    with st.expander("➕ Tambah akun Instagram publik untuk dipantau"):
+        st.caption("Postingan terbaru akun ini diambil tiap hari (butuh IG_TOKEN & IG_USER_ID di GitHub Secrets).")
+        with st.form("wa_f_ig", clear_on_submit=True):
+            t = st.text_input("Topik/label (opsional)", key="wa_ig_topik", placeholder="mis. Dinas PU Subang")
+            u = st.text_input("Username Instagram publik", key="wa_ig_user", placeholder="mis. pu_binamarga atau https://instagram.com/pu_binamarga")
+            if st.form_submit_button("Simpan akun"):
+                uname = u.strip()
+                uname = re.sub(r"^https?://(www\.)?instagram\.com/", "", uname, flags=re.I).strip("/@ ").split("/")[0].split("?")[0]
+                if not uname or not re.match(r"^[A-Za-z0-9_.]{1,30}$", uname):
+                    st.error("Username tidak dikenali. Masukkan nama akun saja (tanpa spasi) atau tautan profil Instagram.")
+                else:
+                    _ambil_tulis(dsn, "insert into pasar.sumber_tambahan (jenis, topik, kueri, dibuat_oleh) values ('instagram', %s, %s, %s)",
+                                 (t.strip() or f"Instagram @{uname}", uname, oleh))
+                    st.success(f"Akun @{uname} tersimpan. Diambil mulai pengambilan harian berikutnya.")
+                    st.rerun()
     with st.expander("➕ Input harga manual (seri baru atau tambah nilai)"):
         st.caption("Untuk data yang tidak bisa diambil otomatis (mis. harga dari pesan pemasok, harga pesaing). Satu baris per tanggal dan seri.")
         with st.form("wa_f_manual", clear_on_submit=True):
