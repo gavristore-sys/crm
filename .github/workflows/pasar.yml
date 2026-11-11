@@ -1,7 +1,8 @@
 name: Data pasar & berita
 on:
   schedule:
-    - cron: "17 0 * * *"   # tiap hari 07:17 WIB
+    - cron: "43 23 * * *"   # tiap hari 06:43 WIB
+    - cron: "23 4 * * *"    # cadangan 11:23 WIB (jadwal GitHub sering terlambat atau terlewat)
   workflow_dispatch:
 jobs:
   ambil:
