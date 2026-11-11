@@ -945,10 +945,12 @@ def _tombol_ambil_data():
                         "Token dibuat di GitHub > Settings > Developer settings > Personal access tokens.")
         return
     if st.button("Ambil data pasar dan berita sekarang", icon=":material/refresh:", key="wa_jalan_wf",
-                 help="Menjalankan workflow Data pasar & berita di GitHub. Hasil muncul di sini sekitar 1-2 menit kemudian."):
+                 help="Menjalankan workflow Data pasar & berita di GitHub. Prosesnya mengambil isi lengkap tiap berita satu per satu, "
+                      "jadi bisa makan waktu 5-20 menit tergantung banyaknya berita hari itu."):
         try:
             _jalankan_workflow()
-            st.success("Pengambilan data dimulai. Tunggu sekitar 1-2 menit, lalu muat ulang halaman ini.")
+            st.success("Pengambilan data dimulai. Prosesnya bisa makan waktu 5-20 menit (bukan 1-2 menit) karena isi tiap berita diambil "
+                       "satu per satu. Muat ulang halaman ini setelah itu.")
         except Exception as e:   # noqa: BLE001
             st.error(f"Gagal memulai: {e}. Periksa github_token (izin Actions: Read and write untuk repo crm).")
 
