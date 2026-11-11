@@ -1,0 +1,39 @@
+name: Uji Instagram
+on: workflow_dispatch
+jobs:
+  uji:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Uji token dan Business Discovery
+        run: |
+          python - <<'EOF'
+          import os, urllib.request, urllib.error, urllib.parse
+
+          tok = (os.environ.get("IG_TOKEN") or "").strip()
+          gid = (os.environ.get("IG_USER_ID") or "").strip()
+          print("token terisi:", bool(tok), "| panjang token:", len(tok))
+          print("IG_USER_ID terisi:", bool(gid), "| panjang:", len(gid), "| semua digit:", gid.isdigit())
+
+          def coba(label, path):
+              pisah = "&" if "?" in path else "?"
+              url = f"https://graph.facebook.com/v21.0/{path}{pisah}access_token={tok}"
+              try:
+                  with urllib.request.urlopen(url, timeout=25) as r:
+                      print(f"[{label}] OK:", r.read().decode("utf-8", "replace")[:400])
+              except urllib.error.HTTPError as e:
+                  print(f"[{label}] HTTP {e.code}:", e.read().decode("utf-8", "replace")[:400])
+              except Exception as e:
+                  print(f"[{label}] {type(e).__name__}: {e}")
+
+          coba("token", "me?fields=id,name")
+          coba("akun IG", f"{gid}?fields=id,username")
+          f = urllib.parse.quote("business_discovery.username(pu_binamarga){media.limit(2){caption,permalink,timestamp}}")
+          coba("business discovery", f"{gid}?fields={f}")
+          EOF
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
