@@ -420,8 +420,8 @@ def sumber_instagram(per_akun=12):
     """Postingan terbaru akun Instagram publik yang didaftarkan admin lewat menu Wawasan > Sumber data
     (pasar.sumber_tambahan, jenis='instagram'). Pakai Graph API Business Discovery: butuh IG_TOKEN (token akses panjang)
     dan IG_USER_ID (akun Instagram Business milik sendiri yang tertaut token itu) di environment. Tanpa keduanya, dilewati."""
-    token = os.environ.get("IG_TOKEN")
-    ig_id = os.environ.get("IG_USER_ID")
+    token = (os.environ.get("IG_TOKEN") or "").strip().strip("'\"")
+    ig_id = (os.environ.get("IG_USER_ID") or "").strip().strip("'\"")
     out = []
     if not token or not ig_id:
         return out
@@ -432,7 +432,8 @@ def sumber_instagram(per_akun=12):
         try:
             fields = (f"business_discovery.username({username}){{media.limit({per_akun})"
                       f"{{caption,timestamp,permalink,media_type,like_count,comments_count}}}}")
-            url = f"https://graph.facebook.com/v21.0/{ig_id}?fields={urllib.parse.quote(fields)}&access_token={token}"
+            url = (f"https://graph.facebook.com/v21.0/{urllib.parse.quote(ig_id)}?fields={urllib.parse.quote(fields)}"
+                   f"&access_token={urllib.parse.quote(token)}")
             try:
                 isi = ambil(url, tunggu=25)
             except urllib.error.HTTPError as e:
