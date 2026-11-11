@@ -584,6 +584,21 @@ def _sinkron_terakhir():
         return []
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _log_unggah_terbaru(n=40):
+    """Baris terbaru crm._unggah_log apa adanya (kolom ditentukan komputer pengunggah) untuk diagnosa: (kolom, baris)."""
+    try:
+        from psycopg2 import sql
+        sh_ = buka_sheet()
+        if sh_ is None or not hasattr(sh_, "_tx"):
+            return [], []
+        with sh_._tx() as cur_:
+            cur_.execute(sql.SQL("SELECT * FROM {} ORDER BY waktu DESC LIMIT %s").format(sh_._t("_unggah_log")), (n,))
+            return [d_[0] for d_ in cur_.description], [tuple(str(x_) for x_ in r_) for r_ in cur_.fetchall()]
+    except Exception as e_:   # noqa: BLE001
+        return ["galat"], [(str(e_),)]
+
+
 def info_sinkron():
     """Teks 'terakhir masuk' dari komputer pengunggah DBF + peringatan bila lama tidak ada kabar (jam kerja > 4 jam)."""
     from datetime import datetime, timedelta, timezone
@@ -602,6 +617,15 @@ def info_sinkron():
             st.error(teks_ + ". Sudah lebih dari " + str(int(umur_.total_seconds() // 3600)) + " jam tanpa kabar; cek komputer pengunggah.")
         else:
             biasa_.append(f"{ok_:%d-%m-%Y %H:%M} WIB ({kom_}: {lok_})")
+    if "pengguna" in globals() and (pengguna or {}).get("peran") == "admin":
+        with st.expander("Log unggahan DBF (admin)"):
+            kol_, bar_ = _log_unggah_terbaru()
+            if bar_:
+                import pandas as _pd
+                st.dataframe(_pd.DataFrame(bar_, columns=kol_), use_container_width=True, hide_index=True)
+                st.caption("40 baris terbaru. Cari baris berstatus gagal pada lokasi SURAT JALAN dan baca pesannya.")
+            else:
+                st.caption("Log belum ada.")
     if biasa_:
         st.markdown("<div style='font-size:11px;color:#888;line-height:1.2;margin:-6px 0 -6px 0'>Data DBF terakhir masuk: " + ", ".join(biasa_) + "</div>", unsafe_allow_html=True)
 
