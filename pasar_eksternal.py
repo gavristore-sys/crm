@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -432,9 +433,14 @@ def sumber_instagram(per_akun=12):
             fields = (f"business_discovery.username({username}){{media.limit({per_akun})"
                       f"{{caption,timestamp,permalink,media_type,like_count,comments_count}}}}")
             url = f"https://graph.facebook.com/v21.0/{ig_id}?fields={urllib.parse.quote(fields)}&access_token={token}"
-            data = json.loads(ambil(url, tunggu=25))
+            try:
+                isi = ambil(url, tunggu=25)
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode("utf-8", "replace")[:300]
+                raise ValueError(f"HTTP {e.code}: {detail}") from None
+            data = json.loads(isi)
             if "error" in data:
-                raise ValueError(str(data["error"])[:200])
+                raise ValueError(str(data["error"])[:300])
             media = (((data.get("business_discovery") or {}).get("media") or {}).get("data") or [])
             for m in media:
                 tautan = m.get("permalink")
