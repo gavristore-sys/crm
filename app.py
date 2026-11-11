@@ -135,6 +135,7 @@ _dataframe_asli = st.dataframe
 def _dataframe_rp(data=None, *args, **kw):
     """st.dataframe dengan kolom berformat 'Rp %d' / '%d kg' ditampilkan memakai pemisah titik (Rp 1.234.567), nilainya tetap angka (bisa diurutkan)."""
     FORMAT = {"Rp %d": ("Rp ", ""), "%d kg": ("", " kg")}
+    warna = kw.pop("_warna", None)   # {kolom: warna latar} untuk mewarnai sel kolom tertentu (hanya bersama kolom berformat)
     try:
         cfg = dict(kw.get("column_config") or {})
         kolom = {k: FORMAT[(v.get("type_config") or {}).get("format")] for k, v in cfg.items()
@@ -149,6 +150,9 @@ def _dataframe_rp(data=None, *args, **kw):
                     return ""
                 return f"{v:.0f}" if isinstance(v, float) and float(v).is_integer() else str(v)
             gaya = data.style.format({c: (buat(*kolom[c]) if c in kolom else umum) for c in data.columns})
+            for c_w, w_ in (warna or {}).items():
+                if c_w in data.columns:
+                    gaya = gaya.set_properties(subset=[c_w], **{"background-color": w_, "color": "#1b2027"})
             return _dataframe_asli(gaya, *args, **{**kw, "column_config": baru_cfg})
     except Exception:
         pass
@@ -3727,7 +3731,10 @@ if tab_sj is not None:
                                 fmt_k = "%d kg" if vol_mode else "Rp %d"
                                 cfg_r = {c_: st.column_config.NumberColumn(format=fmt_k) for c_ in tr_.columns if c_ not in ("Customer", "Capaian (%)", "Keterangan")}
                                 cfg_r["Capaian (%)"] = st.column_config.NumberColumn(format="%d%%")
-                                st.dataframe(tr_, hide_index=True, width="stretch", column_config=cfg_r)
+                                _palet_r = ["#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#ffedd5", "#cffafe"]   # satu warna per minggu; Total realisasi: hijau tua lembut
+                                _warna_r = {f"{lab_r[m_]} realisasi": _palet_r[i_ % len(_palet_r)] for i_, m_ in enumerate(mg_r)}
+                                _warna_r["Total realisasi"] = "#bbf7d0"
+                                st.dataframe(tr_, hide_index=True, width="stretch", column_config=cfg_r, _warna=_warna_r)
                                 st.download_button("Unduh CSV", tr_.to_csv(index=False).encode("utf-8-sig"), f"rencana_vs_realisasi_{thn_r}-{bln_r:02d}.csv", "text/csv")
                                 isi_ket = tr_[tr_["Customer"] != "TOTAL"][["Customer", "Total rencana", "Total realisasi", "Capaian (%)", "Keterangan"]].copy()
                                 isi_ket["Status"] = ["Belum tercapai" if rl_ < rc_ - 0.5 else "Melebihi target" if rl_ > rc_ + 0.5 else "Tercapai"
