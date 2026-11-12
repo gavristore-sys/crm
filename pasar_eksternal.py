@@ -632,6 +632,53 @@ CREATE TABLE IF NOT EXISTS {SKEMA}.sumber_tambahan (
 CREATE INDEX IF NOT EXISTS pasar_dokumen_cari ON {SKEMA}.dokumen USING gin (cari);
 """
 
+BULAN_ICP = {"januari": 1, "februari": 2, "maret": 3, "april": 4, "mei": 5, "juni": 6, "juli": 7, "agustus": 8,
+             "september": 9, "oktober": 10, "november": 11, "desember": 12}
+
+
+def _icp_dari_judul(judul, tgl_terbit):
+    """(tanggal_akhir_bulan, nilai) dari judul pengumuman ICP, atau None.
+    Contoh judul: 'ICP Oktober 2026 ... USD117,24 per Barel', 'US$63,62', 'US 112 81 per Barel'."""
+    t = unescape(judul)
+    m = re.search(r"ICP(?:\s+\w+){0,4}?\s+(Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember)(?:\s+(\d{4}))?", t, re.I)
+    v = re.search(r"US[\s$D\-]{0,3}(\d{2,3})[.,\s\-](\d{1,2})\s*per\s*barel", t, re.I)
+    if not m or not v:
+        return None
+    bln = BULAN_ICP[m.group(1).lower()]
+    # tanpa tahun di judul: pengumuman selalu terbit setelah bulannya berakhir
+    thn = int(m.group(2)) if m.group(2) else (tgl_terbit.year - 1 if bln > tgl_terbit.month else tgl_terbit.year)
+    nilai = int(v.group(1)) + int(v.group(2)) / (100 if len(v.group(2)) == 2 else 10)
+    akhir = date(thn + (1 if bln == 12 else 0), 1 if bln == 12 else bln + 1, 1) - timedelta(days=1)
+    return akhir, round(nilai, 2)
+
+
+def sumber_icp(contoh=None):
+    """ICP (Indonesian Crude Price): rata-rata bulanan resmi Kepmen ESDM. Diambil dari judul pengumuman
+    esdm.go.id / migas.esdm.go.id lewat Google News RSS (situs ESDM tidak punya API/RSS)."""
+    url = "https://news.google.com/rss/search?q=" + urllib.parse.quote('ICP "per barel" when:1y') + "&hl=id&gl=ID&ceid=ID:id"
+    isi = contoh if contoh else ambil(url)
+    per_bulan = {}
+    for it in ET.fromstring(isi).iter("item"):
+        judul = unescape((it.findtext("title") or "").strip())
+        sumber = unescape((it.findtext("source") or "").strip())
+        try:
+            tgl_terbit = parsedate_to_datetime(it.findtext("pubDate")).date()
+        except Exception:   # noqa: BLE001
+            tgl_terbit = date.today()
+        resmi = "esdm" in (sumber + (it.findtext("link") or "")).lower()
+        hasil = _icp_dari_judul(judul, tgl_terbit)
+        if hasil:
+            tgl, nilai = hasil
+            lama = per_bulan.get(tgl)
+            if lama is None or (resmi and not lama[2]):   # utamakan judul dari situs ESDM
+                per_bulan[tgl] = (nilai, sumber or "Google News", resmi)
+    out = [(tgl, "ICP (minyak mentah Indonesia)", nilai, "USD/bbl", ("esdm.go.id (Kepmen)" if resmi else f"{sbr} (via Google News)"))
+           for tgl, (nilai, sbr, resmi) in sorted(per_bulan.items())]
+    if not out:
+        raise ValueError("pengumuman ICP tidak ditemukan")
+    return out
+
+
 SUMBER = [
     ("Kurs USD/IDR (ECB/frankfurter)", sumber_kurs, "harga"),
     ("Trading Economics (WTI, gas alam)", sumber_te_komoditas, "harga"),
@@ -640,6 +687,7 @@ SUMBER = [
     ("SHFE (bitumen China)", sumber_shfe, "harga"),
     ("World Bank (makro Indonesia)", sumber_worldbank, "harga"),
     ("MyPertamina (Dexlite resmi)", sumber_mypertamina, "harga"),
+    ("ICP Kemen ESDM (minyak mentah Indonesia)", sumber_icp, "harga"),
     ("Google News (berita)", sumber_berita, "berita"),
     ("Berita media (RSS langsung)", sumber_media, "berita"),
     ("Bing News (tautan asli + cuplikan)", sumber_bing, "berita"),
@@ -661,6 +709,7 @@ KATALOG = {
     "Bitumen SHFE (kontrak utama)": ("Bitumen (aspal) Shanghai Futures Exchange, kontrak dengan open interest terbesar", "CNY/ton", "shfe.cn", "hari kerja", "aspal"),
     "Dexlite Jawa Tengah": ("Harga resmi BBM Dexlite per liter di Jawa Tengah (Pertamina Patra Niaga)", "IDR/liter", "mypertamina.id", "harian (berubah tiap penyesuaian)", "bbm"),
     "Dexlite Jawa Barat": ("Harga resmi BBM Dexlite per liter di Jawa Barat (Pertamina Patra Niaga)", "IDR/liter", "mypertamina.id", "harian (berubah tiap penyesuaian)", "bbm"),
+    "ICP (minyak mentah Indonesia)": ("Rata-rata bulanan harga minyak mentah Indonesia, penetapan resmi Kepmen ESDM (diumumkan sekitar tanggal 10-15 bulan berikutnya)", "USD/bbl", "migas.esdm.go.id", "bulanan", "energi"),
     "Inflasi Indonesia (tahunan)": ("Inflasi harga konsumen Indonesia", "%", "worldbank.org", "tahunan", "makro"),
     "Pertumbuhan PDB Indonesia (tahunan)": ("Pertumbuhan PDB riil Indonesia", "%", "worldbank.org", "tahunan", "makro"),
 }
