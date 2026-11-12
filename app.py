@@ -4115,7 +4115,7 @@ if tab_sj is not None:
                     m2_.metric("Penerimaan", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["terima"].values())) + " kg")
                     m3_.metric("Pengeluaran", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["keluar"].values())) + " kg")
                     m4_.metric("Saldo akhir", fk_(lap_sh["saldo"][n_sh]) + " kg")
-                    st.dataframe(df_sh.style.format({c_: fk_ for c_ in kepala_sh[1:]}), hide_index=True, width="stretch")
+                    st.dataframe(df_sh.style.format({c_: fk_ for c_ in kepala_sh[1:]}, na_rep="-"), hide_index=True, width="stretch")
                     st.download_button("Unduh Excel", skh.ke_excel(lap_sh, pil_sh), f"stok_harian_{pil_sh}.xlsx",
                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                     if st.button("Segarkan data kilang", key="sh_segar"):
