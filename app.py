@@ -2072,12 +2072,12 @@ _MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi", "Keluhan")   # tidak l
 nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
             + (["Wawasan", "Konten", "Asisten", "Pengguna"] if pengguna["peran"] == "admin" else []))
 # Piutang dan Rencana vs realisasi: menu sendiri (hak aksesnya ikut menu Penjualan & Pengiriman); isinya tetap dari blok Penjualan & Pengiriman
-MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi")
+MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi", "Stok harian")
 if "Penjualan & Pengiriman" in nama_tab:
     _ip = nama_tab.index("Penjualan & Pengiriman") + 1
     nama_tab[_ip:_ip] = list(MENU_PISAH)
 # urutan sidebar: bagian atas tetap, sisanya di bawahnya menurut urutan semula
-_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Rekap Hutang", "Piutang", "Rencana vs realisasi",
+_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Rekap Hutang", "Piutang", "Rencana vs realisasi", "Stok harian",
               "Data Biaya", "Asisten", "Konten", "Wawasan", "Pelanggan dan Grup", "Penjualan & Pengiriman", "Pengguna", "Kendaraan & Supir - Kernet"]
 nama_tab = [m for m in _MENU_ATAS if m in nama_tab] + [m for m in nama_tab if m not in _MENU_ATAS]
 if not menu_ok and pengguna["peran"] != "admin":
@@ -2085,12 +2085,12 @@ if not menu_ok and pengguna["peran"] != "admin":
 IKON_MENU = {"Konten": ":material/campaign:", "Wawasan": ":material/insights:", "Asisten": ":material/smart_toy:", "Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
              "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
-             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Pengguna": ":material/admin_panel_settings:"}
+             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Stok harian": ":material/warehouse:", "Pengguna": ":material/admin_panel_settings:"}
 MENU_PP = "Penjualan & Pengiriman"
 # nama tampilan menu; kunci asli tetap dipakai untuk hak akses yang sudah tersimpan
 LABEL_MENU = {"Piutang": "Piutang & Pemakaian Plafon"}
 SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Cek bukti bayar": ":material/receipt_long:",
-          "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:", "Stok harian": ":material/warehouse:",
+          "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
           "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
 CSS_MENU = """<style>
 [data-testid="stSidebarHeader"]{height:2.2rem;min-height:0;padding-top:.4rem;padding-bottom:0}
@@ -3276,7 +3276,7 @@ if tab_sj is not None:
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
             tombol_muat_ulang("sj_muat_ulang")
             tampil = pilih_menu if pilih_menu in MENU_PISAH else st.session_state["nav_sub"]   # dipilih lewat submenu di sidebar
-            if tampil not in ("Piutang", "Rekap Hutang"):
+            if tampil not in ("Piutang", "Rekap Hutang", "Stok harian"):
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("Surat jalan", len(sj_list) - n_batal)
                 m2.metric("Belum dicocokkan", n_belum)
