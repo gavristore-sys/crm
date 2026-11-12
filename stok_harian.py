@@ -219,22 +219,24 @@ def ke_tabel(lap):
             for d, x in v.items():
                 t[d] = t.get(d, 0) + x
         return t
-    rows = [["SALDO AWAL BULAN", lap["saldo_awal"]] + [None] * (len(kepala) - 2), ["PENERIMAAN"] + [None] * (len(kepala) - 1)]
+    awal_h = {d: (lap["saldo_awal"] if d == 1 else lap["saldo"][d - 1]) for d in lap["hari"]}
+    rows = [["SALDO AWAL"] + [awal_h[d] for d in lap["hari"]] + [None, None, lap["saldo_awal"]], ["PENERIMAAN"] + [None] * (len(kepala) - 1)]
     rows += [baris(b, lap["terima"][b]) for b in BARIS_TERIMA]
     tt = total(lap["terima"].values())
     rows.append(baris("JUMLAH PENERIMAAN", tt))
+    rows.append(["TOTAL STOK BARANG"] + [awal_h[d] + tt.get(d, 0) for d in lap["hari"]] + [None, None, None])
     rows.append(["PENGELUARAN"] + [None] * (len(kepala) - 1))
     rows += [baris(b, lap["keluar"][b]) for b in BARIS_KELUAR]
     tk = total(lap["keluar"].values())
     rows.append(baris("JUMLAH PENGELUARAN", tk))
-    rows.append(["SALDO AKHIR (per hari / akhir bulan)"] + [lap["saldo"][d] for d in lap["hari"]] + [None, None, lap["saldo"][n]])
+    rows.append(["SALDO AKHIR"] + [lap["saldo"][d] for d in lap["hari"]] + [None, None, lap["saldo"][n]])
     return kepala, rows
 
 
 def gaya_baris(i, label):
     """(kelompok, tebal) untuk baris ke-i hasil ke_tabel: awal / terima / keluar / saldo."""
-    kel = "awal" if i == 0 else "terima" if i <= 8 else "keluar" if i <= 14 else "saldo"
-    tebal = kel in ("awal", "saldo") or str(label).isupper()
+    kel = "awal" if i in (0, 9) else "terima" if i <= 8 else "keluar" if i <= 15 else "saldo"
+    tebal = kel in ("awal", "saldo") or str(label).startswith(("JUMLAH", "PENERIMAAN", "PENGELUARAN", "TOTAL"))
     return kel, tebal
 
 

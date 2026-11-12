@@ -4122,7 +4122,14 @@ if tab_sj is not None:
                     def warna_sh(r_):
                         kel_, tebal_ = kg_sh[r_.name]
                         return [f"background-color: {skh.WARNA[kel_][0]}" + ("; font-weight: 700" if tebal_ else "")] * len(r_)
-                    st.dataframe(tampil_sh.style.apply(warna_sh, axis=1), hide_index=True, width="stretch")
+                    cfg_sh = {"Uraian": st.column_config.TextColumn("Uraian", width=230, pinned=True)}
+                    for c_ in kepala_sh[1:]:
+                        cfg_sh[c_] = st.column_config.TextColumn(c_, width=78 if c_.isdigit() else 100)
+                    try:
+                        st.dataframe(tampil_sh.style.apply(warna_sh, axis=1), hide_index=True, width="stretch",
+                                     height=36 * (len(tampil_sh) + 1) + 3, column_config=cfg_sh)
+                    except Exception:
+                        st.dataframe(tampil_sh.style.apply(warna_sh, axis=1), hide_index=True, width="stretch", height=36 * (len(tampil_sh) + 1) + 3)
                     st.download_button("Unduh Excel", skh.ke_excel(lap_sh, pil_sh), f"stok_harian_{pil_sh}.xlsx",
                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                     if st.button("Segarkan data kilang", key="sh_segar"):
