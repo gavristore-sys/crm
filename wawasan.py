@@ -69,7 +69,7 @@ def data_harga(dsn, hari):
 @st.cache_data(ttl=300, show_spinner=False)
 def data_berita(dsn, hari):
     return _ambil(dsn, "select tgl, judul, sumber, tautan, topik from pasar.berita "
-                       "where tgl >= now() - make_interval(days => %s) order by tgl desc limit 400", (hari,))
+                       "where tgl >= now() - make_interval(days => %s) order by tgl desc limit 5000", (hari,))
 
 
 @st.cache_data(ttl=120, show_spinner=False)
