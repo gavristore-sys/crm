@@ -3696,8 +3696,10 @@ if tab_sj is not None:
                                 k1, k2, k3, k4 = st.columns(4)
                                 k1.metric("Rencana bulan ini", fm(tot_rc))
                                 k2.metric("Realisasi", fm(tot_rl))
-                                k3.metric("Capaian terhadap rencana bulan", f"{tot_rl / tot_rc:.0%}" if tot_rc else "-")
-                                k4.metric("Capaian terhadap rencana s.d. hari ini", f"{tot_rl / jt_rc:.0%}" if jt_rc else "-")
+                                k3.metric("Capaian bulan", f"{tot_rl / tot_rc:.0%}" if tot_rc else "-",
+                                          help="Realisasi dibanding total rencana satu bulan penuh.")
+                                k4.metric("Capaian s.d. hari ini", f"{tot_rl / jt_rc:.0%}" if jt_rc else "-",
+                                          help="Realisasi dibanding rencana yang jatuh tempo sampai hari ini (minggu yang sudah lewat atau berjalan).")
                                 mg_r = sorted({b_["minggu"] for b_ in baris_r})
                                 lab_r = {m_: next((f"M{m_} ({b_['dari']}-{b_['sampai']})" for b_ in baris_r if b_["minggu"] == m_), f"M{m_}") for m_ in mg_r}
                                 per_c = {}
