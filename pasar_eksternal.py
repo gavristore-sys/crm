@@ -41,9 +41,12 @@ TOPIK_BERITA = {
     "Proyek PU Jawa Barat": ["proyek jalan Jawa Barat Kementerian PU BBPJN", "preservasi jalan nasional Jawa Barat", "tender jalan Jawa Barat pengaspalan",
                              "Bina Marga Jawa Barat proyek jalan", "jalan tol dan jalan nasional Jawa Barat pembangunan"],
     "Pergerakan harga minyak": ["harga minyak hari ini naik turun", "oil prices Brent WTI today", "harga minyak dunia turun", "harga minyak dunia naik",
-                                "harga minyak mentah stok AS EIA", "forecast oil price outlook analis"],
+                                "harga minyak mentah stok AS EIA", "forecast oil price outlook analis",
+                                "permintaan minyak China perlambatan ekonomi", "The Fed suku bunga dolar harga minyak"],
     "Geopolitik & pasokan minyak": ["geopolitik harga minyak dunia", "Timur Tengah konflik pasokan minyak", "Selat Hormuz Laut Merah pengiriman minyak",
-                                    "sanksi minyak Rusia Iran Venezuela", "OPEC+ pemangkasan produksi minyak"],
+                                    "sanksi minyak Rusia Iran Venezuela", "OPEC+ pemangkasan produksi minyak",
+                                    "perundingan AS Iran minyak Hormuz", "Houthi serangan kapal tanker Laut Merah",
+                                    "serangan Ukraina kilang minyak Rusia ekspor", "blokade pelabuhan Iran ekspor minyak"],
 }
 
 
