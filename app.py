@@ -4115,7 +4115,14 @@ if tab_sj is not None:
                     m2_.metric("Penerimaan", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["terima"].values())) + " kg")
                     m3_.metric("Pengeluaran", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["keluar"].values())) + " kg")
                     m4_.metric("Saldo akhir", fk_(lap_sh["saldo"][n_sh]) + " kg")
-                    st.dataframe(df_sh.style.format({c_: fk_ for c_ in kepala_sh[1:]}, na_rep="-"), hide_index=True, width="stretch")
+                    tampil_sh = df_sh.copy()
+                    for c_ in kepala_sh[1:]:
+                        tampil_sh[c_] = [("-" if v_ is None or pd.isna(v_) or v_ == 0 else fk_(v_)) for v_ in df_sh[c_]]
+                    kg_sh = [skh.gaya_baris(i_, u_) for i_, u_ in enumerate(df_sh["Uraian"])]
+                    def warna_sh(r_):
+                        kel_, tebal_ = kg_sh[r_.name]
+                        return [f"background-color: {skh.WARNA[kel_][0]}" + ("; font-weight: 700" if tebal_ else "")] * len(r_)
+                    st.dataframe(tampil_sh.style.apply(warna_sh, axis=1), hide_index=True, width="stretch")
                     st.download_button("Unduh Excel", skh.ke_excel(lap_sh, pil_sh), f"stok_harian_{pil_sh}.xlsx",
                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                     if st.button("Segarkan data kilang", key="sh_segar"):

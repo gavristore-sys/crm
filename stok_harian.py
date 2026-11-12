@@ -231,6 +231,17 @@ def ke_tabel(lap):
     return kepala, rows
 
 
+def gaya_baris(i, label):
+    """(kelompok, tebal) untuk baris ke-i hasil ke_tabel: awal / terima / keluar / saldo."""
+    kel = "awal" if i == 0 else "terima" if i <= 8 else "keluar" if i <= 14 else "saldo"
+    tebal = kel in ("awal", "saldo") or str(label).isupper()
+    return kel, tebal
+
+
+WARNA = {"awal": ("rgba(128,128,128,0.18)", "808080"), "terima": ("rgba(46,160,67,0.18)", "C6EFCE"),
+         "keluar": ("rgba(235,87,87,0.18)", "FFC7CE"), "saldo": ("rgba(30,110,230,0.22)", "BDD7EE")}
+
+
 def ke_excel(lap, judul):
     """Byte .xlsx laporan satu bulan."""
     import io
@@ -246,10 +257,12 @@ def ke_excel(lap, judul):
     for c in ws[2]:
         c.font = Font(bold=True)
         c.fill = PatternFill("solid", fgColor="DDDDDD")
-    for r in rows:
+    for i, r in enumerate(rows):
         ws.append(r)
-        if str(r[0]).isupper() or str(r[0]).startswith("SALDO"):
-            for c in ws[ws.max_row]:
+        kel, tebal = gaya_baris(i, r[0])
+        for c in ws[ws.max_row]:
+            c.fill = PatternFill("solid", fgColor=WARNA[kel][1])
+            if tebal:
                 c.font = Font(bold=True)
     for row in ws.iter_rows(min_row=3):
         for c in row[1:]:
