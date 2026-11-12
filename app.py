@@ -71,6 +71,7 @@ import ban
 import biaya_kendaraan
 import kalkulasi_pdf
 import stok_keluar as stk
+import stok_harian as skh
 import nomor_surat as nsr
 import surat_pdf
 import ttd_pad
@@ -2089,7 +2090,7 @@ MENU_PP = "Penjualan & Pengiriman"
 # nama tampilan menu; kunci asli tetap dipakai untuk hak akses yang sudah tersimpan
 LABEL_MENU = {"Piutang": "Piutang & Pemakaian Plafon"}
 SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Cek bukti bayar": ":material/receipt_long:",
-          "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
+          "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:", "Stok harian": ":material/warehouse:",
           "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
 CSS_MENU = """<style>
 [data-testid="stSidebarHeader"]{height:2.2rem;min-height:0;padding-top:.4rem;padding-bottom:0}
@@ -4067,6 +4068,89 @@ if tab_sj is not None:
                                       .apply(lambda r_: [warna_baris(*flag_d[r_.name])] * len(r_), axis=1))
                             st.dataframe(gaya_d, hide_index=True, width="stretch")
                             st.download_button("Unduh CSV rincian", td_.to_csv(index=False).encode("utf-8-sig"), f"stok_keluar_rincian_{pil_b}.csv", "text/csv")
+
+            elif tampil == "Stok harian":
+                sh_sk = buka_sheet()
+                admin_sk = pengguna["peran"] == "admin"
+                if sh_sk is None:
+                    st.info("Laporan stok harian butuh database (belum tersambung).")
+                else:
+                    @st.cache_data(ttl=300, show_spinner="Membaca isi kilang dari Google Sheet...")
+                    def muat_kilang_sk(sid):
+                        return skh.baca_kilang(drive_io.buat_sesi(st.secrets), sid)
+                    try:
+                        manual_sk = skh.baca_manual(sh_sk)
+                        kend_sk = kendaraan.baca(sh_sk)
+                    except Exception as e_:
+                        st.error(f"Gagal membaca data stok: {e_}")
+                        manual_sk, kend_sk = [], []
+                    kilang_sk, galat_kilang = [], ""
+                    if not _rahasia("sheet_kilang_id"):
+                        galat_kilang = ("`sheet_kilang_id` belum diisi di Secrets (alamat atau ID Google Sheet Data Isi Kilang & AMU Pertamina Cilacap). "
+                                        "Baris By Kilang Pertamina kosong sampai diisi.")
+                    else:
+                        try:
+                            kilang_sk = muat_kilang_sk(skh.id_sheet(_rahasia("sheet_kilang_id")))
+                        except Exception as e_:
+                            galat_kilang = (f"Sheet Kilang belum terbaca ({e_}). Pastikan Sheet dibagikan (Viewer) ke email service account di Secrets, "
+                                            "lalu klik Segarkan.")
+                    if galat_kilang:
+                        st.warning(galat_kilang)
+                    bulan_ada = {str(s_.get("tgl_do", ""))[:7] for s_ in sj_list if not sj_batal(s_)}
+                    bulan_ada |= {skh.tanggal_iso(m_["tanggal"])[:7] for m_ in manual_sk if skh.tanggal_iso(m_["tanggal"])}
+                    bulan_ada |= {k_["tanggal"][:7] for k_ in kilang_sk}
+                    bulan_ada.add(hari_ini().strftime("%Y-%m"))
+                    bulan_opsi = sorted((b_ for b_ in bulan_ada if len(b_) == 7 and b_[:4].isdigit()), reverse=True)
+                    pil_sh = st.selectbox("Bulan", bulan_opsi, key="sh_bulan")
+                    th_sh, bl_sh = int(pil_sh[:4]), int(pil_sh[5:7])
+                    lap_sh = skh.susun_bulan(sj_list, kend_sk, kilang_sk, manual_sk, th_sh, bl_sh)
+                    if lap_sh["seed"] is None:
+                        st.warning("Saldo awal belum diisi, jadi saldo dihitung dari 0. Admin: tambahkan 'Saldo awal' (tanggal 1 bulan pertama) di bawah.")
+                    fk_ = lambda v_: f"{int(round(v_)):,}".replace(",", ".") if v_ not in (None, "") and pd.notna(v_) else ""
+                    kepala_sh, baris_sh = skh.ke_tabel(lap_sh)
+                    df_sh = pd.DataFrame(baris_sh, columns=kepala_sh)
+                    n_sh = len(lap_sh["hari"])
+                    m1_, m2_, m3_, m4_ = st.columns(4)
+                    m1_.metric("Saldo awal bulan", fk_(lap_sh["saldo_awal"]) + " kg")
+                    m2_.metric("Penerimaan", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["terima"].values())) + " kg")
+                    m3_.metric("Pengeluaran", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["keluar"].values())) + " kg")
+                    m4_.metric("Saldo akhir", fk_(lap_sh["saldo"][n_sh]) + " kg")
+                    st.dataframe(df_sh.style.format({c_: fk_ for c_ in kepala_sh[1:]}), hide_index=True, width="stretch")
+                    st.download_button("Unduh Excel", skh.ke_excel(lap_sh, pil_sh), f"stok_harian_{pil_sh}.xlsx",
+                                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                    if st.button("Segarkan data kilang", key="sh_segar"):
+                        muat_kilang_sk.clear()
+                        st.rerun()
+                    st.caption("Penjualan = qty kirim surat jalan (tanggal DO, tidak batal). JTI Cirebon (penerimaan) = surat jalan yang mobilnya bukan armada "
+                               "Cilacap dan bukan plat AA; ikut tercatat di penjualan sehingga saldo tidak berubah. By Kilang = Sheet Isi Kilang dengan "
+                               "'Stok Masuk ke' Cilacap (tanggal 'isi tgl'; hanya tab yang punya kolom itu). Baris lain input manual.")
+                    st.markdown("**Input manual**")
+                    if not admin_sk:
+                        st.caption("Hanya admin yang dapat mengubah input manual.")
+                    else:
+                        with st.form("sh_form", clear_on_submit=True):
+                            f1_, f2_, f3_ = st.columns(3)
+                            tgl_m = f1_.date_input("Tanggal", value=hari_ini(), key="sh_tgl")
+                            jns_m = f2_.selectbox("Jenis", [skh.SALDO_AWAL] + list(skh.JENIS_MANUAL), key="sh_jenis")
+                            qty_m = f3_.number_input("Qty (kg)", min_value=0, step=1000, key="sh_qty")
+                            ket_m = st.text_input("Keterangan", key="sh_ket")
+                            if st.form_submit_button("Tambah"):
+                                if qty_m <= 0:
+                                    st.error("Qty harus lebih dari 0.")
+                                else:
+                                    skh.ws_manual(sh_sk).append_rows([[tgl_m.isoformat(), jns_m, int(qty_m), ket_m, pengguna.get("username", "")]],
+                                                                     value_input_option="RAW")
+                                    st.session_state["pesan"] = "Input stok disimpan."
+                                    st.rerun()
+                        if manual_sk:
+                            ed_sh = st.data_editor(pd.DataFrame(manual_sk).sort_values("tanggal"), num_rows="dynamic", hide_index=True,
+                                                   key="sh_editor", width="stretch",
+                                                   column_config={"jenis": st.column_config.SelectboxColumn("jenis", options=[skh.SALDO_AWAL] + list(skh.JENIS_MANUAL))})
+                            if st.button("Simpan perubahan tabel", key="sh_simpan"):
+                                import kalkulasi_db as kdb
+                                kdb.simpan_tabel(skh.ws_manual(sh_sk), skh.KOLOM_MANUAL, ed_sh.fillna("").to_dict("records"))
+                                st.session_state["pesan"] = "Tabel input stok diperbarui."
+                                st.rerun()
 
             elif tampil == "Rekap supir & kenek":
                 if not sj_list:
