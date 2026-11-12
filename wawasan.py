@@ -503,12 +503,27 @@ def _tab_berita(dsn):
     cari = c3.text_input("Cari judul atau sumber", key="wa_b_cari").strip().lower()
     daftar = [b for b in berita if (pilih == "Semua" or b["topik"] == pilih)
               and (not cari or cari in (b["judul"] or "").lower() or cari in (b["sumber"] or "").lower())]
-    st.caption(f"{len(daftar)} berita")
-    for b in daftar[:120]:
+    per_hal = 50
+    jml_hal = max(1, -(-len(daftar) // per_hal))
+    tanda = (hari, pilih, cari)
+    if st.session_state.get("wa_b_tanda") != tanda:   # filter berubah -> kembali ke halaman 1
+        st.session_state["wa_b_tanda"] = tanda
+        st.session_state["wa_b_hal"] = 1
+    hal = min(max(int(st.session_state.get("wa_b_hal", 1)), 1), jml_hal)
+    st.session_state["wa_b_hal"] = hal
+
+    def _ke(h):
+        st.session_state["wa_b_hal"] = h
+
+    st.caption(f"{len(daftar)} berita · halaman {hal} dari {jml_hal}")
+    for b in daftar[(hal - 1) * per_hal: hal * per_hal]:
         tgl = pd.Timestamp(b["tgl"]).tz_convert("Asia/Jakarta").strftime("%d-%m-%Y %H:%M") if b["tgl"] else ""
         st.markdown(f"**[{b['judul']}]({b['tautan']})**  \n<small>{tgl} · {b['sumber'] or '-'} · {b['topik'] or '-'}</small>", unsafe_allow_html=True)
-    if len(daftar) > 120:
-        st.caption("Hanya 120 berita teratas yang ditampilkan. Persempit dengan filter.")
+    if jml_hal > 1:
+        n1, n2, n3 = st.columns([1, 1, 1])
+        n1.button("← Sebelumnya", key="wa_b_prev", disabled=hal <= 1, on_click=_ke, args=(hal - 1,), width="stretch")
+        n2.markdown(f"<div style='text-align:center;padding-top:0.4rem'>{hal} / {jml_hal}</div>", unsafe_allow_html=True)
+        n3.button("Berikutnya →", key="wa_b_next", disabled=hal >= jml_hal, on_click=_ke, args=(hal + 1,), width="stretch")
 
 
 def _pakai(i):
