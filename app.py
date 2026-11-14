@@ -347,9 +347,11 @@ def _harga_kompetitor():
                 nm_ = " ".join(str(nm_).split())
                 if nm_:
                     nama_ada.setdefault(nm_.upper(), nm_)
-            pil_k = c1.selectbox("Nama kompetitor / pemasok lain", sorted(nama_ada.values(), key=str.upper), index=None, accept_new_value=True,
-                                 placeholder="Pilih yang ada, atau ketik nama baru lalu Enter", key=f"hk_komp_{n_}")
-            komp = " ".join(str(pil_k or "").split())
+            pil_k = c1.selectbox("Pilih kompetitor yang sudah ada", sorted(nama_ada.values(), key=str.upper), index=None,
+                                 placeholder="Pilih dari daftar" if nama_ada else "Belum ada, ketik di bawah", key=f"hk_komp_{n_}")
+            baru_k = c1.text_input("atau ketik nama kompetitor baru", key=f"hk_kompbaru_{n_}", disabled=bool(pil_k),
+                                   help="Kosongkan pilihan di atas (tombol x) bila ingin mengetik nama baru.")
+            komp = " ".join(str(pil_k or baru_k or "").split())
             if komp.upper() in nama_ada:   # sudah ada dengan huruf besar/kecil berbeda: pakai penulisan yang ada
                 komp = nama_ada[komp.upper()]
             produk = c2.text_input("Produk", value="Aspal curah", key=f"hk_prod_{n_}")
