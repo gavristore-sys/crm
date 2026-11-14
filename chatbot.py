@@ -31,7 +31,7 @@ KETERANGAN_TABEL = {
     "interaksi": "aktivitas/kunjungan/interaksi dengan customer", "tugas": "tugas tim",
     "kwitansi": "kwitansi penjualan (sumber piutang)", "pembayaran": "pembayaran customer",
     "suratjalan": "surat jalan / pengiriman", "hutangsj": "hutang per surat jalan", "hutangcustomer": "plafon, TOP, hari cek per customer",
-    "limitcus": "limit customer", "keluhan": "keluhan customer", "dokumen": "arsip dokumen (PO, kwitansi, bukti bayar, dst.)",
+    "limitcus": "limit customer", "keluhan": "keluhan customer", "hargakompetitor": "harga jual kompetitor yang dilaporkan di customer (acuan analisa harga)", "dokumen": "arsip dokumen (PO, kwitansi, bukti bayar, dst.)",
     "biayakas": "biaya kas", "biayakendaraan": "biaya kendaraan/armada", "biayaton": "biaya per ton per tahun",
     "kalkulasiharga": "kalkulasi harga jual", "hargaaspal": "harga aspal beli (USD, kurs)", "hargapertamina": "harga publish Pertamina (Rp/MT)",
     "hargadexlite": "harga Dexlite bulanan", "kendaraan": "master kendaraan", "supirkernet": "supir/kernet",
@@ -739,6 +739,7 @@ ALAT:
 
 CATATAN DATA:
 - Data schema crm berasal dari spreadsheet: HAMPIR SEMUA KOLOM BERTIPE TEKS, termasuk tanggal dan angka (kolom dengan tipe 'num' sudah angka). Sebelum menghitung, cek contoh: select * from crm.<tabel> limit 3. Tanggal bisa YYYY-MM-DD atau DD-MM-YYYY; ubah dengan hati-hati (pakai CASE/NULLIF atau regexp agar tidak error), angka teks dengan format Indonesia (titik ribuan, koma desimal) perlu dibersihkan.
+- Harga kompetitor (crm.hargakompetitor): catatan harga jual pesaing yang diketahui di customer. Abaikan baris batal = 'Y'. harga_rp_kg = harga dalam Rp/kg (sudah disamakan satuannya); kolom ppn (Termasuk/Belum PPN) dan syarat_kirim (Franko/Loco) mempengaruhi perbandingan: sebutkan bila basisnya berbeda dengan harga kita dan JANGAN membandingkan langsung tanpa catatan itu. keyakinan/sumber_info menunjukkan mutu info; sebutkan tanggal catatan (harga lama bisa sudah berubah). Bila ada catatan banyak, ringkas per kompetitor (terendah/rata-rata/tertinggi, tanggal terakhir). Pembanding harga kita: harga per kg kwitansi/penjualan_resmi dan kalkulasi_harga_resmi.
 - Kolom _baris hanyalah nomor urut internal. Pada crm.dokumen, baris dengan dihapus_pada terisi sudah dihapus: abaikan.
 - Jika query error, baca pesannya, perbaiki, dan coba lagi. Jika data tidak ada di tabel mana pun, katakan terus terang.
 - Kamu tidak bisa mengubah data. Tabel pengguna/sandi/tanda tangan tidak dapat diakses.

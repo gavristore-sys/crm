@@ -47,6 +47,7 @@ if not hasattr(lok, "titik_ftid"):   # modul lama masih tersimpan di memori serv
 from keluhan import KATEGORI, PRIORITAS, STATUS as STATUS_KELUHAN, TERBUKA, tambah_keluhan, ubah_keluhan, umur_hari, ws_keluhan
 from keluhan import KOLOM as KOLOM_KELUHAN
 from keluhan import baca as baca_keluhan
+import hargakompetitor as hkp
 from dokumen import JENIS as JENIS_DOKUMEN, KOLOM as KOLOM_DOKUMEN, cari_duplikat, jalur_folder, sha256_hex, tambah_dokumen, ws_dokumen
 from dokumen import BUKTI, MAKS_BERKAS_BUKTI, MAKS_HALAMAN, MAKS_MB, cek_isian, daftar_berkas, hapus_dokumen
 from dokumen import periksa_berkas, set_tautan_publik, set_wa_terkirim, ubah_dokumen
@@ -295,6 +296,106 @@ def muat_keluhan():
     d["kunci"] = d["nama_customer"].map(kunci_nama)
     d["_rank"] = d["prioritas"].map({"Tinggi": 0, "Sedang": 1, "Rendah": 2}).fillna(3)  # Tinggi paling atas
     return d
+
+
+@st.cache_resource
+def sambung_harga_kompetitor():
+    sh = buka_sheet()
+    return None if sh is None else hkp.ws_harga(sh)
+
+
+@st.cache_data(ttl=120)
+def muat_harga_kompetitor():
+    ws = sambung_harga_kompetitor()
+    d = pd.DataFrame(hkp.baca(ws)) if ws is not None else pd.DataFrame()
+    d = d.reindex(columns=hkp.KOLOM).fillna("").astype(str)
+    d["kunci"] = d["nama_customer"].map(kunci_nama)
+    return d
+
+
+def _harga_kompetitor():
+    """Sub-menu Aktivitas > Harga kompetitor: catat harga jual kompetitor yang diketahui di customer (acuan analisa Asisten)."""
+    if sambung_harga_kompetitor() is None:
+        st.info("Mode lokal: harga kompetitor aktif setelah aplikasi terhubung ke database.")
+        return
+    d = muat_harga_kompetitor()
+    d = d[d["batal"].str.upper() != "Y"]
+    if pengguna["peran"] != "admin":   # hanya customer yang boleh dilihat akun ini
+        d = d[d["kunci"].isin(set(df["nama_customer"].map(kunci_nama)))]
+    st.caption("Catat harga jual kompetitor yang Anda ketahui di customer. Data ini dibaca Asisten sebagai acuan analisa harga.")
+    ring = hkp.ringkas(d.to_dict("records"))
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Catatan (90 hari)", sum(r_["catatan"] for r_ in ring))
+    m2.metric("Kompetitor terdata", len(ring))
+    m3.metric("Catatan terbaru", ring[0]["terakhir"] if ring else "-")
+    fr = lambda v_: f"{v_:,.0f}".replace(",", ".")
+    if ring:
+        st.markdown("**Ringkasan per kompetitor (90 hari terakhir, Rp/kg)**")
+        st.dataframe(pd.DataFrame([{"Kompetitor": r_["kompetitor"], "Catatan": r_["catatan"], "Terendah": fr(r_["terendah"]),
+                                    "Rata-rata": fr(r_["rata_rata"]), "Tertinggi": fr(r_["tertinggi"]), "Terakhir": r_["terakhir"]}
+                                   for r_ in ring]), hide_index=True, width="stretch")
+    if bisa_input:
+        with st.expander("Catat harga kompetitor baru", expanded=not len(d)):
+            pel = (df.assign(kunci=df["nama_customer"].map(kunci_nama)).groupby("kunci", as_index=False).agg(nama=("nama_customer", "first")))
+            peta = dict(zip(pel["kunci"], pel["nama"]))
+            n_ = st.session_state.get("n_hk", 0)
+            kc = st.selectbox("Customer", sorted(peta, key=lambda k_: peta[k_]), index=None, format_func=lambda k_: peta[k_],
+                              placeholder="Ketik untuk mencari customer", key=f"hk_cust_{n_}")
+            c1, c2 = st.columns(2)
+            komp = c1.text_input("Nama kompetitor / pemasok lain", key=f"hk_komp_{n_}")
+            produk = c2.text_input("Produk", value="Aspal curah", key=f"hk_prod_{n_}")
+            c3, c4, c5 = st.columns([2, 1, 2])
+            harga = c3.text_input("Harga", placeholder="mis. 10.500", key=f"hk_harga_{n_}")
+            satuan = c4.selectbox("Satuan", hkp.SATUAN, key=f"hk_sat_{n_}")
+            tgl = c5.date_input("Tanggal info", value=hari_ini(), max_value=hari_ini(), key=f"hk_tgl_{n_}")
+            c6, c7, c8 = st.columns(3)
+            ppn = c6.selectbox("PPN", hkp.PPN, key=f"hk_ppn_{n_}")
+            syarat = c7.selectbox("Syarat kirim", hkp.SYARAT, key=f"hk_syarat_{n_}")
+            term = c8.text_input("Termin bayar", placeholder="mis. Tunai / 30 hari", key=f"hk_term_{n_}")
+            c9, c10, c11 = st.columns(3)
+            vol = c9.text_input("Volume (ton)", key=f"hk_vol_{n_}")
+            sumber = c10.selectbox("Sumber info", hkp.SUMBER, key=f"hk_sumber_{n_}")
+            yakin = c11.selectbox("Tingkat keyakinan", hkp.KEYAKINAN, index=1, key=f"hk_yakin_{n_}")
+            cat = st.text_area("Catatan", key=f"hk_cat_{n_}", height=80)
+            if st.button("Simpan harga kompetitor", key=f"hk_simpan_{n_}"):
+                try:
+                    if not kc:
+                        raise ValueError("Customer wajib dipilih.")
+                    sites_ = df[df["nama_customer"].map(kunci_nama) == kc]
+                    hkp.tambah_harga(sambung_harga_kompetitor(), {
+                        "tanggal": tgl.isoformat(), "id_pelanggan": str(sites_["id"].iloc[0]) if "id" in sites_.columns and len(sites_) else "",
+                        "nama_customer": peta[kc], "kompetitor": komp.strip(), "produk": produk.strip(), "harga": harga, "satuan": satuan,
+                        "ppn": ppn, "syarat_kirim": syarat, "term_bayar": term.strip(), "volume_ton": vol.strip(), "sumber_info": sumber,
+                        "keyakinan": yakin, "catatan": cat.strip(), "dibuat_oleh": pengguna.get("username", "")})
+                except ValueError as e_:
+                    st.error(str(e_))
+                except Exception as e_:
+                    st.error(f"Gagal menyimpan: {e_}")
+                else:
+                    muat_harga_kompetitor.clear()
+                    st.session_state["n_hk"] = n_ + 1
+                    st.session_state["pesan"] = "Harga kompetitor tersimpan."
+                    st.rerun()
+    if d.empty:
+        st.caption("Belum ada catatan harga kompetitor.")
+        return
+    f1, f2 = st.columns(2)
+    pk = f1.multiselect("Kompetitor", sorted(d["kompetitor"].str.upper().unique()))
+    pc = f2.multiselect("Customer", sorted(d["nama_customer"].unique()))
+    v = d if not pk else d[d["kompetitor"].str.upper().isin(pk)]
+    v = v if not pc else v[v["nama_customer"].isin(pc)]
+    v = v.assign(_n=pd.to_numeric(v["id"], errors="coerce")).sort_values(["tanggal", "_n"], ascending=False)
+    tampil_v = v[["id", "tanggal", "nama_customer", "kompetitor", "produk", "harga_rp_kg", "ppn", "syarat_kirim", "term_bayar", "volume_ton",
+                  "keyakinan", "sumber_info", "catatan", "dibuat_oleh"]].rename(columns={"harga_rp_kg": "Rp/kg"})
+    sel = st.dataframe(tampil_v, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="tabel_hk")
+    if bisa_edit and sel.selection.rows:
+        b_ = v.iloc[sel.selection.rows[0]]
+        st.warning(f"Catatan #{b_['id']} ({b_['kompetitor']} di {b_['nama_customer']}, {b_['tanggal']}) dipilih.")
+        if st.button("Tandai batal (salah input)", key="hk_batal"):
+            hkp.batalkan(sambung_harga_kompetitor(), b_["id"])
+            muat_harga_kompetitor.clear()
+            st.session_state["pesan"] = "Catatan ditandai batal."
+            st.rerun()
 
 
 def _rahasia(nama, bawaan=""):
@@ -2773,7 +2874,7 @@ def _data_aktivitas():
 
 _akt_utama = "Per customer"
 if tab_akt is not None:
-    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else []) + (["Keluhan"] if "Keluhan" in menu_ok else []) + ["Data aktivitas", "Peta lokasi"]
+    _opsi_akt = (["Per customer"] if ("Aktivitas" in menu_ok or "Catat Cepat Interaksi" in menu_ok) else []) + (["Tugas Internal"] if "Tugas Internal" in menu_ok else []) + (["Keluhan"] if "Keluhan" in menu_ok else []) + ["Harga kompetitor", "Data aktivitas", "Peta lokasi"]
     with tab_akt:
         if len(_opsi_akt) > 1:
             _akt_utama = st.radio("Bagian aktivitas", _opsi_akt, horizontal=True, label_visibility="collapsed", key="akt_utama")
@@ -2783,6 +2884,8 @@ if tab_akt is not None:
             tab_tugas = st.container()   # isi halaman Tugas Internal (blok di bawah) tampil di sini
         if _akt_utama == "Keluhan":
             tab_keluhan = st.container()   # isi halaman Keluhan (blok di bawah) tampil di sini
+        if _akt_utama == "Harga kompetitor":
+            _harga_kompetitor()
         if _akt_utama == "Data aktivitas":
             _data_aktivitas()
         if _akt_utama == "Peta lokasi":
