@@ -425,14 +425,90 @@ def _harga_kompetitor():
         if daftar_lampiran({"lampiran": b_["lampiran"]}):
             st.markdown(f"**Lampiran catatan #{b_['id']}**")
             tombol_unduh_dokumen({"id": f"hk{b_['id']}", "berkas": b_["lampiran"]}, "hk")
-    if bisa_edit and sel.selection.rows:
-        st.warning(f"Catatan #{b_['id']} ({b_['kompetitor']} di {b_['nama_customer']}, {b_['tanggal']}) dipilih.")
-        if st.button("Tandai batal (salah input)", key="hk_batal"):
-            hkp.batalkan(sambung_harga_kompetitor(), b_["id"])
-            muat_harga_kompetitor.clear()
-            st.session_state["pesan"] = "Catatan ditandai batal."
-            st.rerun()
-
+    if sel.selection.rows and (bisa_edit or b_["dibuat_oleh"] == pengguna.get("username", "")):
+        sid = b_["id"]
+        ws_hk = sambung_harga_kompetitor()
+        with st.expander(f"Ubah atau hapus catatan #{sid} ({b_['kompetitor']} di {b_['nama_customer']}, {b_['tanggal']})", expanded=True):
+            sem = muat_harga_kompetitor()
+            ada_k = {}
+            for nm_ in sem["kompetitor"]:
+                nm_ = " ".join(str(nm_).split())
+                if nm_:
+                    ada_k.setdefault(nm_.upper(), nm_)
+            opsi_k = sorted(ada_k.values(), key=str.upper)
+            opsi_t = ["Tunai", "7 hari", "14 hari", "30 hari", "45 hari", "60 hari"]
+            for t_ in list(sem["term_bayar"]) + [b_["term_bayar"]]:
+                t_ = " ".join(str(t_).split())
+                if t_ and t_.upper() not in {o_.upper() for o_ in opsi_t}:
+                    opsi_t.append(t_)
+            pos = lambda opsi_, nilai_: opsi_.index(nilai_) if nilai_ in opsi_ else None
+            e1, e2 = st.columns(2)
+            ek = e1.selectbox("Nama kompetitor / pemasok lain", opsi_k, index=pos(opsi_k, b_["kompetitor"]), accept_new_options=True,
+                              placeholder="Ketik untuk mencari, atau tulis nama baru", key=f"hke_komp_{sid}")
+            ep = e2.text_input("Produk", value=b_["produk"], key=f"hke_prod_{sid}")
+            e3, e4, e5 = st.columns([2, 1, 2])
+            eh = e3.text_input("Harga", value=str(hkp.angka(b_["harga"]) and int(hkp.angka(b_["harga"]))), key=f"hke_harga_{sid}")
+            es = e4.selectbox("Satuan", hkp.SATUAN, index=pos(hkp.SATUAN, b_["satuan"]) or 0, key=f"hke_sat_{sid}")
+            try:
+                tgl0 = date.fromisoformat(b_["tanggal"])
+            except ValueError:
+                tgl0 = hari_ini()
+            et = e5.date_input("Tanggal info", value=tgl0, max_value=hari_ini(), key=f"hke_tgl_{sid}")
+            e6, e7, e8 = st.columns(3)
+            epn = e6.selectbox("PPN", hkp.PPN, index=pos(hkp.PPN, b_["ppn"]) or 0, key=f"hke_ppn_{sid}")
+            esy = e7.selectbox("Syarat kirim", hkp.SYARAT, index=pos(hkp.SYARAT, b_["syarat_kirim"]) or 0, key=f"hke_syarat_{sid}")
+            etm = e8.selectbox("Termin bayar", opsi_t, index=pos(opsi_t, " ".join(b_["term_bayar"].split())), accept_new_options=True,
+                               placeholder="Ketik untuk mencari, atau tulis termin baru", key=f"hke_term_{sid}")
+            e9, e10, e11 = st.columns(3)
+            ev = e9.text_input("Volume (ton)", value=b_["volume_ton"], key=f"hke_vol_{sid}")
+            esm = e10.selectbox("Sumber info", hkp.SUMBER, index=pos(hkp.SUMBER, b_["sumber_info"]) or 0, key=f"hke_sumber_{sid}")
+            eky = e11.selectbox("Tingkat keyakinan", hkp.KEYAKINAN, index=pos(hkp.KEYAKINAN, b_["keyakinan"]) or 0, key=f"hke_yakin_{sid}")
+            ec = st.text_area("Catatan", value=b_["catatan"], key=f"hke_cat_{sid}", height=80)
+            ada_l = daftar_lampiran({"lampiran": b_["lampiran"]})
+            lamp_e = st.file_uploader(f"Tambah lampiran (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file"
+                                      + (f", sudah ada {len(ada_l)} dari {MAKS_LAMPIRAN}" if ada_l else ""),
+                                      type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"hke_lamp_{sid}")
+            if st.button("Simpan perubahan", key=f"hke_simpan_{sid}", type="primary"):
+                baru_l = []
+                try:
+                    nama_k = " ".join(str(ek or "").split())
+                    nama_k = ada_k.get(nama_k.upper(), nama_k)
+                    files_e = [(b2_.name, b2_.getvalue()) for b2_ in (lamp_e or [])]
+                    galat_e = galat_lampiran(files_e, sudah=len(ada_l), untuk="catatan harga")
+                    if galat_e:
+                        raise ValueError(" ".join(galat_e))
+                    isi_e = {"tanggal": et.isoformat(), "kompetitor": nama_k, "produk": ep.strip(), "harga": eh, "satuan": es, "ppn": epn,
+                             "syarat_kirim": esy, "term_bayar": " ".join(str(etm or "").split()), "volume_ton": ev.strip(),
+                             "sumber_info": esm, "keyakinan": eky, "catatan": ec.strip()}
+                    hkp.periksa_input({**b_.to_dict(), **isi_e, "nama_customer": b_["nama_customer"]})
+                    if not nama_k:
+                        raise ValueError("Nama kompetitor wajib diisi.")
+                    if files_e:
+                        baru_l = unggah_lampiran(files_e, et.isoformat(), "Harga kompetitor", b_["nama_customer"], sudah=len(ada_l), kategori="Harga kompetitor")
+                        isi_e["lampiran"] = gabung_lampiran({"lampiran": b_["lampiran"]}, baru_l)
+                    hkp.ubah_harga(ws_hk, sid, b_.to_dict(), isi_e, pengguna.get("username", ""))
+                except ValueError as e_:
+                    st.error(str(e_))
+                except Exception as e_:
+                    if baru_l:
+                        batalkan_unggahan(sesi_drive(), baru_l)
+                    st.error(f"Gagal menyimpan: {e_}")
+                else:
+                    muat_harga_kompetitor.clear()
+                    st.session_state["pesan"] = f"Catatan #{sid} diperbarui."
+                    st.rerun()
+            st.divider()
+            yakin_h = st.checkbox("Saya yakin ingin menghapus catatan ini", key=f"hke_yakinhapus_{sid}")
+            if st.button("Hapus catatan", key=f"hke_hapus_{sid}", disabled=not yakin_h):
+                try:
+                    hkp.batalkan(ws_hk, sid, pengguna.get("username", ""))
+                except Exception as e_:
+                    st.error(f"Gagal menghapus: {e_}")
+                else:
+                    muat_harga_kompetitor.clear()
+                    st.session_state["pesan"] = f"Catatan #{sid} dihapus."
+                    st.rerun()
+            st.caption("Catatan yang dihapus tidak tampil lagi dan tidak dibaca Asisten. Barisnya tetap tersimpan sebagai jejak audit, begitu pula file lampiran di Drive.")
 
 def _rahasia(nama, bawaan=""):
     try:

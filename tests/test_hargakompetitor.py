@@ -56,6 +56,22 @@ class Uji(unittest.TestCase):
             with self.assertRaises(ValueError, msg=str(salah)):
                 hk.tambah_harga(ws, salah)
 
+    def test_ubah_dan_batal(self):
+        panggilan = []
+        hk.edit_kolom = lambda ws, ids, nilai: panggilan.append((ids, nilai))
+        lama = {"nama_customer": "PT A", "kompetitor": "X", "harga": "10500", "satuan": "Rp/kg", "tanggal": "2026-11-10"}
+        hk.ubah_harga(None, 5, lama, {"harga": "10.800.000", "satuan": "Rp/ton"}, "budi")
+        ids, nilai = panggilan[-1]
+        self.assertEqual((ids, nilai["harga_rp_kg"], nilai["diubah_oleh"]), (["5"], 10800, "budi"))
+        with self.assertRaises(ValueError):
+            hk.ubah_harga(None, 5, lama, {"harga": "5"}, "budi")
+        with self.assertRaises(ValueError):
+            hk.ubah_harga(None, 5, lama, {"batal": "Y"}, "budi")
+        with self.assertRaises(ValueError):
+            hk.ubah_harga(None, 5, lama, {"kompetitor": " "}, "budi")
+        hk.batalkan(None, 5, "budi")
+        self.assertEqual(panggilan[-1][1]["batal"], "Y")
+
     def test_ringkas(self):
         b = [{"kompetitor": "x", "tanggal": "2026-11-01", "harga_rp_kg": "10000", "batal": ""},
              {"kompetitor": "X", "tanggal": "2026-11-10", "harga_rp_kg": "11000", "batal": ""},

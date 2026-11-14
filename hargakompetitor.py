@@ -8,7 +8,7 @@ from tugas import hari_ini, sekarang
 
 KOLOM = ["id", "tanggal", "id_pelanggan", "nama_customer", "kompetitor", "produk", "harga", "satuan", "harga_rp_kg",
          "ppn", "syarat_kirim", "term_bayar", "volume_ton", "sumber_info", "keyakinan", "catatan", "lampiran", "batal",
-         "dibuat_oleh", "dibuat"]
+         "dibuat_oleh", "dibuat", "diubah_oleh", "diubah_pada"]
 SATUAN = ["Rp/kg", "Rp/ton"]
 PPN = ["Termasuk PPN", "Belum PPN", "Tidak tahu"]
 SYARAT = ["Franko (diantar ke lokasi)", "Loco (ambil di terminal/kilang)", "Tidak tahu"]
@@ -95,10 +95,29 @@ def tambah_harga(ws, rec):
     return nomor
 
 
-def batalkan(ws, id_harga):
-    """Tandai satu catatan batal (salah input). Tidak dihapus, tetapi diabaikan tampilan dan Asisten."""
+BOLEH_UBAH = {"tanggal", "kompetitor", "produk", "harga", "satuan", "ppn", "syarat_kirim", "term_bayar", "volume_ton",
+              "sumber_info", "keyakinan", "catatan", "lampiran"}
+
+
+def ubah_harga(ws, id_harga, lama, isi, oleh):
+    """Ubah satu catatan. `lama` = baris lama (dict), `isi` = kolom yang diubah (hanya BOLEH_UBAH). Harga dan satuan
+    divalidasi ulang dan harga_rp_kg dihitung ulang. Mencatat siapa dan kapan mengubah."""
+    if set(isi) - BOLEH_UBAH:
+        raise ValueError("Kolom tidak boleh diubah: " + ", ".join(sorted(set(isi) - BOLEH_UBAH)))
+    baru = {**lama, **isi}
+    kg, tanggal = periksa_input(baru)
+    if not str(baru.get("kompetitor", "")).strip():
+        raise ValueError("Nama kompetitor wajib diisi.")
+    nilai = {**isi, "tanggal": tanggal, "harga": angka(baru["harga"]), "harga_rp_kg": kg,
+             "diubah_oleh": oleh, "diubah_pada": sekarang().isoformat(timespec="seconds")}
     pastikan_kolom(ws, KOLOM)
-    edit_kolom(ws, [str(id_harga)], {"batal": "Y"})
+    edit_kolom(ws, [str(id_harga)], nilai)
+
+
+def batalkan(ws, id_harga, oleh=""):
+    """Hapus lunak (baris tetap ada untuk jejak audit): ditandai batal, diabaikan tampilan dan Asisten."""
+    pastikan_kolom(ws, KOLOM)
+    edit_kolom(ws, [str(id_harga)], {"batal": "Y", "diubah_oleh": oleh, "diubah_pada": sekarang().isoformat(timespec="seconds")})
 
 
 def ringkas(baris, hari=None, sejak_hari=90):
