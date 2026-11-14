@@ -349,26 +349,9 @@ def _harga_kompetitor():
                 if nm_:
                     nama_ada.setdefault(nm_.upper(), nm_)
             kk_komp = f"hk_komp_{n_}"
-            ketik_k, auto_ok = None, True
-            try:
-                # kotak pilihan dengan autocomplete: mengetik menyaring nama yang ada, nama baru cukup diketik lalu Enter
-                ketik_k = c1.selectbox("Nama kompetitor / pemasok lain", sorted(nama_ada.values(), key=str.upper), index=None,
-                                       accept_new_value=True, placeholder="Ketik nama (muncul saran), Enter untuk nama baru", key=kk_komp)
-            except TypeError as e_ac:   # Streamlit lama tanpa accept_new_value
-                auto_ok = False
-                c1.caption(f"Autocomplete belum aktif (Streamlit {st.__version__}): {str(e_ac)[:90]}")
-            if auto_ok:
-                komp = " ".join(str(ketik_k or "").split())
-            else:   # textbox + tombol saran
-                ketik_k = c1.text_input("Nama kompetitor / pemasok lain", key=kk_komp, placeholder="Ketik nama lalu Enter")
-                komp = " ".join(ketik_k.split())
-                saran_k = [v_ for k_, v_ in sorted(nama_ada.items()) if komp.upper() in k_ and v_ != komp][:8]
-                if saran_k:
-                    c1.caption("Sudah ada, klik untuk memakai:" if komp else "Kompetitor yang sudah tercatat, klik untuk memakai:")
-                    for v_ in saran_k:
-                        c1.button(v_, key=f"hk_saran_{n_}_{v_}", on_click=lambda x_=v_: st.session_state.__setitem__(kk_komp, x_))
-                elif komp and komp not in nama_ada.values():
-                    c1.caption(f"Kompetitor baru: {komp}")
+            ketik_k = c1.selectbox("Nama kompetitor / pemasok lain", sorted(nama_ada.values(), key=str.upper), index=None,
+                                   accept_new_options=True, placeholder="Ketik untuk mencari, atau tulis nama baru", key=kk_komp)
+            komp = " ".join(str(ketik_k or "").split())
             if komp.upper() in nama_ada:   # sudah ada dengan huruf besar/kecil berbeda: pakai penulisan yang ada
                 komp = nama_ada[komp.upper()]
             produk = c2.text_input("Produk", value="Aspal curah", key=f"hk_prod_{n_}")
