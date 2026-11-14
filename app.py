@@ -347,17 +347,11 @@ def _harga_kompetitor():
                 nm_ = " ".join(str(nm_).split())
                 if nm_:
                     nama_ada.setdefault(nm_.upper(), nm_)
-            BARU_ = "➕ Kompetitor baru..."
-            pil_k = c1.selectbox("Nama kompetitor / pemasok lain", [BARU_] + sorted(nama_ada.values(), key=str.upper) if nama_ada else [BARU_],
-                                 index=None if nama_ada else 0, placeholder="Pilih yang sudah ada atau tambah baru", key=f"hk_komp_{n_}")
-            komp = ""
-            if pil_k == BARU_ or not nama_ada:
-                komp = c1.text_input("Nama kompetitor baru", key=f"hk_kompbaru_{n_}")
-                komp = " ".join(komp.split())
-                if komp and komp.upper() in nama_ada:   # sudah ada dengan huruf besar/kecil berbeda: pakai penulisan yang ada
-                    komp = nama_ada[komp.upper()]
-            elif pil_k:
-                komp = pil_k
+            pil_k = c1.selectbox("Nama kompetitor / pemasok lain", sorted(nama_ada.values(), key=str.upper), index=None, accept_new_value=True,
+                                 placeholder="Pilih yang ada, atau ketik nama baru lalu Enter", key=f"hk_komp_{n_}")
+            komp = " ".join(str(pil_k or "").split())
+            if komp.upper() in nama_ada:   # sudah ada dengan huruf besar/kecil berbeda: pakai penulisan yang ada
+                komp = nama_ada[komp.upper()]
             produk = c2.text_input("Produk", value="Aspal curah", key=f"hk_prod_{n_}")
             c3, c4, c5 = st.columns([2, 1, 2])
             harga = c3.text_input("Harga", placeholder="mis. 10.500", key=f"hk_harga_{n_}")
