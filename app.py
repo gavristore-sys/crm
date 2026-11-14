@@ -362,7 +362,14 @@ def _harga_kompetitor():
             c6, c7, c8 = st.columns(3)
             ppn = c6.selectbox("PPN", hkp.PPN, key=f"hk_ppn_{n_}")
             syarat = c7.selectbox("Syarat kirim", hkp.SYARAT, key=f"hk_syarat_{n_}")
-            term = c8.text_input("Termin bayar", placeholder="mis. Tunai / 30 hari", key=f"hk_term_{n_}")
+            opsi_term = ["Tunai", "7 hari", "14 hari", "30 hari", "45 hari", "60 hari"]
+            for t_ in muat_harga_kompetitor()["term_bayar"]:
+                t_ = " ".join(str(t_).split())
+                if t_ and t_.upper() not in {o_.upper() for o_ in opsi_term}:
+                    opsi_term.append(t_)
+            term = c8.selectbox("Termin bayar", opsi_term, index=None, accept_new_options=True,
+                                placeholder="Ketik untuk mencari, atau tulis termin baru", key=f"hk_term_{n_}")
+            term = " ".join(str(term or "").split())
             c9, c10, c11 = st.columns(3)
             vol = c9.text_input("Volume (ton)", key=f"hk_vol_{n_}")
             sumber = c10.selectbox("Sumber info", hkp.SUMBER, key=f"hk_sumber_{n_}")
