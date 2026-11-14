@@ -357,19 +357,32 @@ def _harga_kompetitor():
             sumber = c10.selectbox("Sumber info", hkp.SUMBER, key=f"hk_sumber_{n_}")
             yakin = c11.selectbox("Tingkat keyakinan", hkp.KEYAKINAN, index=1, key=f"hk_yakin_{n_}")
             cat = st.text_area("Catatan", key=f"hk_cat_{n_}", height=80)
+            lamp_h = st.file_uploader(f"Lampiran bukti (opsional): foto/screenshot penawaran, PO, atau PDF. PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN} file",
+                                      type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"hk_lamp_{n_}")
             if st.button("Simpan harga kompetitor", key=f"hk_simpan_{n_}"):
+                tersimpan_h = []
                 try:
                     if not kc:
                         raise ValueError("Customer wajib dipilih.")
+                    files_h = [(b_.name, b_.getvalue()) for b_ in (lamp_h or [])]
+                    galat_h = galat_lampiran(files_h, untuk="catatan harga")
+                    if galat_h:
+                        raise ValueError(" ".join(galat_h))
+                    hkp.periksa_input({"nama_customer": peta[kc], "kompetitor": komp, "harga": harga, "satuan": satuan, "tanggal": tgl.isoformat()})
+                    if files_h:
+                        tersimpan_h = unggah_lampiran(files_h, tgl.isoformat(), "Harga kompetitor", peta[kc], kategori="Harga kompetitor")
                     sites_ = df[df["nama_customer"].map(kunci_nama) == kc]
                     hkp.tambah_harga(sambung_harga_kompetitor(), {
                         "tanggal": tgl.isoformat(), "id_pelanggan": str(sites_["id"].iloc[0]) if "id" in sites_.columns and len(sites_) else "",
                         "nama_customer": peta[kc], "kompetitor": komp.strip(), "produk": produk.strip(), "harga": harga, "satuan": satuan,
                         "ppn": ppn, "syarat_kirim": syarat, "term_bayar": term.strip(), "volume_ton": vol.strip(), "sumber_info": sumber,
-                        "keyakinan": yakin, "catatan": cat.strip(), "dibuat_oleh": pengguna.get("username", "")})
+                        "keyakinan": yakin, "catatan": cat.strip(), "lampiran": gabung_lampiran({}, tersimpan_h),
+                        "dibuat_oleh": pengguna.get("username", "")})
                 except ValueError as e_:
                     st.error(str(e_))
                 except Exception as e_:
+                    if tersimpan_h:
+                        batalkan_unggahan(sesi_drive(), tersimpan_h)
                     st.error(f"Gagal menyimpan: {e_}")
                 else:
                     muat_harga_kompetitor.clear()
@@ -385,11 +398,16 @@ def _harga_kompetitor():
     v = d if not pk else d[d["kompetitor"].str.upper().isin(pk)]
     v = v if not pc else v[v["nama_customer"].isin(pc)]
     v = v.assign(_n=pd.to_numeric(v["id"], errors="coerce")).sort_values(["tanggal", "_n"], ascending=False)
+    v = v.assign(file=v["lampiran"].map(lambda x_: f"📎 {len(daftar_lampiran({'lampiran': x_}))}" if daftar_lampiran({"lampiran": x_}) else ""))
     tampil_v = v[["id", "tanggal", "nama_customer", "kompetitor", "produk", "harga_rp_kg", "ppn", "syarat_kirim", "term_bayar", "volume_ton",
-                  "keyakinan", "sumber_info", "catatan", "dibuat_oleh"]].rename(columns={"harga_rp_kg": "Rp/kg"})
+                  "keyakinan", "sumber_info", "file", "catatan", "dibuat_oleh"]].rename(columns={"harga_rp_kg": "Rp/kg"})
     sel = st.dataframe(tampil_v, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="tabel_hk")
-    if bisa_edit and sel.selection.rows:
+    if sel.selection.rows:
         b_ = v.iloc[sel.selection.rows[0]]
+        if daftar_lampiran({"lampiran": b_["lampiran"]}):
+            st.markdown(f"**Lampiran catatan #{b_['id']}**")
+            tombol_unduh_dokumen({"id": f"hk{b_['id']}", "berkas": b_["lampiran"]}, "hk")
+    if bisa_edit and sel.selection.rows:
         st.warning(f"Catatan #{b_['id']} ({b_['kompetitor']} di {b_['nama_customer']}, {b_['tanggal']}) dipilih.")
         if st.button("Tandai batal (salah input)", key="hk_batal"):
             hkp.batalkan(sambung_harga_kompetitor(), b_["id"])

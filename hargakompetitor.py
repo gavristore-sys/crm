@@ -7,7 +7,7 @@ from sheets_io import edit_kolom, pastikan_kolom
 from tugas import hari_ini, sekarang
 
 KOLOM = ["id", "tanggal", "id_pelanggan", "nama_customer", "kompetitor", "produk", "harga", "satuan", "harga_rp_kg",
-         "ppn", "syarat_kirim", "term_bayar", "volume_ton", "sumber_info", "keyakinan", "catatan", "batal",
+         "ppn", "syarat_kirim", "term_bayar", "volume_ton", "sumber_info", "keyakinan", "catatan", "lampiran", "batal",
          "dibuat_oleh", "dibuat"]
 SATUAN = ["Rp/kg", "Rp/ton"]
 PPN = ["Termasuk PPN", "Belum PPN", "Tidak tahu"]
@@ -57,9 +57,8 @@ def per_kg(harga, satuan):
     return round(h / 1000, 2) if satuan == "Rp/ton" else round(h, 2)
 
 
-def tambah_harga(ws, rec):
-    """rec: tanggal (YYYY-MM-DD, bawaan hari ini), id_pelanggan, nama_customer, kompetitor, produk, harga, satuan, ppn,
-    syarat_kirim, term_bayar, volume_ton, sumber_info, keyakinan, catatan, dibuat_oleh. Mengembalikan id baru."""
+def periksa_input(rec):
+    """Validasi isian (tanpa menyentuh sheet); ValueError berisi pesan untuk pengguna."""
     if not str(rec.get("nama_customer", "")).strip():
         raise ValueError("Customer wajib dipilih.")
     if not str(rec.get("kompetitor", "")).strip():
@@ -79,6 +78,13 @@ def tambah_harga(ws, rec):
         if "masa depan" in str(e):
             raise
         raise ValueError("Tanggal tidak valid.")
+    return kg, tanggal
+
+
+def tambah_harga(ws, rec):
+    """rec: tanggal (YYYY-MM-DD, bawaan hari ini), id_pelanggan, nama_customer, kompetitor, produk, harga, satuan, ppn,
+    syarat_kirim, term_bayar, volume_ton, sumber_info, keyakinan, catatan, lampiran (JSON), dibuat_oleh. Mengembalikan id baru."""
+    kg, tanggal = periksa_input(rec)
     pastikan_kolom(ws, KOLOM)
     header = ws.row_values(1)
     ids = ws.col_values(header.index("id") + 1)[1:]
