@@ -347,13 +347,18 @@ def _harga_kompetitor():
                 nm_ = " ".join(str(nm_).split())
                 if nm_:
                     nama_ada.setdefault(nm_.upper(), nm_)
-            pil_k = c1.selectbox("Pilih kompetitor yang sudah ada", sorted(nama_ada.values(), key=str.upper), index=None,
-                                 placeholder="Pilih dari daftar" if nama_ada else "Belum ada, ketik di bawah", key=f"hk_komp_{n_}")
-            baru_k = c1.text_input("atau ketik nama kompetitor baru", key=f"hk_kompbaru_{n_}", disabled=bool(pil_k),
-                                   help="Kosongkan pilihan di atas (tombol x) bila ingin mengetik nama baru.")
-            komp = " ".join(str(pil_k or baru_k or "").split())
+            kk_komp = f"hk_komp_{n_}"
+            ketik_k = c1.text_input("Nama kompetitor / pemasok lain", key=kk_komp, placeholder="Ketik nama lalu Enter")
+            komp = " ".join(ketik_k.split())
             if komp.upper() in nama_ada:   # sudah ada dengan huruf besar/kecil berbeda: pakai penulisan yang ada
                 komp = nama_ada[komp.upper()]
+            saran_k = [v_ for k_, v_ in sorted(nama_ada.items()) if komp.upper() in k_ and v_ != komp][:8]
+            if saran_k:
+                c1.caption("Sudah ada, klik untuk memakai:" if komp else "Kompetitor yang sudah tercatat, klik untuk memakai:")
+                for v_ in saran_k:
+                    c1.button(v_, key=f"hk_saran_{n_}_{v_}", on_click=lambda x_=v_: st.session_state.__setitem__(kk_komp, x_))
+            elif komp and komp not in nama_ada.values():
+                c1.caption(f"Kompetitor baru: {komp}")
             produk = c2.text_input("Produk", value="Aspal curah", key=f"hk_prod_{n_}")
             c3, c4, c5 = st.columns([2, 1, 2])
             harga = c3.text_input("Harga", placeholder="mis. 10.500", key=f"hk_harga_{n_}")
