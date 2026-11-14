@@ -354,8 +354,9 @@ def _harga_kompetitor():
                 # kotak pilihan dengan autocomplete: mengetik menyaring nama yang ada, nama baru cukup diketik lalu Enter
                 ketik_k = c1.selectbox("Nama kompetitor / pemasok lain", sorted(nama_ada.values(), key=str.upper), index=None,
                                        accept_new_value=True, placeholder="Ketik nama (muncul saran), Enter untuk nama baru", key=kk_komp)
-            except TypeError:   # Streamlit lama tanpa accept_new_value
+            except TypeError as e_ac:   # Streamlit lama tanpa accept_new_value
                 auto_ok = False
+                c1.caption(f"Autocomplete belum aktif (Streamlit {st.__version__}): {str(e_ac)[:90]}")
             if auto_ok:
                 komp = " ".join(str(ketik_k or "").split())
             else:   # textbox + tombol saran
