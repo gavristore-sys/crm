@@ -86,7 +86,39 @@ def dari_dbf(baris_dbf):
     return hasil
 
 
+def pastikan_unik(ws):
+    """Di database (PgSheet): indeks unik no_do agar nomor SJ ganda mustahil. True bila terpasang. False bila bukan database
+    atau masih ada nomor ganda (rapikan dulu); dicoba lagi di impor berikutnya."""
+    sh, tabel = getattr(ws, "sh", None), getattr(ws, "tabel", None)
+    if sh is None or tabel is None or not hasattr(sh, "_tx"):
+        return False
+    try:
+        from psycopg2 import sql
+        with sh._tx() as cur:
+            cur.execute(sql.SQL("SELECT kolom FROM {} WHERE tabel = %s AND header = 'no_do'").format(sh._t("_kolom")), (tabel,))
+            r = cur.fetchone()
+            if not r:
+                return False
+            kol = sql.Identifier(r[0])
+            cur.execute(sql.SQL("CREATE UNIQUE INDEX IF NOT EXISTS {} ON {} ({}) WHERE btrim({}::text) <> ''").format(
+                sql.Identifier("uq_" + tabel + "_no_do"), sh._t(tabel), kol, kol))
+        return True
+    except Exception:  # noqa: BLE001  (mis. masih ada ganda): tidak boleh menggagalkan impor
+        return False
+
+
 def impor(ws, recs):
+    """Upsert berdasar no_do (lihat _impor). Indeks unik dipasang bila bisa; bila dua impor bentrok, diulang sekali."""
+    pastikan_unik(ws)
+    try:
+        return _impor(ws, recs)
+    except Exception as e:  # noqa: BLE001
+        if "uq_" not in str(e) and "duplicate key" not in str(e).lower():
+            raise
+        return _impor(ws, recs)
+
+
+def _impor(ws, recs):
     """Upsert berdasar no_do: baris baru ditambahkan, baris yang berubah diperbarui (hanya kolom DBF; tautan PO
     tidak disentuh), baris yang sama dibiarkan. Mengembalikan (baru, diperbarui, sama)."""
     header = ws.row_values(1)
@@ -143,6 +175,7 @@ def rapikan_ganda(ws):
     hapus = sorted((i for _, _, h in ganda for i in h), reverse=True)   # dari bawah agar nomor baris lain tidak bergeser
     for i in hapus:
         ws.delete_rows(i)
+    pastikan_unik(ws)   # setelah bersih, kunci di database
     return len(hapus)
 
 
