@@ -561,7 +561,10 @@ def _muat_sj(unit):
     ws = _sambung_sj(unit)
     d = pd.DataFrame(baca_sj(ws)) if ws is not None else pd.DataFrame()
     d = d.reindex(columns=KOLOM_SJ).fillna("").astype(str)
-    return d[d["no_do"].str.strip() != ""]  # baris kosong sisa penghapusan manual di Sheet diabaikan
+    d = d[d["no_do"].str.strip() != ""]  # baris kosong sisa penghapusan manual di Sheet diabaikan
+    # nomor SJ ganda dihitung sekali: yang ditautkan ke PO didahulukan, lalu yang paling atas
+    d = d.assign(_tt=(d["id_po_dok"].str.strip() == "")).sort_values("_tt", kind="stable")
+    return d.drop_duplicates("no_do", keep="first").drop(columns="_tt").sort_index()
 
 
 def muat_sj():
@@ -569,6 +572,19 @@ def muat_sj():
 
 
 muat_sj.clear = _muat_sj.clear
+
+
+@st.cache_data(ttl=300)
+def _ganda_sj(unit):
+    ws = _sambung_sj(unit)
+    return baris_ganda_sj(baca_sj(ws)) if ws is not None else []
+
+
+def ganda_sj_unit():
+    return _ganda_sj(unit_aktif())
+
+
+ganda_sj_unit.clear = _ganda_sj.clear
 
 
 @st.cache_resource
@@ -4130,7 +4146,7 @@ if tab_sj is not None:
                 if dsj.empty:
                     st.info("Belum ada surat jalan. Buka tampilan Impor.")
                 else:
-                    ganda_sj = baris_ganda_sj(sj_list)
+                    ganda_sj = ganda_sj_unit()
                     if ganda_sj:
                         n_lebih = sum(len(h) for _, _, h in ganda_sj)
                         st.warning(f"{len(ganda_sj)} nomor SJ tercatat lebih dari satu baris ({n_lebih} baris berlebih): "
@@ -4157,6 +4173,7 @@ if tab_sj is not None:
                                             st.error(f"Gagal merapikan: {e}")
                                         else:
                                             muat_sj.clear()
+                                            ganda_sj_unit.clear()
                                             st.session_state["pesan"] = f"{n_} baris ganda dihapus."
                                             st.rerun()
                     if cari_sj:
