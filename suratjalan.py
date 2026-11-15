@@ -92,7 +92,8 @@ def impor(ws, recs):
     header = ws.row_values(1)
     ada = {}
     for i, r in enumerate(baca(ws), start=2):
-        ada[str(r.get("no_do", "")).strip()] = (i, r)
+        ada.setdefault(str(r.get("no_do", "")).strip(), (i, r))   # bila sudah ganda, yang diperbarui baris pertama
+    recs = list({rec["no_do"]: rec for rec in recs}.values())      # nomor sama dalam satu kiriman: yang terakhir dipakai
     ubah, tambah, sama = [], [], 0
     for rec in recs:
         lama = ada.get(rec["no_do"])
@@ -113,6 +114,36 @@ def impor(ws, recs):
         ws.append_rows(tambah, value_input_option="RAW")
     n_ubah = len({u["range"][len(re.match(r"[A-Z]+", u["range"]).group()):] for u in ubah})
     return len(tambah), n_ubah, sama
+
+
+def _isi(r):
+    return sum(1 for k in KOLOM_DBF if str(r.get(k, "")).strip() not in ("", "0"))
+
+
+def baris_ganda(rows):
+    """Nomor SJ yang tercatat lebih dari satu baris. rows = hasil baca(ws) (baris pertama data = baris 2 di sheet).
+    Mengembalikan [(no_do, baris_dipertahankan, [baris_dihapus])]. Yang dipertahankan: yang sudah ditautkan ke PO,
+    lalu yang isinya paling lengkap, lalu yang paling atas."""
+    per = {}
+    for i, r in enumerate(rows, start=2):
+        no = str(r.get("no_do", "")).strip()
+        if no:
+            per.setdefault(no, []).append((i, r))
+    hasil = []
+    for no, v in per.items():
+        if len(v) > 1:
+            urut = sorted(v, key=lambda x: (0 if str(x[1].get("id_po_dok", "")).strip() else 1, -_isi(x[1]), x[0]))
+            hasil.append((no, urut[0][0], sorted(i for i, _ in urut[1:])))
+    return sorted(hasil)
+
+
+def rapikan_ganda(ws):
+    """Hapus baris berlebih untuk nomor SJ ganda. Mengembalikan jumlah baris dihapus."""
+    ganda = baris_ganda(baca(ws))
+    hapus = sorted((i for _, _, h in ganda for i in h), reverse=True)   # dari bawah agar nomor baris lain tidak bergeser
+    for i in hapus:
+        ws.delete_rows(i)
+    return len(hapus)
 
 
 def bandingkan(rows, recs):

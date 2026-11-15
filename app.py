@@ -88,7 +88,7 @@ from penagihan import baca as baca_pen
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
 from suratjalan import kg_hitung, ringkas_po, saran_massal, selisih_persen, terkirim_per_po, angka as angka_sj
-from suratjalan import baca as baca_sj
+from suratjalan import baca as baca_sj, baris_ganda as baris_ganda_sj, rapikan_ganda as rapikan_ganda_sj
 from suratjalan import tautan_nomor_po
 
 STATUS = ["", "Aktif", "Prospek", "Tidak aktif"]  # ubah sesuai kebutuhan
@@ -4130,6 +4130,25 @@ if tab_sj is not None:
                 if dsj.empty:
                     st.info("Belum ada surat jalan. Buka tampilan Impor.")
                 else:
+                    ganda_sj = baris_ganda_sj(sj_list)
+                    if ganda_sj:
+                        n_lebih = sum(len(h) for _, _, h in ganda_sj)
+                        st.warning(f"{len(ganda_sj)} nomor SJ tercatat lebih dari satu baris ({n_lebih} baris berlebih): "
+                                   + ", ".join(n for n, _, _ in ganda_sj[:10]) + (" ..." if len(ganda_sj) > 10 else ""))
+                        if pengguna["peran"] == "admin":
+                            with st.expander("Rapikan SJ ganda"):
+                                st.caption("Per nomor SJ dipertahankan satu baris: yang sudah ditautkan ke PO, lalu yang paling lengkap, lalu yang paling atas. "
+                                           "Baris lain dihapus permanen dari tabel surat jalan.")
+                                oke_rapi = st.checkbox(f"Saya paham, hapus {n_lebih} baris berlebih", key="sj_rapi_ok")
+                                if st.button("Rapikan sekarang", disabled=not oke_rapi, key="sj_rapi_btn"):
+                                    try:
+                                        n_ = rapikan_ganda_sj(sambung_sj())
+                                    except Exception as e:  # noqa: BLE001
+                                        st.error(f"Gagal merapikan: {e}")
+                                    else:
+                                        muat_sj.clear()
+                                        st.session_state["pesan"] = f"{n_} baris ganda dihapus."
+                                        st.rerun()
                     if cari_sj:
                         t_ = cari_sj.lower()
                         cols_ = ["no_do", "n_cus", "no_mobil", "n_sales", "n_kenek", "njobsite", "po"]
