@@ -4139,16 +4139,26 @@ if tab_sj is not None:
                             with st.expander("Rapikan SJ ganda"):
                                 st.caption("Per nomor SJ dipertahankan satu baris: yang sudah ditautkan ke PO, lalu yang paling lengkap, lalu yang paling atas. "
                                            "Baris lain dihapus permanen dari tabel surat jalan.")
-                                oke_rapi = st.checkbox(f"Saya paham, hapus {n_lebih} baris berlebih", key="sj_rapi_ok")
-                                if st.button("Rapikan sekarang", disabled=not oke_rapi, key="sj_rapi_btn"):
-                                    try:
-                                        n_ = rapikan_ganda_sj(sambung_sj())
-                                    except Exception as e:  # noqa: BLE001
-                                        st.error(f"Gagal merapikan: {e}")
-                                    else:
-                                        muat_sj.clear()
-                                        st.session_state["pesan"] = f"{n_} baris ganda dihapus."
+                                if not st.session_state.get("sj_rapi_minta"):
+                                    if st.button(f"Rapikan {n_lebih} baris berlebih...", key="sj_rapi_btn"):
+                                        st.session_state["sj_rapi_minta"] = True
                                         st.rerun()
+                                else:
+                                    st.warning(f"Hapus permanen {n_lebih} baris berlebih? Tidak bisa dikembalikan.")
+                                    k1_, k2_ = st.columns(2)
+                                    if k2_.button("Batal", key="sj_rapi_batal"):
+                                        st.session_state["sj_rapi_minta"] = False
+                                        st.rerun()
+                                    if k1_.button("Ya, hapus sekarang", type="primary", key="sj_rapi_ya"):
+                                        st.session_state["sj_rapi_minta"] = False
+                                        try:
+                                            n_ = rapikan_ganda_sj(sambung_sj())
+                                        except Exception as e:  # noqa: BLE001
+                                            st.error(f"Gagal merapikan: {e}")
+                                        else:
+                                            muat_sj.clear()
+                                            st.session_state["pesan"] = f"{n_} baris ganda dihapus."
+                                            st.rerun()
                     if cari_sj:
                         t_ = cari_sj.lower()
                         cols_ = ["no_do", "n_cus", "no_mobil", "n_sales", "n_kenek", "njobsite", "po"]
