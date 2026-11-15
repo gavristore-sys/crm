@@ -225,6 +225,8 @@ def _muat_dasar(_kunci_cache=0):
     sh = _sheet()
     sj = [{k: ("" if v is None else str(v)) for k, v in r.items()} for r in _baca_tab(sh, "SuratJalan")]
     sj = [r for r in sj if r.get("no_do", "").strip()]
+    sj.sort(key=lambda r: not r.get("id_po_dok", "").strip())   # nomor SJ ganda: yang ditautkan ke PO didahulukan
+    sj = list({r["no_do"].strip(): r for r in reversed(sj)}.values())[::-1]
     return {"sj": sj, **{k: _baca_tab(sh, t) for k, t in (("mhn", "Permohonan"), ("kwt", "Kwitansi"), ("byr", "Pembayaran"),
                                                            ("ttk", "TandaTerima"), ("pel", "Pelanggan"),
                                                            ("hcus", "HutangCustomer"), ("hsj", "HutangSJ"))}}
@@ -747,7 +749,7 @@ CATATAN DATA:
 - Setelah menjawab, bila relevan tulis satu kalimat dasar jawaban (tabel/periode yang dipakai). Jangan menampilkan SQL kecuali diminta.
 
 ATURAN PERHITUNGAN APLIKASI (untuk menafsirkan data dan menjawab pertanyaan yang tidak punya alat resmi):
-- Surat jalan (crm.suratjalan): batal bila tglbatal terisi (jangan dihitung). qbersih_m = tonase kirim, qbersih_b = tonase bongkar. Kg yang dihitung = kg bongkar bila flag_real = 'Y' dan terisi, selain itu kg kirim. tdk_kwt = 'Y' berarti tanpa kwitansi.
+- Surat jalan (crm.suratjalan): batal bila tglbatal terisi (jangan dihitung). Nomor SJ (no_do) kadang tercatat ganda: hitung satu baris per no_do (mis. SELECT DISTINCT ON (no_do) ... atau COUNT(DISTINCT no_do)). qbersih_m = tonase kirim, qbersih_b = tonase bongkar. Kg yang dihitung = kg bongkar bila flag_real = 'Y' dan terisi, selain itu kg kirim. tdk_kwt = 'Y' berarti tanpa kwitansi.
 - Siklus penagihan per surat jalan: bongkar -> permohonan kwitansi (no_spb = no_do) -> kwitansi -> tanda terima -> pembayaran lunas. Kwitansi tipe U = uang muka, P = pengiriman/realisasi; bila ada keduanya yang dipakai P. Kwitansi batal (id_batal terisi) dan pembayaran batal (btl_byr terisi) diabaikan. Lunas bila terbayar >= nilai - Rp 1.000. Pembayaran memakai total_byr (nil_bayar + adm_bank).
 - Penjualan: tunai = pembayaran pertama paling lambat 1 hari setelah tanggal kwitansi; kredit = selain itu. Volume dari surat jalan (tgl_do), nilai dari kwitansi.
 - Posisi piutang (menu Piutang): hanya kwitansi tipe P tidak batal; saldo awal + kwitansi dibuka - pembayaran; kelebihan bayar dikompensasikan ke kwitansi bernomor berurutan milik customer yang sama; kwitansi uang muka bermasalah dan kwitansi yang dinyatakan lunas manual tidak dihitung; umur dari tanggal kwitansi; bucket 0-30, 31-60, 61-90, 91-180, 181-270, 271-365, >365 hari.
