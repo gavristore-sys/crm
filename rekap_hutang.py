@@ -12,6 +12,8 @@ WIB = timezone(timedelta(hours=7))
 KOL_CUS = ["kunci", "customer", "top_hari", "cek_hari", "plafon", "diubah_oleh", "diubah_pada"]
 KOL_SJ = ["no_do", "jenis", "no_cek", "tgl_cek", "nilai_cek", "paket", "diubah_oleh", "diubah_pada"]
 TOP_BAWAAN, CEK_BAWAAN, KG_TANGKI = 60, 70, 18000
+# Kompensasi manual atas permintaan: kelebihan bayar kwitansi kiri dipindahkan ke kwitansi kanan (hanya pasangan ini)
+KOMPENSASI_MANUAL = {"KKJC2512036/I": "KKJC2512037/I"}
 
 
 def _s(x):
@@ -115,6 +117,13 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
         d = _tgl(b.get("tgl_rk")) or _tgl(b.get("tgl_bayar"))
         if d and (nk not in tgl_bayar or d > tgl_bayar[nk]):
             tgl_bayar[nk] = d
+    manual = {}
+    for dari, ke in KOMPENSASI_MANUAL.items():
+        if dari in kw and ke in kw:
+            lebih_ = bayar.get(dari, 0.0) - _n(kw[dari].get("nil_kwt"))
+            kurang_ = _n(kw[ke].get("nil_kwt")) - bayar.get(ke, 0.0)
+            if lebih_ > 0.5 and kurang_ > 0.5:
+                manual[ke] = min(lebih_, kurang_)
     hasil = []
     for s in siklus:
         no = s["no_do"]
@@ -134,7 +143,7 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
             tot = sum(peta.values())
             porsi = (peta.get(no, 0.0) / tot) if tot > 0 and no in peta else (1.0 / max(len(peta), 1) if peta else 1.0)
             nilai_sj = nilai * porsi
-            bayar_sj = min(bayar.get(nk, 0.0) * porsi, nilai_sj) if nilai_sj else 0.0
+            bayar_sj = min((bayar.get(nk, 0.0) + manual.get(nk, 0.0)) * porsi, nilai_sj) if nilai_sj else 0.0
             tk = _tgl((kw.get(nk) or {}).get("tgl_kwt"))
             piutang = max(nilai_sj - bayar_sj, 0.0)
             tb = tgl_bayar.get(nk)
