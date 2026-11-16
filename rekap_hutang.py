@@ -115,21 +115,6 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
         d = _tgl(b.get("tgl_rk")) or _tgl(b.get("tgl_bayar"))
         if d and (nk not in tgl_bayar or d > tgl_bayar[nk]):
             tgl_bayar[nk] = d
-    def _no6(x_):
-        m_ = re.search(r"(\d{6,})", x_)
-        return int(m_.group(1)) if m_ else None
-    lebih = {}   # kelebihan bayar suatu kwitansi dikompensasikan ke kwitansi customer yang sama bernomor berurutan
-    for nk, k in kw.items():
-        if _s(k.get("type_kwt")).upper() != "U":
-            sel = bayar.get(nk, 0.0) - _n(k.get("nil_kwt"))
-            if sel > 1000 and _no6(nk) is not None:
-                for nk2, k2 in sorted(kw.items()):
-                    if sel > 0.5 and _s(k2.get("k_cus")) == _s(k.get("k_cus")) and _no6(nk2) is not None and abs(_no6(nk2) - _no6(nk)) == 1:
-                        sisa2 = _n(k2.get("nil_kwt")) - bayar.get(nk2, 0.0) - lebih.get(nk2, 0.0)
-                        if sisa2 > 0.5:
-                            ambil = min(sel, sisa2)
-                            lebih[nk2] = lebih.get(nk2, 0.0) + ambil
-                            sel -= ambil
     hasil = []
     for s in siklus:
         no = s["no_do"]
@@ -149,7 +134,7 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
             tot = sum(peta.values())
             porsi = (peta.get(no, 0.0) / tot) if tot > 0 and no in peta else (1.0 / max(len(peta), 1) if peta else 1.0)
             nilai_sj = nilai * porsi
-            bayar_sj = min((bayar.get(nk, 0.0) + lebih.get(nk, 0.0)) * porsi, nilai_sj) if nilai_sj else 0.0
+            bayar_sj = min(bayar.get(nk, 0.0) * porsi, nilai_sj) if nilai_sj else 0.0
             tk = _tgl((kw.get(nk) or {}).get("tgl_kwt"))
             piutang = max(nilai_sj - bayar_sj, 0.0)
             tb = tgl_bayar.get(nk)
@@ -168,6 +153,21 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
     # Kwitansi lama yang surat jalannya tidak ada di data SJ (mis. sebelum 2026) tetapi masih ada piutang
     sudah = {r["no_kwt"] for r in hasil if r["no_kwt"]}
     kcus = {_s(kw[x_].get("k_cus")) for x_ in sudah if x_ in kw and _s(kw[x_].get("k_cus"))}
+    def _no6(x_):
+        m_ = re.search(r"(\d{6,})", x_)
+        return int(m_.group(1)) if m_ else None
+    lebih = {}   # kelebihan bayar suatu kwitansi dikompensasikan ke kwitansi customer yang sama bernomor berurutan
+    for nk, k in kw.items():
+        if _s(k.get("k_cus")) in kcus and _s(k.get("type_kwt")).upper() != "U":
+            sel = bayar.get(nk, 0.0) - _n(k.get("nil_kwt"))
+            if sel > 1000 and _no6(nk) is not None:
+                for nk2, k2 in sorted(kw.items()):
+                    if sel > 0.5 and _s(k2.get("k_cus")) == _s(k.get("k_cus")) and _no6(nk2) is not None and abs(_no6(nk2) - _no6(nk)) == 1:
+                        sisa2 = _n(k2.get("nil_kwt")) - bayar.get(nk2, 0.0) - lebih.get(nk2, 0.0)
+                        if sisa2 > 0.5:
+                            ambil = min(sel, sisa2)
+                            lebih[nk2] = lebih.get(nk2, 0.0) + ambil
+                            sel -= ambil
     for nk, k in sorted(kw.items()):
         if nk in sudah or _s(k.get("k_cus")) not in kcus or _s(k.get("type_kwt")).upper() == "U":
             continue
