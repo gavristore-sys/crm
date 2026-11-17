@@ -864,6 +864,28 @@ def info_sinkron():
         st.markdown("<div style='font-size:11px;color:#888;line-height:1.2;margin:-6px 0 -6px 0'>Data DBF terakhir masuk: " + ", ".join(biasa_) + "</div>", unsafe_allow_html=True)
 
 
+@st.fragment
+def daftar_perlu_perhatian(baris, ws, bisa_ubah):
+    """Daftar tugas mendesak di beranda. Tombol Selesai hanya menjalankan ulang bagian ini (halaman tidak dimuat ulang)."""
+    selesai_ = st.session_state.setdefault("_selesai_beranda", set())
+    tampil_ = [b for b in baris if b["id"] not in selesai_]
+    if not tampil_:
+        st.caption("Semua tugas mendesak sudah ditandai selesai.")
+        return
+    for b in tampil_:
+        cb1, cb2 = st.columns([6, 1])
+        cb1.markdown(f"{'🔴' if b['selisih'] < 0 else '🟠'} {b['judul']} · **{b['nama']}** · {b['jatuh_tempo']}")
+        if bisa_ubah and ws is not None and cb2.button("Selesai", key=f"selesai_b_{b['id']}"):
+            try:
+                selesaikan(ws, b["id"])
+            except Exception as e_:
+                st.error(f"Gagal menyimpan: {e_}")
+            else:
+                muat_tugas.clear()
+                selesai_.add(b["id"])
+                st.rerun(scope="fragment")
+
+
 def tombol_muat_ulang(kunci):
     """Segarkan tampilan: kosongkan cache bacaan database. Data DBF masuk sendiri dari komputer kantor (tiap jam)."""
     if st.button("\U0001f504 Segarkan tampilan", key=kunci,
@@ -5391,19 +5413,10 @@ if tab_beranda is not None:
             urgen_ = t_buka[t_buka["selisih"] <= 0].sort_values("tempo")
             if not urgen_.empty:
                 st.markdown("**Perlu perhatian**")
-                _ws_b = sambung_tugas()
-                for _, t_ in urgen_.head(8).iterrows():
-                    cb1, cb2 = st.columns([6, 1])
-                    cb1.markdown(f"{'🔴' if t_['selisih'] < 0 else '🟠'} {t_['judul']} · **{t_['nama_customer'] or 'Internal · ' + (t_['kategori'] or 'Umum')}** · {t_['jatuh_tempo']}")
-                    if bisa_edit and _ws_b is not None and cb2.button("Selesai", key=f"selesai_b_{t_['id']}"):
-                        try:
-                            selesaikan(_ws_b, t_["id"])
-                        except Exception as e_:
-                            st.error(f"Gagal menyimpan: {e_}")
-                        else:
-                            muat_tugas.clear()
-                            st.session_state["pesan"] = "Tugas ditandai selesai."
-                            st.rerun()
+                daftar_perlu_perhatian(
+                    [{"id": t_["id"], "selisih": t_["selisih"], "judul": t_["judul"], "jatuh_tempo": t_["jatuh_tempo"],
+                      "nama": t_["nama_customer"] or "Internal · " + (t_["kategori"] or "Umum")} for _, t_ in urgen_.head(8).iterrows()],
+                    sambung_tugas(), bisa_edit)
         if dasar_hdr:
             d_all = pd.DataFrame(dasar_hdr)
             d_all["kategori"] = d_all["kategori"].replace({pjl.BELUM_KWT: "Belum dikwitansi", pjl.TANPA_KWT: "Belum dikwitansi"})
