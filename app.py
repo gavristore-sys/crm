@@ -865,24 +865,44 @@ def info_sinkron():
 
 
 @st.fragment
-def daftar_perlu_perhatian(baris, ws, bisa_ubah):
-    """Daftar tugas mendesak di beranda. Tombol Selesai hanya menjalankan ulang bagian ini (halaman tidak dimuat ulang)."""
-    selesai_ = st.session_state.setdefault("_selesai_beranda", set())
-    tampil_ = [b for b in baris if b["id"] not in selesai_]
-    if not tampil_:
-        st.caption("Semua tugas mendesak sudah ditandai selesai.")
+def blok_tugas_beranda(ada_aktivitas, bisa_ubah):
+    """Kotak ringkasan tugas dan daftar 'Perlu perhatian' di Beranda. Tombol Selesai hanya menjalankan ulang bagian ini:
+    angka dan daftar diperbarui tanpa memuat ulang seluruh halaman."""
+    t_buka = pd.DataFrame()
+    ws_ = None
+    try:
+        ws_ = sambung_tugas()
+        if ws_ is not None:
+            tg_b = muat_tugas()
+            tg_b = tg_b[(tg_b["status"] != "selesai") & (tg_b["ditugaskan_ke"] == pengguna["username"])]
+            t_buka = tg_b.assign(selisih=(tg_b["tempo"] - pd.Timestamp(hari_ini())).dt.days)
+    except Exception:
+        pass
+    b2_, b3_, b4_ = st.columns(3)
+    b2_.metric("Tugas saya terbuka", len(t_buka))
+    b3_.metric("Terlambat", int((t_buka["selisih"] < 0).sum()) if not t_buka.empty else 0)
+    b4_.metric("Jatuh tempo hari ini", int((t_buka["selisih"] == 0).sum()) if not t_buka.empty else 0)
+    if ada_aktivitas:
+        for kol_, kunci_ in ((b2_, "nav_t1"), (b3_, "nav_t2"), (b4_, "nav_t3")):
+            if kol_.button("Buka", key=kunci_):
+                buka_menu("Aktivitas", None, "Per customer")
+                st.rerun()   # pindah menu = muat ulang seluruh halaman
+    if t_buka.empty:
         return
-    for b in tampil_:
+    urgen_ = t_buka[t_buka["selisih"] <= 0].sort_values("tempo")
+    if urgen_.empty:
+        return
+    st.markdown("**Perlu perhatian**")
+    for _, t_ in urgen_.head(8).iterrows():
         cb1, cb2 = st.columns([6, 1])
-        cb1.markdown(f"{'🔴' if b['selisih'] < 0 else '🟠'} {b['judul']} · **{b['nama']}** · {b['jatuh_tempo']}")
-        if bisa_ubah and ws is not None and cb2.button("Selesai", key=f"selesai_b_{b['id']}"):
+        cb1.markdown(f"{'🔴' if t_['selisih'] < 0 else '🟠'} {t_['judul']} · **{t_['nama_customer'] or 'Internal · ' + (t_['kategori'] or 'Umum')}** · {t_['jatuh_tempo']}")
+        if bisa_ubah and ws_ is not None and cb2.button("Selesai", key=f"selesai_b_{t_['id']}"):
             try:
-                selesaikan(ws, b["id"])
+                selesaikan(ws_, t_["id"])
             except Exception as e_:
                 st.error(f"Gagal menyimpan: {e_}")
             else:
                 muat_tugas.clear()
-                selesai_.add(b["id"])
                 st.rerun(scope="fragment")
 
 
@@ -2927,6 +2947,104 @@ if tab1 is not None:
                                 st.session_state["pesan"] = f"Tersimpan untuk {len(ids)} baris." + pesan_mk
                                 st.rerun()
 
+@st.fragment
+def _tugas_lintas_customer():
+    """Daftar tugas customer yang terbuka (lintas customer). Tombol Selesai hanya menjalankan ulang bagian ini."""
+    kunci_ok_a = set(df["nama_customer"].map(kunci_nama))
+    hari_a = pd.Timestamp(hari_ini())
+    try:
+        tg_a = muat_tugas() if sambung_tugas() is not None else pd.DataFrame()
+    except Exception as e:
+        tg_a = pd.DataFrame()
+        st.warning(f"Tugas gagal dimuat: {e}")
+    if tg_a.empty:
+        st.caption("Belum ada tugas.")
+        return
+    tg_a = tg_a[(tg_a["status"] != "selesai") & tg_a["kunci"].isin(kunci_ok_a)]
+    saya_a = st.checkbox("Hanya tugas saya", value=True, key="akt_tg_saya")
+    if saya_a:
+        tg_a = tg_a[(tg_a["ditugaskan_ke"] == pengguna["username"]) | (tg_a["dibuat_oleh"] == pengguna["username"])]
+    tg_a = tg_a.sort_values("tempo", na_position="last")
+    if tg_a.empty:
+        st.success("Tidak ada tugas customer yang terbuka.")
+        return
+    tt_a = pd.DataFrame({"Customer": tg_a["nama_customer"], "Tugas": tg_a["judul"], "Jatuh tempo": tg_a["jatuh_tempo"],
+                         "Terlambat (hari)": [max((hari_a - t_).days, 0) if pd.notna(t_) else None for t_ in tg_a["tempo"]],
+                         "Ditugaskan ke": tg_a["ditugaskan_ke"]})
+    n_tbl = st.session_state.get("akt_tbl_tugas_n", 0)   # naik tiap Selesai agar pilihan baris direset
+    sel_t = st.dataframe(tt_a, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key=f"akt_tbl_tugas_{n_tbl}")
+    if not sel_t.selection.rows:
+        return
+    _t_pilih = tg_a.iloc[sel_t.selection.rows[0]]
+    st.caption(f"Terpilih: {_t_pilih['judul']} · {_t_pilih['nama_customer']}")
+    bt_a, bt_b, _ = st.columns([1, 1, 4])
+    if bt_a.button("Buka customer", key="akt_tg_buka"):
+        st.session_state["akt_buka"] = _t_pilih["kunci"]
+        st.session_state["akt_sub"] = "Tugas"
+        st.rerun()   # pindah customer = muat ulang seluruh halaman
+    if bisa_edit and bt_b.button("Selesai", key="akt_tg_selesai", type="primary"):
+        try:
+            selesaikan(sambung_tugas(), _t_pilih["id"])
+        except Exception as e_:
+            st.error(f"Gagal menyimpan: {e_}")
+        else:
+            muat_tugas.clear()
+            st.session_state["akt_tbl_tugas_n"] = n_tbl + 1
+            st.rerun(scope="fragment")
+
+
+@st.fragment
+def _tugas_internal_tabel(ws_t):
+    """Metrik dan tabel tugas internal terbuka. Tombol Selesai hanya menjalankan ulang bagian ini (tanpa memuat ulang halaman).
+    Memilih baris tetap memuat ulang halaman satu kali supaya form ubah di bawah ikut menyesuaikan.
+    Mengembalikan True bila ada baris terpilih (form ubah dibuka)."""
+    hari = pd.Timestamp(hari_ini())
+    tg = muat_tugas()
+    if pengguna["peran"] != "admin":  # tugas customer yang boleh dilihat + tugas internal milik/untuk sendiri
+        internal_ = (tg["nama_customer"].str.strip() == "") & ((tg["dibuat_oleh"] == pengguna["username"]) | (tg["ditugaskan_ke"] == pengguna["username"]))
+        tg = tg[tg["kunci"].isin(set(df["nama_customer"].map(kunci_nama))) | internal_]
+    saya = st.checkbox("Hanya tugas saya", value=True)
+    buka = tg[tg["status"] != "selesai"]
+    buka = buka[buka["nama_customer"].astype(str).str.strip() == ""]   # tugas customer ada di Aktivitas > Per customer
+    if saya:
+        buka = buka[buka["ditugaskan_ke"] == pengguna["username"]]
+    buka = buka.assign(selisih=(buka["tempo"] - hari).dt.days).sort_values(["tempo", "id"])
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Terlambat", int((buka["selisih"] < 0).sum()))
+    m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
+    m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
+    if buka.empty:
+        st.caption("Tidak ada tugas internal yang terbuka. Tugas internal dibuat di bawah; tugas customer ada di Aktivitas > Per customer.")
+        return False
+    tt_i = pd.DataFrame({"Tugas": buka["judul"], "Kategori": buka["kategori"].replace("", "Umum"),
+                         "Jatuh tempo": buka["jatuh_tempo"].replace("", "tanpa tanggal"),
+                         "Terlambat (hari)": [max(-int(s_), 0) if pd.notna(s_) else None for s_ in buka["selisih"]],
+                         "Ditugaskan ke": buka["ditugaskan_ke"]})
+    n_tbl = st.session_state.get("tbl_tugas_int_n", 0)   # naik tiap Selesai agar pilihan baris direset
+    sel_i = st.dataframe(tt_i, hide_index=True, width="stretch", on_select="rerun",
+                         selection_mode="single-row", key=f"tbl_tugas_internal_{n_tbl}")
+    if not sel_i.selection.rows:
+        return False
+    _ti = buka.iloc[sel_i.selection.rows[0]]
+    st.caption(f"Terpilih: {_ti['judul']} (form ubah ada di bawah)")
+    if st.session_state.get("_ti_last") != _ti["id"]:
+        st.session_state["_ti_last"] = _ti["id"]
+        st.session_state["pilih_tugas_tab"] = _ti["id"]
+        st.rerun()   # sekali, agar form ubah di bawah memuat tugas yang dipilih
+    if bisa_edit and st.button("Selesai", key="tg_int_selesai", type="primary"):
+        try:
+            selesaikan(ws_t, _ti["id"])
+        except Exception as e_:
+            st.error(f"Gagal menyimpan: {e_}")
+        else:
+            muat_tugas.clear()
+            st.session_state["tbl_tugas_int_n"] = n_tbl + 1
+            st.session_state.pop("_ti_last", None)
+            st.rerun(scope="fragment")
+    return bisa_edit
+
+
 def _tugas_terbuka_customer():
     """Tabel tugas terbuka yang berkaitan dengan customer (tugas internal ada di Aktivitas > Tugas Internal)."""
     ws_t = sambung_tugas()
@@ -3063,43 +3181,7 @@ if tab_akt is not None and _akt_utama == "Per customer":
             hari_a = pd.Timestamp(hari_ini())
             tab_lt, tab_lk = st.tabs(["Tugas terbuka", "Keluhan terbuka"])
             with tab_lt:
-                try:
-                    tg_a = muat_tugas() if sambung_tugas() is not None else pd.DataFrame()
-                except Exception as e:
-                    tg_a = pd.DataFrame()
-                    st.warning(f"Tugas gagal dimuat: {e}")
-                if tg_a.empty:
-                    st.caption("Belum ada tugas.")
-                else:
-                    tg_a = tg_a[(tg_a["status"] != "selesai") & tg_a["kunci"].isin(kunci_ok_a)]
-                    saya_a = st.checkbox("Hanya tugas saya", value=True, key="akt_tg_saya")
-                    if saya_a:
-                        tg_a = tg_a[(tg_a["ditugaskan_ke"] == pengguna["username"]) | (tg_a["dibuat_oleh"] == pengguna["username"])]
-                    tg_a = tg_a.sort_values("tempo", na_position="last")
-                    if tg_a.empty:
-                        st.success("Tidak ada tugas customer yang terbuka.")
-                    else:
-                        tt_a = pd.DataFrame({"Customer": tg_a["nama_customer"], "Tugas": tg_a["judul"], "Jatuh tempo": tg_a["jatuh_tempo"],
-                                             "Terlambat (hari)": [max((hari_a - t_).days, 0) if pd.notna(t_) else None for t_ in tg_a["tempo"]],
-                                             "Ditugaskan ke": tg_a["ditugaskan_ke"]})
-                        sel_t = st.dataframe(tt_a, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="akt_tbl_tugas")
-                        if sel_t.selection.rows:
-                            _t_pilih = tg_a.iloc[sel_t.selection.rows[0]]
-                            st.caption(f"Terpilih: {_t_pilih['judul']} · {_t_pilih['nama_customer']}")
-                            bt_a, bt_b, _ = st.columns([1, 1, 4])
-                            if bt_a.button("Buka customer", key="akt_tg_buka"):
-                                st.session_state["akt_buka"] = _t_pilih["kunci"]
-                                st.session_state["akt_sub"] = "Tugas"
-                                st.rerun()
-                            if bisa_edit and bt_b.button("Selesai", key="akt_tg_selesai", type="primary"):
-                                try:
-                                    selesaikan(sambung_tugas(), _t_pilih["id"])
-                                except Exception as e_:
-                                    st.error(f"Gagal menyimpan: {e_}")
-                                else:
-                                    muat_tugas.clear()
-                                    st.session_state["pesan"] = "Tugas ditandai selesai."
-                                    st.rerun()
+                _tugas_lintas_customer()
             with tab_lk:
                 try:
                     kl_a = muat_keluhan() if sambung_keluhan() is not None else pd.DataFrame()
@@ -3325,44 +3407,7 @@ if tab_tugas is not None:
                 internal_ = (tg["nama_customer"].str.strip() == "") & ((tg["dibuat_oleh"] == pengguna["username"]) | (tg["ditugaskan_ke"] == pengguna["username"]))
                 tg = tg[tg["kunci"].isin(set(df["nama_customer"].map(kunci_nama))) | internal_]
             tg_semua_t = tg
-            saya = st.checkbox("Hanya tugas saya", value=True)
-            buka = tg[tg["status"] != "selesai"]
-            buka = buka[buka["nama_customer"].astype(str).str.strip() == ""]   # tugas customer ada di Aktivitas > Per customer
-            if saya:
-                buka = buka[buka["ditugaskan_ke"] == pengguna["username"]]
-            buka = buka.assign(selisih=(buka["tempo"] - hari).dt.days).sort_values(["tempo", "id"])
-
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Terlambat", int((buka["selisih"] < 0).sum()))
-            m2.metric("Hari ini", int((buka["selisih"] == 0).sum()))
-            m3.metric("7 hari ke depan", int(((buka["selisih"] > 0) & (buka["selisih"] <= 7)).sum()))
-            if buka.empty:
-                st.caption("Tidak ada tugas internal yang terbuka. Tugas internal dibuat di bawah; tugas customer ada di Aktivitas > Per customer.")
-
-            _ti_edit = False
-            if not buka.empty:
-                tt_i = pd.DataFrame({"Tugas": buka["judul"], "Kategori": buka["kategori"].replace("", "Umum"),
-                                     "Jatuh tempo": buka["jatuh_tempo"].replace("", "tanpa tanggal"),
-                                     "Terlambat (hari)": [max(-int(s_), 0) if pd.notna(s_) else None for s_ in buka["selisih"]],
-                                     "Ditugaskan ke": buka["ditugaskan_ke"]})
-                sel_i = st.dataframe(tt_i, hide_index=True, width="stretch", on_select="rerun",
-                                     selection_mode="single-row", key="tbl_tugas_internal")
-                if sel_i.selection.rows:
-                    _ti = buka.iloc[sel_i.selection.rows[0]]
-                    st.caption(f"Terpilih: {_ti['judul']} (form ubah ada di bawah)")
-                    if st.session_state.get("_ti_last") != _ti["id"]:
-                        st.session_state["_ti_last"] = _ti["id"]
-                        st.session_state["pilih_tugas_tab"] = _ti["id"]
-                    _ti_edit = bisa_edit
-                    if bisa_edit and st.button("Selesai", key="tg_int_selesai", type="primary"):
-                        try:
-                            selesaikan(ws_t, _ti["id"])
-                        except Exception as e_:
-                            st.error(f"Gagal menyimpan: {e_}")
-                        else:
-                            muat_tugas.clear()
-                            st.session_state["pesan"] = "Tugas ditandai selesai."
-                            st.rerun()
+            _ti_edit = _tugas_internal_tabel(ws_t)
 
             if bisa_input:
                 with st.expander("Buat tugas internal (tanpa customer)"):
@@ -5393,30 +5438,7 @@ if tab_beranda is not None:
         tombol_muat_ulang("bt_muat_ulang")
         hari_b = pd.Timestamp(hari_ini())
         n_cus_b = int(df["nama_customer"].map(kunci_nama).nunique())
-        t_buka = pd.DataFrame()
-        try:
-            if sambung_tugas() is not None:
-                tg_b = muat_tugas()
-                tg_b = tg_b[(tg_b["status"] != "selesai") & (tg_b["ditugaskan_ke"] == pengguna["username"])]
-                t_buka = tg_b.assign(selisih=(tg_b["tempo"] - hari_b).dt.days)
-        except Exception:
-            pass
-        b2_, b3_, b4_ = st.columns(3)
-        b2_.metric("Tugas saya terbuka", len(t_buka))
-        b3_.metric("Terlambat", int((t_buka["selisih"] < 0).sum()) if not t_buka.empty else 0)
-        b4_.metric("Jatuh tempo hari ini", int((t_buka["selisih"] == 0).sum()) if not t_buka.empty else 0)
-        if "Aktivitas" in menu_ok:
-            b2_.button("Buka", key="nav_t1", on_click=buka_menu, args=("Aktivitas", None, "Per customer"))
-            b3_.button("Buka", key="nav_t2", on_click=buka_menu, args=("Aktivitas", None, "Per customer"))
-            b4_.button("Buka", key="nav_t3", on_click=buka_menu, args=("Aktivitas", None, "Per customer"))
-        if not t_buka.empty:
-            urgen_ = t_buka[t_buka["selisih"] <= 0].sort_values("tempo")
-            if not urgen_.empty:
-                st.markdown("**Perlu perhatian**")
-                daftar_perlu_perhatian(
-                    [{"id": t_["id"], "selisih": t_["selisih"], "judul": t_["judul"], "jatuh_tempo": t_["jatuh_tempo"],
-                      "nama": t_["nama_customer"] or "Internal · " + (t_["kategori"] or "Umum")} for _, t_ in urgen_.head(8).iterrows()],
-                    sambung_tugas(), bisa_edit)
+        blok_tugas_beranda("Aktivitas" in menu_ok, bisa_edit)
         if dasar_hdr:
             d_all = pd.DataFrame(dasar_hdr)
             d_all["kategori"] = d_all["kategori"].replace({pjl.BELUM_KWT: "Belum dikwitansi", pjl.TANPA_KWT: "Belum dikwitansi"})
