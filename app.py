@@ -4443,7 +4443,7 @@ if tab_sj is not None:
                     m2_.metric("Penerimaan", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["terima"].values())) + " kg")
                     m3_.metric("Pengeluaran", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["keluar"].values())) + " kg")
                     m5_.metric("Penjualan kontraktor", fk_(skh.jumlah(lap_sh["keluar"].get("Penjualan (Kontraktor)", {}), 1, n_sh)) + " kg")
-                    m4_.metric("Saldo akhir", fk_(lap_sh["saldo"][n_sh]) + " kg")
+                    m4_.metric("Stok akhir", fk_(lap_sh["saldo"][n_sh]) + " kg")
                     tampil_sh = df_sh.copy()
                     for c_ in kepala_sh[1:]:
                         tampil_sh[c_] = [("-" if v_ is None or pd.isna(v_) or v_ == 0 else fk_(v_)) for v_ in df_sh[c_]]

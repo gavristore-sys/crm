@@ -229,7 +229,7 @@ def ke_tabel(lap):
     rows += [baris(b, lap["keluar"][b]) for b in BARIS_KELUAR]
     tk = total(lap["keluar"].values())
     rows.append(baris("JUMLAH PENGELUARAN", tk))
-    rows.append(["SALDO AKHIR"] + [lap["saldo"][d] for d in lap["hari"]] + [None, None, lap["saldo"][n]])
+    rows.append(["STOK AKHIR"] + [lap["saldo"][d] for d in lap["hari"]] + [None, None, lap["saldo"][n]])
     return kepala, rows
 
 
