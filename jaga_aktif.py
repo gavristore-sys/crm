@@ -4,7 +4,7 @@
                                   >= JEDA_JAM jam (atau tabel/DB tidak terbaca: lebih aman membangunkan).
   python jaga_aktif.py bangun  -> buka aplikasi dengan browser sungguhan (Playwright), tekan tombol bangunkan bila ada.
 
-Aktivitas dicatat aplikasi (app.py: catat_aktivitas) di tabel crm.aktivitas_web hanya untuk pengguna yang sudah login,
+Aktivitas dicatat aplikasi (app.py: catat_aktivitas) di tabel pasar.aktivitas_web hanya untuk pengguna yang sudah login,
 jadi kunjungan robot ini (hanya halaman login) tidak dihitung sebagai aktivitas."""
 import os
 import sys
@@ -19,7 +19,7 @@ def jam_sejak_aktivitas(dsn):
     con = psycopg2.connect(dsn, connect_timeout=15)
     try:
         cur = con.cursor()
-        cur.execute("SELECT max(waktu) FROM crm.aktivitas_web")
+        cur.execute("SELECT max(waktu) FROM pasar.aktivitas_web")
         t = cur.fetchone()[0]
     finally:
         con.close()

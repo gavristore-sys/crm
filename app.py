@@ -1346,9 +1346,9 @@ def catat_aktivitas(username):
         con = psycopg2.connect(bersihkan_dsn(st.secrets["database_url"]), connect_timeout=10)
         try:
             cur = con.cursor()
-            cur.execute("CREATE SCHEMA IF NOT EXISTS crm")
-            cur.execute("CREATE TABLE IF NOT EXISTS crm.aktivitas_web (username text PRIMARY KEY, waktu timestamptz NOT NULL)")
-            cur.execute("INSERT INTO crm.aktivitas_web (username, waktu) VALUES (%s, now()) "
+            cur.execute("CREATE SCHEMA IF NOT EXISTS pasar")   # skema yang sama dengan data pasar: akun GitHub Actions sudah boleh membacanya
+            cur.execute("CREATE TABLE IF NOT EXISTS pasar.aktivitas_web (username text PRIMARY KEY, waktu timestamptz NOT NULL)")
+            cur.execute("INSERT INTO pasar.aktivitas_web (username, waktu) VALUES (%s, now()) "
                         "ON CONFLICT (username) DO UPDATE SET waktu = now()", (username,))
             con.commit()
         finally:
