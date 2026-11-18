@@ -1,7 +1,7 @@
 name: Jaga aplikasi tidak tidur
 on:
   schedule:
-    - cron: "17 * * * *"   # tiap jam; baru bertindak bila tidak ada aktivitas pengguna >= 6 jam
+    - cron: "17 */6 * * *"   # tiap 6 jam; baru bertindak bila tidak ada aktivitas pengguna >= 6 jam
   workflow_dispatch:
     inputs:
       paksa:
