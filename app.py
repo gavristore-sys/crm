@@ -4438,10 +4438,11 @@ if tab_sj is not None:
                     kepala_sh, baris_sh = skh.ke_tabel(lap_sh)
                     df_sh = pd.DataFrame(baris_sh, columns=kepala_sh)
                     n_sh = len(lap_sh["hari"])
-                    m1_, m2_, m3_, m4_ = st.columns(4)
+                    m1_, m2_, m3_, m5_, m4_ = st.columns(5)
                     m1_.metric("Saldo awal bulan", fk_(lap_sh["saldo_awal"]) + " kg")
                     m2_.metric("Penerimaan", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["terima"].values())) + " kg")
                     m3_.metric("Pengeluaran", fk_(sum(skh.jumlah(v_, 1, n_sh) for v_ in lap_sh["keluar"].values())) + " kg")
+                    m5_.metric("Penjualan kontraktor", fk_(skh.jumlah(lap_sh["keluar"].get("Penjualan (Kontraktor)", {}), 1, n_sh)) + " kg")
                     m4_.metric("Saldo akhir", fk_(lap_sh["saldo"][n_sh]) + " kg")
                     tampil_sh = df_sh.copy()
                     for c_ in kepala_sh[1:]:
