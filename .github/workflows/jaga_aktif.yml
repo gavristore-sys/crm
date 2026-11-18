@@ -1,0 +1,29 @@
+name: Jaga aplikasi tidak tidur
+on:
+  schedule:
+    - cron: "17 * * * *"   # tiap jam; baru bertindak bila tidak ada aktivitas pengguna >= 6 jam
+  workflow_dispatch:
+    inputs:
+      paksa:
+        description: "Bangunkan sekarang walau ada aktivitas (uji)"
+        default: "false"
+jobs:
+  jaga:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install psycopg2-binary
+      - id: cek
+        run: python jaga_aktif.py cek
+        env:
+          PASAR_DATABASE_URL: ${{ secrets.PASAR_DATABASE_URL }}
+          PAKSA: ${{ github.event.inputs.paksa }}
+      - if: steps.cek.outputs.bangun == 'ya'
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          python jaga_aktif.py bangun

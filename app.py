@@ -1334,6 +1334,31 @@ else:
         halaman_masuk(ws_p)
     if ws_p is not None:
         _pasang_cookie_login(ws_p, pengguna)
+def catat_aktivitas(username):
+    """Catat 'ada pengguna aktif' (paling sering tiap 5 menit per sesi). Dipakai workflow jaga_aktif untuk tahu kapan
+    aplikasi sepi. Gagal mencatat tidak boleh mengganggu aplikasi."""
+    try:
+        if "database_url" not in st.secrets or time.time() - st.session_state.get("_akt_catat", 0) < 300:
+            return
+        st.session_state["_akt_catat"] = time.time()
+        import psycopg2
+        from pgsheet import bersihkan_dsn
+        con = psycopg2.connect(bersihkan_dsn(st.secrets["database_url"]), connect_timeout=10)
+        try:
+            cur = con.cursor()
+            cur.execute("CREATE SCHEMA IF NOT EXISTS crm")
+            cur.execute("CREATE TABLE IF NOT EXISTS crm.aktivitas_web (username text PRIMARY KEY, waktu timestamptz NOT NULL)")
+            cur.execute("INSERT INTO crm.aktivitas_web (username, waktu) VALUES (%s, now()) "
+                        "ON CONFLICT (username) DO UPDATE SET waktu = now()", (username,))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:
+        pass
+
+
+if ws_p is not None:
+    catat_aktivitas(pengguna["username"])
 hak = hak_efektif(pengguna["peran"], muat_hak().get(pengguna["username"].strip().lower()))
 menu_ok = [m for m in MENU_APLIKASI if m in hak["menu"]]  # menu yang boleh ditampilkan
 bisa_input, bisa_edit = hak["input"], hak["edit"]
