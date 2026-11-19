@@ -24,7 +24,7 @@ def test_tab_modern():
 
 
 def test_baris_total_dan_qty_so_bukan_rit():
-    tab = [["No", "No mobil", "Vol SO", "supir", "volume", "unit", "Sisa", "isi tgl", "Stok Masuk ke"],
+    tab = [["No", "No mobil", "Vol SO", "supir", "volume", "unit", "Sisa", "isi tgl"],
            ["", "", "100.000"],
            ["1", "B 9370 PFA", "", "Dwi", "18.420", "Cirebon", "81.580", "4-9-2026"],
            ["", "Qty SO", "", "Total Ambil Nota", "399.500", "Selisih nota", "500"],
@@ -33,11 +33,14 @@ def test_baris_total_dan_qty_so_bukan_rit():
     assert len(p["baris"]) == 1 and p["total_so"] == 100000
 
 
-def test_tab_format_lama_dilewati():
+def test_tab_lama_tanpa_tanggal_dan_so():
     tab = [["No", "No mobil", "supir", "volume", "unit"],
            ["1", "B 9427 PFA", "Yoyo", "19.240", "Cirebon"],
-           ["Total", "", "180000", "19.240", ""]]
-    assert ik.parse_tab("9 des 2024", tab) == []
+           ["2", "B 9429 PFA", "Sunata", "18.270", "Cirebon"],
+           ["Total", "", "180000", "37.510", ""]]
+    (p,) = ik.parse_tab("9 des 2024", tab)
+    assert p["baris"][0]["tanggal"] == "2024-12-09" and p["total_so"] == 180000
+    assert p["baris"][-1]["sisa"] == 180000 - 37510
 
 
 def test_tab_rekap_dilewati_dan_per_bulan():
