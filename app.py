@@ -74,6 +74,7 @@ import biaya_kendaraan
 import kalkulasi_pdf
 import stok_keluar as stk
 import stok_harian as skh
+import isi_kilang
 import nomor_surat as nsr
 import surat_pdf
 import ttd_pad
@@ -2368,12 +2369,12 @@ _MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi", "Keluhan")   # tidak l
 nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
             + (["Wawasan", "Konten", "Asisten", "Pengguna"] if pengguna["peran"] == "admin" else []))
 # Piutang dan Rencana vs realisasi: menu sendiri (hak aksesnya ikut menu Penjualan & Pengiriman); isinya tetap dari blok Penjualan & Pengiriman
-MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi", "Stok harian")
+MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi", "Stok harian", "Isi Kilang")
 if "Penjualan & Pengiriman" in nama_tab:
     _ip = nama_tab.index("Penjualan & Pengiriman") + 1
     nama_tab[_ip:_ip] = list(MENU_PISAH)
 # urutan sidebar: bagian atas tetap, sisanya di bawahnya menurut urutan semula
-_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Rekap Hutang", "Piutang", "Rencana vs realisasi", "Stok harian",
+_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Rekap Hutang", "Piutang", "Rencana vs realisasi", "Stok harian", "Isi Kilang",
               "Data Biaya", "Asisten", "Konten", "Wawasan", "Pelanggan dan Grup", "Penjualan & Pengiriman", "Pengguna", "Kendaraan & Supir - Kernet"]
 nama_tab = [m for m in _MENU_ATAS if m in nama_tab] + [m for m in nama_tab if m not in _MENU_ATAS]
 if not menu_ok and pengguna["peran"] != "admin":
@@ -2381,7 +2382,7 @@ if not menu_ok and pengguna["peran"] != "admin":
 IKON_MENU = {"Konten": ":material/campaign:", "Wawasan": ":material/insights:", "Asisten": ":material/smart_toy:", "Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
              "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
-             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Stok harian": ":material/warehouse:", "Pengguna": ":material/admin_panel_settings:"}
+             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Stok harian": ":material/warehouse:", "Isi Kilang": ":material/oil_barrel:", "Pengguna": ":material/admin_panel_settings:"}
 MENU_PP = "Penjualan & Pengiriman"
 # nama tampilan menu; kunci asli tetap dipakai untuk hak akses yang sudah tersimpan
 LABEL_MENU = {"Piutang": "Piutang & Pemakaian Plafon"}
@@ -3599,7 +3600,7 @@ if tab_sj is not None:
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
             tombol_muat_ulang("sj_muat_ulang")
             tampil = pilih_menu if pilih_menu in MENU_PISAH else st.session_state["nav_sub"]   # dipilih lewat submenu di sidebar
-            if tampil not in ("Piutang", "Rekap Hutang", "Stok harian"):
+            if tampil not in ("Piutang", "Rekap Hutang", "Stok harian", "Isi Kilang"):
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("Surat jalan", len(sj_list) - n_batal)
                 m2.metric("Belum dicocokkan", n_belum)
@@ -4519,6 +4520,66 @@ if tab_sj is not None:
                                 kdb.simpan_tabel(skh.ws_manual(sh_sk), skh.KOLOM_MANUAL, ed_sh.fillna("").to_dict("records"))
                                 st.session_state["pesan"] = "Tabel input stok diperbarui."
                                 st.rerun()
+
+            elif tampil == "Isi Kilang":
+                @st.cache_data(ttl=300, show_spinner="Membaca data isi kilang dari Google Sheet...")
+                def muat_isi_kilang(sid):
+                    return isi_kilang.baca_semua(drive_io.buat_sesi(st.secrets), sid)
+                daftar_ik, galat_ik = [], ""
+                if not _rahasia("sheet_kilang_id"):
+                    galat_ik = ("`sheet_kilang_id` belum diisi di Secrets (alamat atau ID Google Sheet Data Isi Kilang & AMU Pertamina Cilacap).")
+                else:
+                    try:
+                        daftar_ik = muat_isi_kilang(skh.id_sheet(_rahasia("sheet_kilang_id")))
+                    except Exception as e_:
+                        galat_ik = (f"Sheet Kilang belum terbaca ({e_}). Pastikan Sheet dibagikan (Viewer) ke email service account di Secrets, "
+                                    "lalu klik Segarkan.")
+                if galat_ik:
+                    st.warning(galat_ik)
+                if st.button("Segarkan data kilang", key="ik_segar"):
+                    muat_isi_kilang.clear()
+                    st.rerun()
+                if daftar_ik:
+                    fk_ik = lambda v_: f"{int(round(v_)):,}".replace(",", ".")
+                    tgl_id = lambda iso_: f"{iso_[8:10]}-{iso_[5:7]}-{iso_[:4]}" if len(iso_) == 10 else ""
+                    urut_ik = sorted(daftar_ik, key=lambda t_: t_["mulai"], reverse=True)
+                    tahun_ik = sorted({t_["mulai"][:4] for t_ in daftar_ik if t_["mulai"]}, reverse=True)
+                    pil_th = st.radio("Tahun", ["Semua"] + tahun_ik, horizontal=True, key="ik_tahun")
+                    urut_f = [t_ for t_ in urut_ik if pil_th == "Semua" or t_["mulai"][:4] == pil_th]
+                    t1_, t2_, t3_, t4_ = st.columns(4)
+                    t1_.metric("Nota / SO", len(urut_f))
+                    t2_.metric("Total terisi", fk_ik(sum(t_["total_isi"] for t_ in urut_f)) + " kg")
+                    t3_.metric("Rit", sum(len(t_["baris"]) for t_ in urut_f))
+                    t4_.metric("Rata-rata per rit", fk_ik(sum(t_["total_isi"] for t_ in urut_f) / max(1, sum(len(t_["baris"]) for t_ in urut_f))) + " kg")
+                    bln_ik = {k_: v_ for k_, v_ in isi_kilang.per_bulan(urut_f).items()}
+                    if bln_ik:
+                        st.markdown("**Volume isi per bulan (ton)**")
+                        st.bar_chart(pd.DataFrame({"Ton": [round(v_["kg"] / 1000, 1) for v_ in bln_ik.values()]}, index=list(bln_ik.keys())))
+                    st.markdown("**Rekap per nota / SO**")
+                    rek_ik = pd.DataFrame([{"Nota / SO": t_["judul"], "Mulai": tgl_id(t_["mulai"]), "Selesai": tgl_id(t_["selesai"]),
+                                            "Volume SO (kg)": t_["total_so"], "Terisi (kg)": t_["total_isi"],
+                                            "Sisa / (lebih) (kg)": t_["selisih"], "Rit": len(t_["baris"])} for t_ in urut_f])
+                    st.dataframe(rek_ik.style.format({c_: fk_ik for c_ in ("Volume SO (kg)", "Terisi (kg)", "Sisa / (lebih) (kg)")}),
+                                 hide_index=True, width="stretch")
+                    st.markdown("**Rincian per nota**")
+                    pil_ik = st.selectbox("Nota / SO", [t_["tab"] for t_ in urut_f], key="ik_nota",
+                                          format_func=lambda n_: next(f"{t_['tab']} · {t_['judul']}" for t_ in urut_f if t_["tab"] == n_))
+                    tk = next(t_ for t_ in urut_f if t_["tab"] == pil_ik)
+                    st.caption(tk["judul"])
+                    d1_, d2_, d3_, d4_ = st.columns(4)
+                    d1_.metric("Volume SO", fk_ik(tk["total_so"]) + " kg", help="SO awal + tambahan: " + (", ".join(f"+{fk_ik(a_['kg'])}" for a_ in tk["tambahan"]) or "tanpa tambahan"))
+                    d2_.metric("Terisi", fk_ik(tk["total_isi"]) + " kg")
+                    d3_.metric("Sisa" if tk["selisih"] >= 0 else "Lebih ambil", fk_ik(abs(tk["selisih"])) + " kg")
+                    d4_.metric("Rit", len(tk["baris"]))
+                    if tk["tambahan"]:
+                        st.caption("Tambahan: " + "; ".join(f"{fk_ik(a_['kg'])} kg {a_['ket']}".strip() for a_ in tk["tambahan"]))
+                    tabel_ik = pd.DataFrame([{"No": i_ + 1, "Tanggal isi": tgl_id(b_["tanggal"]), "No. mobil": b_["mobil"], "Supir": b_["supir"],
+                                              "Volume (kg)": b_["kg"], "Stok masuk ke / unit": b_["stok_masuk"] or b_["unit"],
+                                              "Tujuan": b_["tujuan"], "Sisa (kg)": b_["sisa"]} for i_, b_ in enumerate(tk["baris"])])
+                    st.dataframe(tabel_ik.style.format({"Volume (kg)": fk_ik, "Sisa (kg)": fk_ik}), hide_index=True, width="stretch")
+                    st.download_button("Unduh CSV rincian", tabel_ik.to_csv(index=False).encode("utf-8-sig"), f"isi_kilang_{pil_ik.replace(' ', '_')}.csv", "text/csv")
+                    st.caption("Sumber: Google Sheet Data Isi Kilang & AMU Pertamina Cilacap (satu tab = satu nota/SO), diperbarui otomatis tiap 5 menit "
+                               "atau klik Segarkan. Sisa dihitung berurutan dari volume SO dan tambahan nota.")
 
             elif tampil == "Rekap supir & kenek":
                 if not sj_list:
