@@ -46,6 +46,7 @@ def parse_tab(judul_tab, nilai):
     jso, jsup = kol.get("vol so", -1), kol.get("supir", -1)
     jtgl, jun = kol.get("isi tgl", -1), kol.get("unit", -1)
     jmasuk = kol.get("stok masuk ke", -1)
+    jlok = kol.get("lokasi isi", -1)   # Kilang / AMU; kolom ini baru ada mulai input dari web (kosong di data lama)
     jtuj = kol.get("tujuan", -1)
     tgl_bawaan = _tanggal_dari_teks(judul_baris) or _tanggal_dari_teks(judul_tab)
 
@@ -81,6 +82,7 @@ def parse_tab(judul_tab, nilai):
                 "tanggal": skh.tanggal_iso(ambil(r, jtgl)) or tgl_bawaan,
                 "mobil": mobil, "supir": ambil(r, jsup).title(), "kg": kg,
                 "unit": ambil(r, jun), "stok_masuk": ambil(r, jmasuk), "tujuan": ambil(r, jtuj),
+                "lokasi": ambil(r, jlok),
             })
     if not segs:
         return []
@@ -159,13 +161,13 @@ def _letak(nilai):
         return None, None
     akhir = ih
     for i in range(ih + 1, len(nilai)):
-        if any(_sel(nilai, i, j) for j in range(1, 9)):
+        if any(_sel(nilai, i, j) for j in range(1, 10)):
             akhir = i
     return ih, akhir
 
 
-def rencana_rit(nilai, mobil, supir, kg, unit, tgl, masuk):
-    """(nomor baris Sheet 1-based, [A..I]) untuk satu rit baru di bawah data terakhir tab."""
+def rencana_rit(nilai, mobil, supir, kg, unit, tgl, masuk, lokasi=""):
+    """(nomor baris Sheet 1-based, [A..J]) untuk satu rit baru di bawah data terakhir tab; J = lokasi isi (Kilang/AMU)."""
     ih, akhir = _letak(nilai)
     if ih is None:
         raise ValueError("Baris judul kolom (No mobil, volume) tidak ditemukan di tab ini.")
@@ -179,7 +181,7 @@ def rencana_rit(nilai, mobil, supir, kg, unit, tgl, masuk):
         sisa = f"=C{p}-E{r}"
     else:
         no, sisa = f"=A{p}+1", f"=G{p}-E{r}"
-    return r, [no, str(mobil).strip().upper(), "", str(supir).strip(), float(kg), str(unit).strip(), sisa, serial_tanggal(tgl), str(masuk).strip()]
+    return r, [no, str(mobil).strip().upper(), "", str(supir).strip(), float(kg), str(unit).strip(), sisa, serial_tanggal(tgl), str(masuk).strip(), str(lokasi).strip()]
 
 
 def rencana_tambahan(nilai, kg, keterangan):
@@ -187,7 +189,7 @@ def rencana_tambahan(nilai, kg, keterangan):
     ih, akhir = _letak(nilai)
     if ih is None:
         raise ValueError("Baris judul kolom (No mobil, volume) tidak ditemukan di tab ini.")
-    return akhir + 2, ["", "", float(kg), str(keterangan).strip(), "", "", "", "", ""]
+    return akhir + 2, ["", "", float(kg), str(keterangan).strip(), "", "", "", "", "", ""]
 
 
 def rit_sudah_ada(nilai, mobil, kg, tgl):
@@ -235,15 +237,26 @@ def _format_baris(sesi, file_id, sheet_id, baris):
 
 
 def tulis_baris(sesi, file_id, tab, sheet_id, baris, nilai):
-    """Tulis satu baris A..I (USER_ENTERED supaya rumus berlaku) lalu rapikan formatnya."""
+    """Tulis satu baris A..J (USER_ENTERED supaya rumus berlaku) lalu rapikan formatnya."""
     import drive_io
-    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(tab)}!A{baris}:I{baris}",
+    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(tab)}!A{baris}:J{baris}",
                                       params={"valueInputOption": "USER_ENTERED"}, json={"values": [nilai]}),
                       "Menulis ke Google Sheet (pastikan akun aplikasi berstatus Editor di Sheet ini)")
     try:
         _format_baris(sesi, file_id, sheet_id, baris)
     except Exception:
         pass   # format hanya kosmetik
+
+
+def pastikan_kolom_lokasi(sesi, file_id, tab, nilai):
+    """Tab lama belum punya kolom J 'Lokasi isi': tulis judulnya di baris judul kolom."""
+    import drive_io
+    ih, _ = _letak(nilai)
+    if ih is None or any(str(c).strip().lower() == "lokasi isi" for c in nilai[ih]):
+        return
+    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(tab)}!J{ih + 1}",
+                                      params={"valueInputOption": "USER_ENTERED"}, json={"values": [["Lokasi isi"]]}),
+                      "Menambah kolom Lokasi isi")
 
 
 def judul_nota(tgl, no_nota, kg):
@@ -257,10 +270,10 @@ def buat_tab(sesi, file_id, nama, judul, kg_so):
                                           json={"requests": [{"addSheet": {"properties": {"title": nama}}}]}),
                           "Membuat tab baru (pastikan akun aplikasi berstatus Editor di Sheet ini)")
     sid = r.json()["replies"][0]["addSheet"]["properties"]["sheetId"]
-    isi = [[judul], ["No", "No mobil", "Vol SO", "supir", "volume", "unit", "Sisa", "isi tgl", "Stok Masuk ke"], ["", "", float(kg_so)]]
-    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(nama)}!A1:I3",
+    isi = [[judul], ["No", "No mobil", "Vol SO", "supir", "volume", "unit", "Sisa", "isi tgl", "Stok Masuk ke", "Lokasi isi"], ["", "", float(kg_so)]]
+    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(nama)}!A1:J3",
                                       params={"valueInputOption": "USER_ENTERED"}, json={"values": isi}), "Mengisi tab baru")
-    req = [{"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": 9},
+    req = [{"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": 10},
                            "cell": {"userEnteredFormat": {"backgroundColor": {"red": 1, "green": 1, "blue": 0}, "textFormat": {"bold": True},
                                                           "horizontalAlignment": "CENTER"}},
                            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"}},

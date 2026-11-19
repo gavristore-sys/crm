@@ -53,7 +53,9 @@ def test_rencana_rit_menyambung_rumus_sheet():
     r, baris = ik.rencana_rit(NOV, "b 9371 pfa", "Nendi", 18240, "Cirebon", datetime.date(2026, 11, 19), "Cirebon")
     assert r == 8   # baris data terakhir = baris 7 (rit ke-3); baris "20" yang hanya bernomor tidak dihitung
     assert baris[0] == "=A7+1" and baris[6] == "=G7-E8" and baris[1] == "B 9371 PFA"
-    assert baris[4] == 18240.0 and baris[7] == 46345 and baris[8] == "Cirebon"
+    assert baris[4] == 18240.0 and baris[7] == 46345 and baris[8] == "Cirebon" and baris[9] == ""
+    _, b2 = ik.rencana_rit(NOV, "B 9371 PFA", "Nendi", 18240, "Cirebon", datetime.date(2026, 11, 19), "Cirebon", "AMU")
+    assert len(b2) == 10 and b2[9] == "AMU"
 
 
 def test_rencana_rit_setelah_baris_tambahan_dan_so_awal():
@@ -74,3 +76,12 @@ def test_rencana_tambahan_dan_rit_ganda():
     nov_tgl = [row[:] for row in NOV]
     assert ik.rit_sudah_ada(nov_tgl, "B 9372 PFA", 18210, datetime.date(2026, 11, 10))
     assert not ik.rit_sudah_ada(nov_tgl, "B 9372 PFA", 18210, datetime.date(2026, 11, 19))
+
+
+def test_kolom_lokasi_isi_terbaca():
+    tab = [["judul"], ["No", "No mobil", "Vol SO", "supir", "volume", "unit", "Sisa", "isi tgl", "Stok Masuk ke", "Lokasi isi"],
+           ["", "", "100.000"],
+           ["1", "B 9372 PFA", "", "Taufik", "18.210", "Cirebon", "", "10-11-2026", "Cirebon", "AMU"],
+           ["2", "B 9369 PFA", "", "Nuryadi", "18.210", "Cirebon", "", "10-11-2026", "Cirebon", ""]]
+    (p,) = ik.parse_tab("x", tab)
+    assert [b["lokasi"] for b in p["baris"]] == ["AMU", ""]

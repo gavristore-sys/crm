@@ -4578,6 +4578,7 @@ if tab_sj is not None:
                             unit_ik = g3_.selectbox("Unit", ["Cirebon", "Cilacap"], index=0 if (lama_.get("unit") or "Cirebon").strip().lower() != "cilacap" else 1,
                                                     key=f"ik_unit_{mobil_ik}")
                             masuk_ik = g4_.selectbox("Stok masuk ke", ["Cirebon", "Cilacap"], key="ik_masuk")
+                            lokasi_ik = st.radio("Pengisian di", ["Kilang", "AMU"], horizontal=True, key="ik_lokasi")
                             if st.button("Simpan rit ke Sheet", key="ik_simpan_rit", type="primary"):
                                 if not mobil_ik or not re.match(r"^[A-Za-z]{1,2}\s*\d{1,4}\s*[A-Za-z]{0,3}$", mobil_ik.strip()):
                                     st.error("Isi nomor mobil dengan benar, mis. B 9372 PFA.")
@@ -4588,7 +4589,8 @@ if tab_sj is not None:
                                         nilai_ = isi_kilang.baca_tab(sesi_ik, _fid_ik, nama_tab_ik)
                                         if isi_kilang.rit_sudah_ada(nilai_, mobil_ik, kg_ik, tgl_ik):
                                             raise ValueError("Rit dengan mobil, volume, dan tanggal yang sama sudah ada di tab ini (tidak ditulis ulang).")
-                                        baris_, isi_ = isi_kilang.rencana_rit(nilai_, mobil_ik, supir_ik, kg_ik, unit_ik, tgl_ik, masuk_ik)
+                                        baris_, isi_ = isi_kilang.rencana_rit(nilai_, mobil_ik, supir_ik, kg_ik, unit_ik, tgl_ik, masuk_ik, lokasi_ik)
+                                        isi_kilang.pastikan_kolom_lokasi(sesi_ik, _fid_ik, nama_tab_ik, nilai_)
                                         isi_kilang.tulis_baris(sesi_ik, _fid_ik, nama_tab_ik, id_tab_ik, baris_, isi_)
                                     _simpan_ik(_tulis_rit)
                         elif mode_ik == "Tambahan nota" and tab_ik:
@@ -4657,7 +4659,12 @@ if tab_sj is not None:
                     d4_.metric("Rit", len(tk["baris"]))
                     tabel_ik = pd.DataFrame([{"No": i_ + 1, "Tanggal isi": tgl_id(b_["tanggal"]), "No. mobil": b_["mobil"], "Supir": b_["supir"],
                                               "Volume (kg)": b_["kg"], "Stok masuk ke / unit": b_["stok_masuk"] or b_["unit"],
-                                              "Tujuan": b_["tujuan"], "Sisa (kg)": b_["sisa"]} for i_, b_ in enumerate(tk["baris"])])
+                                              "Tujuan": b_["tujuan"], "Lokasi isi": b_.get("lokasi", ""), "Sisa (kg)": b_["sisa"]} for i_, b_ in enumerate(tk["baris"])])
+                    lok_ik = {}
+                    for b_ in tk["baris"]:
+                        lok_ik[b_.get("lokasi") or "Belum dicatat"] = lok_ik.get(b_.get("lokasi") or "Belum dicatat", 0) + b_["kg"]
+                    if any(k_ != "Belum dicatat" for k_ in lok_ik):
+                        st.caption("Per lokasi isi: " + " · ".join(f"{k_} {fk_ik(v_)} kg" for k_, v_ in sorted(lok_ik.items())))
                     st.dataframe(tabel_ik.style.format({"Volume (kg)": fk_ik, "Sisa (kg)": fk_ik}), hide_index=True, width="stretch")
                     st.download_button("Unduh CSV rincian", tabel_ik.to_csv(index=False).encode("utf-8-sig"), f"isi_kilang_{pil_ik.replace(' ', '_').replace('#', '_')}.csv", "text/csv")
                     st.caption("Sumber: Google Sheet Data Isi Kilang & AMU Pertamina Cilacap (satu tab = satu nota/SO), diperbarui otomatis tiap 5 menit "
