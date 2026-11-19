@@ -4562,22 +4562,20 @@ if tab_sj is not None:
                     st.dataframe(rek_ik.style.format({c_: fk_ik for c_ in ("Volume SO (kg)", "Terisi (kg)", "Sisa / (lebih) (kg)")}),
                                  hide_index=True, width="stretch")
                     st.markdown("**Rincian per nota**")
-                    pil_ik = st.selectbox("Nota / SO", [t_["tab"] for t_ in urut_f], key="ik_nota",
-                                          format_func=lambda n_: next(f"{t_['tab']} · {t_['judul']}" for t_ in urut_f if t_["tab"] == n_))
-                    tk = next(t_ for t_ in urut_f if t_["tab"] == pil_ik)
+                    pil_ik = st.selectbox("Nota / SO", [t_["id"] for t_ in urut_f], key="ik_nota",
+                                          format_func=lambda n_: next(f"{t_['tab']} · {t_['judul']} ({fk_ik(t_['total_so'])} kg)" for t_ in urut_f if t_["id"] == n_))
+                    tk = next(t_ for t_ in urut_f if t_["id"] == pil_ik)
                     st.caption(tk["judul"])
                     d1_, d2_, d3_, d4_ = st.columns(4)
-                    d1_.metric("Volume SO", fk_ik(tk["total_so"]) + " kg", help="SO awal + tambahan: " + (", ".join(f"+{fk_ik(a_['kg'])}" for a_ in tk["tambahan"]) or "tanpa tambahan"))
+                    d1_.metric("Volume SO", fk_ik(tk["total_so"]) + " kg")
                     d2_.metric("Terisi", fk_ik(tk["total_isi"]) + " kg")
                     d3_.metric("Sisa" if tk["selisih"] >= 0 else "Lebih ambil", fk_ik(abs(tk["selisih"])) + " kg")
                     d4_.metric("Rit", len(tk["baris"]))
-                    if tk["tambahan"]:
-                        st.caption("Tambahan: " + "; ".join(f"{fk_ik(a_['kg'])} kg {a_['ket']}".strip() for a_ in tk["tambahan"]))
                     tabel_ik = pd.DataFrame([{"No": i_ + 1, "Tanggal isi": tgl_id(b_["tanggal"]), "No. mobil": b_["mobil"], "Supir": b_["supir"],
                                               "Volume (kg)": b_["kg"], "Stok masuk ke / unit": b_["stok_masuk"] or b_["unit"],
                                               "Tujuan": b_["tujuan"], "Sisa (kg)": b_["sisa"]} for i_, b_ in enumerate(tk["baris"])])
                     st.dataframe(tabel_ik.style.format({"Volume (kg)": fk_ik, "Sisa (kg)": fk_ik}), hide_index=True, width="stretch")
-                    st.download_button("Unduh CSV rincian", tabel_ik.to_csv(index=False).encode("utf-8-sig"), f"isi_kilang_{pil_ik.replace(' ', '_')}.csv", "text/csv")
+                    st.download_button("Unduh CSV rincian", tabel_ik.to_csv(index=False).encode("utf-8-sig"), f"isi_kilang_{pil_ik.replace(' ', '_').replace('#', '_')}.csv", "text/csv")
                     st.caption("Sumber: Google Sheet Data Isi Kilang & AMU Pertamina Cilacap (satu tab = satu nota/SO), diperbarui otomatis tiap 5 menit "
                                "atau klik Segarkan. Sisa dihitung berurutan dari volume SO dan tambahan nota.")
 

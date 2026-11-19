@@ -34,12 +34,12 @@ def _tanggal_dari_teks(teks):
 
 
 def parse_tab(judul_tab, nilai):
-    """Satu tab -> dict {tab, judul, so, tambahan, baris, ...} atau None kalau bukan tab pengisian."""
+    """Satu tab -> daftar nota (nota awal + tiap tambahan nota); [] kalau bukan tab pengisian."""
     nilai = [list(r) for r in nilai]
     ih = next((i for i, r in enumerate(nilai)
                if {"no mobil", "volume"} <= {str(c).strip().lower() for c in r}), None)
     if ih is None:
-        return None
+        return []
     judul_baris = next((str(c).strip() for r in nilai[:ih] for c in r if str(c).strip()), "")
     kol = {str(c).strip().lower(): j for j, c in enumerate(nilai[ih]) if str(c).strip()}
     jm, jv = kol["no mobil"], kol["volume"]
@@ -52,48 +52,55 @@ def parse_tab(judul_tab, nilai):
     def ambil(r, j):
         return str(r[j]).strip() if 0 <= j < len(r) else ""
 
-    baris, so_awal, tambahan, saldo = [], 0.0, [], 0.0
-    ada_so = False
+    segs = []   # satu segmen = satu nota: nota awal, lalu tiap baris 'tambahan nota ...'
+
+    def seg_baru(judul, so):
+        segs.append({"judul": judul, "so": so, "baris": []})
+        return segs[-1]
+
+    cur = None
     for r in nilai[ih + 1:]:
-        if str(r[0]).strip().lower().startswith("total") if r else False:
+        if r and str(r[0]).strip().lower().startswith("total"):
             continue
         mobil = ambil(r, jm).upper()
         kg = skh.angka_id(ambil(r, jv))
         so = skh.angka_id(ambil(r, jso)) if jso >= 0 else 0.0
         if so > 0 and kg > 0 and not _PLAT.match(mobil):
-            continue   # baris total tanpa label (Vol SO + total volume), bukan SO tambahan
+            continue   # baris total tanpa label (Vol SO + total volume), bukan nota baru
         if so > 0:
-            if not ada_so:
-                so_awal, ada_so = so, True
+            if cur is None:
+                cur = seg_baru(judul_baris or judul_tab, so)
             else:
                 ket = " ".join(str(c).strip() for j, c in enumerate(r)
                                if str(c).strip() and j not in (0, jso) and not re.fullmatch(r"[\d.,\-\s]+", str(c).strip()))
-                tambahan.append({"kg": so, "ket": ket})
-            saldo += so
+                cur = seg_baru(ket or "Tambahan nota", so)
         if mobil and _PLAT.match(mobil) and kg > 0:
-            saldo -= kg
-            masuk = ambil(r, jmasuk)
-            baris.append({
+            if cur is None:
+                cur = seg_baru(judul_baris or judul_tab, 0.0)
+            cur["baris"].append({
                 "tanggal": skh.tanggal_iso(ambil(r, jtgl)) or tgl_bawaan,
                 "mobil": mobil, "supir": ambil(r, jsup).title(), "kg": kg,
-                "unit": ambil(r, jun), "stok_masuk": masuk, "tujuan": ambil(r, jtuj), "sisa": saldo,
+                "unit": ambil(r, jun), "stok_masuk": ambil(r, jmasuk), "tujuan": ambil(r, jtuj),
             })
-    if not baris:
-        return None
-    if not ada_so:   # tab lama: volume SO ada di baris Total (kolom ke-3)
+    if not any(g["baris"] for g in segs):
+        return []
+    if len(segs) == 1 and segs[0]["so"] == 0:   # tab lama: volume SO ada di baris Total (kolom ke-3)
         for r in nilai[ih + 1:]:
             if r and str(r[0]).strip().lower().startswith("total") and len(r) > 2 and skh.angka_id(r[2]) > 0:
-                so_awal, saldo = skh.angka_id(r[2]), skh.angka_id(r[2])
-                for b in baris:
-                    saldo -= b["kg"]
-                    b["sisa"] = saldo
+                segs[0]["so"] = skh.angka_id(r[2])
                 break
-    total_so = so_awal + sum(t["kg"] for t in tambahan)
-    total_isi = sum(b["kg"] for b in baris)
-    tgls = sorted(b["tanggal"] for b in baris if b["tanggal"])
-    return {"tab": judul_tab, "judul": judul_baris or judul_tab, "so_awal": so_awal, "tambahan": tambahan,
-            "total_so": total_so, "total_isi": total_isi, "selisih": total_so - total_isi, "baris": baris,
-            "mulai": tgls[0] if tgls else "", "selesai": tgls[-1] if tgls else ""}
+    hasil = []
+    for i, g in enumerate(segs):
+        saldo = g["so"]
+        for b in g["baris"]:
+            saldo -= b["kg"]
+            b["sisa"] = saldo
+        total_isi = sum(b["kg"] for b in g["baris"])
+        tgls = sorted(b["tanggal"] for b in g["baris"] if b["tanggal"])
+        hasil.append({"id": f"{judul_tab}#{i}", "tab": judul_tab, "judul": g["judul"], "tambahan": i > 0,
+                      "total_so": g["so"], "total_isi": total_isi, "selisih": g["so"] - total_isi, "baris": g["baris"],
+                      "mulai": tgls[0] if tgls else "", "selesai": tgls[-1] if tgls else ""})
+    return hasil
 
 
 def baca_semua(sesi, file_id):
@@ -108,9 +115,7 @@ def baca_semua(sesi, file_id):
         rr = drive_io._periksa(drive_io._kirim(
             sesi, "GET", f"{base}/values/{quote(chr(39) + judul.replace(chr(39), chr(39) * 2) + chr(39), safe='')}",
             params={"valueRenderOption": "FORMATTED_VALUE"}), f"Membaca tab {judul}")
-        p = parse_tab(judul, rr.json().get("values", []))
-        if p:
-            hasil.append(p)
+        hasil += parse_tab(judul, rr.json().get("values", []))
     return hasil
 
 
