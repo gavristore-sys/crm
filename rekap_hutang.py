@@ -632,14 +632,22 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
                                     "Piutang": t["piutang"]} for th, t in sorted(rk["per_tahun"].items())]),
                      hide_index=True, width="stretch",
                      column_config={k: kc.NumberColumn(format="localized") for k in ("Kg", "Nilai kwitansi", "Terbayar", "Piutang")})
-    umur_th = umur_per_tahun(baris, hari_ini)
-    if any(v["penagihan"] is not None for v in umur_th.values()):
-        st.markdown("**Umur rata-rata piutang per tahun (hari)**")
+    st.markdown("**Umur rata-rata piutang per tahun (hari)**")
+    jns_u = st.radio("Jenis kwitansi", ["Kredit", "Tunai", "Semua"], horizontal=True, key=f"rh_umur_jenis_{kunci}", label_visibility="collapsed")
+    jenis_bawaan = "Tunai" if top == 0 else "Kredit"   # Jenis kosong mengikuti TOP customer (TOP 0 = tunai)
+    baris_u = baris if jns_u == "Semua" else [r for r in baris if (r["jenis"] or jenis_bawaan) == jns_u]
+    n_kosong = sum(1 for r in baris_u if not r["jenis"])
+    umur_th = umur_per_tahun(baris_u, hari_ini)
+    if not any(v["penagihan"] is not None for v in umur_th.values()):
+        st.caption(f"Tidak ada kwitansi berjenis {jns_u.lower()} untuk customer ini.")
+    else:
         st.bar_chart(pd.DataFrame({"Rata-rata umur penagihan": [v["penagihan"] for v in umur_th.values()],
                                    "Umur sisa piutang (belum dibayar)": [v["sisa"] for v in umur_th.values()]},
                                   index=[str(t_) for t_ in umur_th]), stack=False)
         st.caption("Per tahun tanggal kwitansi, tertimbang nilai. Penagihan = hari dari kwitansi sampai dibayar (bagian belum dibayar dihitung sampai hari ini). "
                    "Sisa piutang = umur rata-rata nilai yang belum dibayar; kosong bila tahun itu sudah lunas.")
+        if jns_u != "Semua" and n_kosong:
+            st.caption(f"{n_kosong} baris belum diisi Jenis-nya; dianggap {jenis_bawaan.lower()} mengikuti TOP customer ({top} hari).")
     st.download_button("⬇ Unduh Excel", ke_excel(nama, tampil_b, rk, top, cek_hari, hari_ini),
                        file_name=f"Rekap_Hutang_{nama[:25].strip().replace(' ', '_')}_{hari_ini:%Y%m%d}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"rh_unduh_{kunci}")
