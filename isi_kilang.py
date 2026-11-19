@@ -1,43 +1,23 @@
-"""Data Isi Kilang & AMU Pertamina Cilacap: dibaca dari Google Sheet (satu tab = satu nota/SO pengisian).
+"""Data Isi Kilang & AMU Pertamina Cilacap: dibaca dari Google Sheet (satu tab = satu SO pengisian).
 
-Format tab bervariasi antar tahun, jadi kolom dicari dari judul kolom (baris yang memuat 'No mobil' dan 'volume'):
-- 'Vol SO'            : volume SO awal (baris tanpa mobil) atau tambahan (baris keterangan 'tambah nota ...').
-- 'volume'            : kg per rit (format Indonesia '18.210').
-- 'isi tgl'           : tanggal isi; kalau kosong (tab lama) dipakai tanggal di judul tab / judul baris atas.
-- 'Stok Masuk ke' / 'unit' / 'Tujuan': tujuan penempatan stok / asal unit / tujuan kirim.
-Tab tanpa baris judul seperti itu (mis. 'REKAP') dilewati. Sisa dihitung ulang berurutan seperti di sheet.
+Hanya format tab November 2026 yang dibaca (tab lain, mis. REKAP atau tab lama tanpa kolom 'Stok Masuk ke', dilewati):
+- baris judul kolom: No, No mobil, Vol SO, supir, volume, unit, Sisa, isi tgl, Stok Masuk ke
+- baris pertama setelah judul dengan Vol SO (tanpa mobil) = nota awal; judul nota = teks di baris paling atas tab
+- baris lain dengan Vol SO = tambahan nota, menjadi nota tersendiri (keterangannya jadi judul), rit di bawahnya milik nota itu
+- volume per rit dalam kg (format Indonesia '18.210'); Sisa dihitung ulang per nota dari Vol SO.
 """
 import re
 
 import stok_harian as skh
 
-BULAN = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "mei": 5, "jun": 6, "juni": 6, "jul": 7, "juli": 7, "agu": 8, "agt": 8,
-         "agustus": 8, "sep": 9, "sept": 9, "september": 9, "okt": 10, "oktober": 10, "nov": 11, "november": 11,
-         "des": 12, "desember": 12, "januari": 1, "februari": 2, "maret": 3, "april": 4}
 _PLAT = re.compile(r"^[A-Z]{1,2}\s*\d{1,4}\s*[A-Z]{0,3}$")
-
-
-def _tanggal_dari_teks(teks):
-    """Tanggal pertama dalam teks: '... 11-12-2024' atau '9 des 2024'/'08 Juli 2025' -> ISO; kalau tidak ada ''."""
-    t = str(teks or "")
-    m = re.search(r"\d{1,2}[-/.]\d{1,2}[-/.]\d{4}", t)
-    if m:
-        return skh.tanggal_iso(m.group(0))
-    m = re.search(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})", t)
-    if m and m.group(2).lower() in BULAN:
-        import datetime
-        try:
-            return datetime.date(int(m.group(3)), BULAN[m.group(2).lower()], int(m.group(1))).isoformat()
-        except ValueError:
-            return ""
-    return ""
 
 
 def parse_tab(judul_tab, nilai):
     """Satu tab -> daftar nota (nota awal + tiap tambahan nota); [] kalau bukan tab pengisian."""
     nilai = [list(r) for r in nilai]
     ih = next((i for i, r in enumerate(nilai)
-               if {"no mobil", "volume"} <= {str(c).strip().lower() for c in r}), None)
+               if {"no mobil", "volume", "stok masuk ke"} <= {str(c).strip().lower() for c in r}), None)
     if ih is None:
         return []
     judul_baris = next((str(c).strip() for r in nilai[:ih] for c in r if str(c).strip()), "")
@@ -47,7 +27,6 @@ def parse_tab(judul_tab, nilai):
     jtgl, jun = kol.get("isi tgl", -1), kol.get("unit", -1)
     jmasuk = kol.get("stok masuk ke", -1)
     jtuj = kol.get("tujuan", -1)
-    tgl_bawaan = _tanggal_dari_teks(judul_baris) or _tanggal_dari_teks(judul_tab)
 
     def ambil(r, j):
         return str(r[j]).strip() if 0 <= j < len(r) else ""
@@ -78,17 +57,12 @@ def parse_tab(judul_tab, nilai):
             if cur is None:
                 cur = seg_baru(judul_baris or judul_tab, 0.0)
             cur["baris"].append({
-                "tanggal": skh.tanggal_iso(ambil(r, jtgl)) or tgl_bawaan,
+                "tanggal": skh.tanggal_iso(ambil(r, jtgl)),
                 "mobil": mobil, "supir": ambil(r, jsup).title(), "kg": kg,
                 "unit": ambil(r, jun), "stok_masuk": ambil(r, jmasuk), "tujuan": ambil(r, jtuj),
             })
     if not any(g["baris"] for g in segs):
         return []
-    if len(segs) == 1 and segs[0]["so"] == 0:   # tab lama: volume SO ada di baris Total (kolom ke-3)
-        for r in nilai[ih + 1:]:
-            if r and str(r[0]).strip().lower().startswith("total") and len(r) > 2 and skh.angka_id(r[2]) > 0:
-                segs[0]["so"] = skh.angka_id(r[2])
-                break
     hasil = []
     for i, g in enumerate(segs):
         saldo = g["so"]
