@@ -35,3 +35,17 @@ class Uji(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UjiUmur(unittest.TestCase):
+    def test_umur_per_tahun_tertimbang(self):
+        h = date(2026, 11, 19)
+        baris = [  # lunas: 100 juta dibayar 30 hari setelah kwitansi; sisa piutang 300 juta umur 90 hari
+            {"tgl_kwt": date(2025, 10, 1), "tgl_bayar": date(2025, 10, 31), "bayar": 100.0, "piutang": 0.0},
+            {"tgl_kwt": date(2025, 8, 21), "tgl_bayar": None, "bayar": 0.0, "piutang": 300.0}]
+        baris[1]["tgl_kwt"] = date(2026, 11, 19) - __import__("datetime").timedelta(days=90)
+        hasil = rh.umur_per_tahun(baris, h)
+        self.assertAlmostEqual(hasil[2025]["penagihan"], 30.0)
+        self.assertIsNone(hasil[2025]["sisa"])
+        self.assertAlmostEqual(hasil[2026]["sisa"], 90.0)
+        self.assertAlmostEqual(hasil[2026]["penagihan"], 90.0)

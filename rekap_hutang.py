@@ -203,6 +203,31 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
     return hasil
 
 
+def umur_per_tahun(baris, hari_ini):
+    """Umur rata-rata piutang per tahun kwitansi (tertimbang nilai), dari awal transaksi.
+    - 'penagihan': rata-rata hari dari tgl kwitansi sampai dibayar; bagian yang sudah dibayar dihitung sampai tgl bayar,
+      bagian yang masih piutang dihitung sampai hari ini.
+    - 'sisa': umur rata-rata hanya sisa piutang yang belum dibayar (0 piutang = None).
+    Mengembalikan {tahun: {"penagihan": hari|None, "sisa": hari|None}}."""
+    acc = {}
+    for r in baris:
+        tk = r["tgl_kwt"]
+        if not tk:
+            continue
+        a = acc.setdefault(tk.year, {"w": 0.0, "wd": 0.0, "p": 0.0, "pd": 0.0})
+        if r["bayar"] > 0 and r["tgl_bayar"]:
+            a["w"] += r["bayar"]
+            a["wd"] += r["bayar"] * max((r["tgl_bayar"] - tk).days, 0)
+        if r["piutang"] > 0:
+            u = max((hari_ini - tk).days, 0)
+            a["w"] += r["piutang"]
+            a["wd"] += r["piutang"] * u
+            a["p"] += r["piutang"]
+            a["pd"] += r["piutang"] * u
+    return {th: {"penagihan": (a["wd"] / a["w"]) if a["w"] else None, "sisa": (a["pd"] / a["p"]) if a["p"] else None}
+            for th, a in sorted(acc.items())}
+
+
 def ringkas(baris, plafon, hari_ini):
     """Total per tahun (menurut tanggal kwitansi), total piutang, jatuh tempo, sisa plafon, perkiraan tangki."""
     per_tahun = {}
@@ -607,6 +632,14 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
                                     "Piutang": t["piutang"]} for th, t in sorted(rk["per_tahun"].items())]),
                      hide_index=True, width="stretch",
                      column_config={k: kc.NumberColumn(format="localized") for k in ("Kg", "Nilai kwitansi", "Terbayar", "Piutang")})
+    umur_th = umur_per_tahun(baris, hari_ini)
+    if any(v["penagihan"] is not None for v in umur_th.values()):
+        st.markdown("**Umur rata-rata piutang per tahun (hari)**")
+        st.bar_chart(pd.DataFrame({"Rata-rata umur penagihan": [v["penagihan"] for v in umur_th.values()],
+                                   "Umur sisa piutang (belum dibayar)": [v["sisa"] for v in umur_th.values()]},
+                                  index=[str(t_) for t_ in umur_th]), stack=False)
+        st.caption("Per tahun tanggal kwitansi, tertimbang nilai. Penagihan = hari dari kwitansi sampai dibayar (bagian belum dibayar dihitung sampai hari ini). "
+                   "Sisa piutang = umur rata-rata nilai yang belum dibayar; kosong bila tahun itu sudah lunas.")
     st.download_button("⬇ Unduh Excel", ke_excel(nama, tampil_b, rk, top, cek_hari, hari_ini),
                        file_name=f"Rekap_Hutang_{nama[:25].strip().replace(' ', '_')}_{hari_ini:%Y%m%d}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"rh_unduh_{kunci}")
