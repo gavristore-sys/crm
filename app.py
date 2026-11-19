@@ -2385,7 +2385,7 @@ IKON_MENU = {"Konten": ":material/campaign:", "Wawasan": ":material/insights:", 
              "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Stok harian": ":material/warehouse:", "Isi Kilang": ":material/oil_barrel:", "Pengguna": ":material/admin_panel_settings:"}
 MENU_PP = "Penjualan & Pengiriman"
 # nama tampilan menu; kunci asli tetap dipakai untuk hak akses yang sudah tersimpan
-LABEL_MENU = {"Piutang": "Piutang & Pemakaian Plafon"}
+LABEL_MENU = {"Piutang": "Piutang & Pemakaian Plafon", "Isi Kilang": "Data pengisian Kilang & AMU Cilacap"}
 SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Cek bukti bayar": ":material/receipt_long:",
           "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
           "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
@@ -3606,7 +3606,7 @@ if tab_sj is not None:
                 m2.metric("Belum dicocokkan", n_belum)
                 m3.metric("PO tercatat", len(pos))
                 m4.metric("Batal", n_batal)
-            if tampil != "Rekap Hutang":
+            if tampil not in ("Rekap Hutang", "Isi Kilang"):   # Isi Kilang: judul halaman sudah cukup
                 st.subheader(tampil)
 
             if tampil == "Cocokkan":
