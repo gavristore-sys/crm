@@ -16,7 +16,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SHEET_NATIVE = "application/vnd.google-apps.spreadsheet"
 ROMAWI = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
 KODE_PENAWARAN = "PNW"        # kode di nomor surat
-KETERANGAN_PENAWARAN = "PNW"  # isi kolom Keterangan di register untuk surat penawaran harga (kode Penawaran di tabel kode register)
+KETERANGAN_PENAWARAN = "SPH"  # isi kolom Keterangan di register untuk surat penawaran harga (sesuai kebiasaan di register)
 KOLOM_LOG = ["nomor", "tanggal", "customer", "perihal", "kode", "baris_register", "isi", "dibuat_oleh", "dibuat_pada", "diubah_oleh", "diubah_pada"]
 
 
