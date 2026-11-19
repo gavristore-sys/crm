@@ -4539,10 +4539,94 @@ if tab_sj is not None:
                 if st.button("Segarkan data kilang", key="ik_segar"):
                     muat_isi_kilang.clear()
                     st.rerun()
+                if bisa_input and _rahasia("sheet_kilang_id"):
+                    with st.expander("Input data pengisian (langsung tertulis ke Google Sheet)"):
+                        _fid_ik = skh.id_sheet(_rahasia("sheet_kilang_id"))
+                        mode_ik = st.radio("Yang diinput", ["Rit baru", "Tambahan nota", "Tab / SO baru"], horizontal=True, key="ik_mode")
+
+                        def _simpan_ik(aksi_):
+                            try:
+                                aksi_()
+                            except Exception as e_:
+                                st.error(f"Gagal menulis ke Google Sheet: {e_}")
+                                return
+                            muat_isi_kilang.clear()
+                            st.session_state["pesan"] = "Tersimpan ke Google Sheet."
+                            st.rerun()
+                        try:
+                            sesi_ik = drive_io.buat_sesi(st.secrets)
+                            tab_ik = [(n_, i_) for n_, i_ in isi_kilang.daftar_tab(sesi_ik, _fid_ik) if n_.strip().upper() != "REKAP"][::-1]
+                        except Exception as e_:
+                            tab_ik = []
+                            st.error(f"Daftar tab belum terbaca: {e_}")
+                        if mode_ik != "Tab / SO baru" and tab_ik:
+                            nama_tab_ik = st.selectbox("Tab (nota) tujuan", [n_ for n_, _ in tab_ik], key="ik_tab")
+                            id_tab_ik = dict(tab_ik)[nama_tab_ik]
+                        if mode_ik == "Rit baru" and tab_ik:
+                            mobil_lama = {}
+                            for t_ in daftar_ik:
+                                for b_ in t_["baris"]:
+                                    mobil_lama[b_["mobil"]] = b_
+                            f1_, f2_ = st.columns(2)
+                            tgl_ik = f1_.date_input("Tanggal isi", value=hari_ini(), key="ik_tgl")
+                            mobil_ik = f2_.selectbox("No. mobil", sorted(mobil_lama), index=None, accept_new_options=True,
+                                                     placeholder="Pilih atau ketik nomor mobil", key="ik_mobil")
+                            lama_ = mobil_lama.get((mobil_ik or "").upper().strip(), {})
+                            g1_, g2_, g3_, g4_ = st.columns(4)
+                            supir_ik = g1_.text_input("Supir", value=str(lama_.get("supir", "")).upper(), key=f"ik_supir_{mobil_ik}")
+                            kg_ik = g2_.number_input("Volume (kg)", min_value=0, step=10, value=0, key="ik_kg")
+                            unit_ik = g3_.selectbox("Unit", ["Cirebon", "Cilacap"], index=0 if (lama_.get("unit") or "Cirebon").strip().lower() != "cilacap" else 1,
+                                                    key=f"ik_unit_{mobil_ik}")
+                            masuk_ik = g4_.selectbox("Stok masuk ke", ["Cirebon", "Cilacap"], key="ik_masuk")
+                            if st.button("Simpan rit ke Sheet", key="ik_simpan_rit", type="primary"):
+                                if not mobil_ik or not re.match(r"^[A-Za-z]{1,2}\s*\d{1,4}\s*[A-Za-z]{0,3}$", mobil_ik.strip()):
+                                    st.error("Isi nomor mobil dengan benar, mis. B 9372 PFA.")
+                                elif kg_ik <= 0:
+                                    st.error("Volume harus lebih dari 0.")
+                                else:
+                                    def _tulis_rit():
+                                        nilai_ = isi_kilang.baca_tab(sesi_ik, _fid_ik, nama_tab_ik)
+                                        if isi_kilang.rit_sudah_ada(nilai_, mobil_ik, kg_ik, tgl_ik):
+                                            raise ValueError("Rit dengan mobil, volume, dan tanggal yang sama sudah ada di tab ini (tidak ditulis ulang).")
+                                        baris_, isi_ = isi_kilang.rencana_rit(nilai_, mobil_ik, supir_ik, kg_ik, unit_ik, tgl_ik, masuk_ik)
+                                        isi_kilang.tulis_baris(sesi_ik, _fid_ik, nama_tab_ik, id_tab_ik, baris_, isi_)
+                                    _simpan_ik(_tulis_rit)
+                        elif mode_ik == "Tambahan nota" and tab_ik:
+                            f1_, f2_, f3_ = st.columns(3)
+                            nota_ik = f1_.text_input("Nomor nota tambahan", placeholder="316/XI/TRUK/2026", key="ik_nota_tamb")
+                            tglnota_ik = f2_.date_input("Tanggal nota", value=hari_ini(), key="ik_tgl_tamb")
+                            kgtamb_ik = f3_.number_input("Volume tambahan (kg)", min_value=0, step=1000, value=0, key="ik_kg_tamb")
+                            if st.button("Simpan tambahan nota ke Sheet", key="ik_simpan_tamb", type="primary"):
+                                if not nota_ik.strip() or kgtamb_ik <= 0:
+                                    st.error("Isi nomor nota dan volume tambahan.")
+                                else:
+                                    def _tulis_tamb():
+                                        nilai_ = isi_kilang.baca_tab(sesi_ik, _fid_ik, nama_tab_ik)
+                                        baris_, isi_ = isi_kilang.rencana_tambahan(
+                                            nilai_, kgtamb_ik, f"tambahan no nota {nota_ik.strip()} tgl {tglnota_ik.strftime('%d-%m-%Y')}")
+                                        isi_kilang.tulis_baris(sesi_ik, _fid_ik, nama_tab_ik, id_tab_ik, baris_, isi_)
+                                    _simpan_ik(_tulis_tamb)
+                        elif mode_ik == "Tab / SO baru":
+                            f1_, f2_ = st.columns(2)
+                            nama_baru = f1_.text_input("Nama tab", value=("Januari Februari Maret April Mei Juni Juli Agustus September Oktober November Desember".split()[hari_ini().month - 1] + f" {hari_ini().year}"), key="ik_nama_baru")
+                            nota_baru = f2_.text_input("Nomor nota", placeholder="302/XI/TRUK/2026", key="ik_nota_baru")
+                            f3_, f4_ = st.columns(2)
+                            tglmulai_ik = f3_.date_input("Tanggal mulai isi", value=hari_ini(), key="ik_tgl_mulai")
+                            kgso_ik = f4_.number_input("Volume SO (kg)", min_value=0, step=1000, value=0, key="ik_kg_so")
+                            if st.button("Buat tab baru di Sheet", key="ik_simpan_tab", type="primary"):
+                                if not nama_baru.strip() or not nota_baru.strip() or kgso_ik <= 0:
+                                    st.error("Isi nama tab, nomor nota, dan volume SO.")
+                                elif nama_baru.strip() in {n_ for n_, _ in tab_ik}:
+                                    st.error("Nama tab itu sudah ada. Pakai nama lain.")
+                                else:
+                                    _simpan_ik(lambda: isi_kilang.buat_tab(sesi_ik, _fid_ik, nama_baru.strip(),
+                                                                           isi_kilang.judul_nota(tglmulai_ik, nota_baru, kgso_ik), kgso_ik))
+                        st.caption("Baris ditulis di bawah data terakhir tab, dengan rumus No dan Sisa seperti kebiasaan di Sheet. "
+                                   "Akun aplikasi (service account) harus berstatus Editor di Sheet ini.")
                 if daftar_ik:
                     fk_ik = lambda v_: f"{int(round(v_)):,}".replace(",", ".")
                     tgl_id = lambda iso_: f"{iso_[8:10]}-{iso_[5:7]}-{iso_[:4]}" if len(iso_) == 10 else ""
-                    urut_ik = sorted(daftar_ik, key=lambda t_: t_["mulai"], reverse=True)
+                    urut_ik = sorted(daftar_ik, key=lambda t_: t_["mulai"] or "9999", reverse=True)
                     tahun_ik = sorted({t_["mulai"][:4] for t_ in daftar_ik if t_["mulai"]}, reverse=True)
                     pil_th = st.radio("Tahun", ["Semua"] + tahun_ik, horizontal=True, key="ik_tahun")
                     urut_f = [t_ for t_ in urut_ik if pil_th == "Semua" or t_["mulai"][:4] == pil_th]

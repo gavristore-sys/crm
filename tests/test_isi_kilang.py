@@ -46,3 +46,31 @@ def test_tab_lama_tanpa_tanggal_dan_so():
 def test_tab_rekap_dilewati_dan_per_bulan():
     assert ik.parse_tab("REKAP", [["no", "tgl", "Vol SO"], ["1", "09-12-2024", "180.000"]]) == []
     assert ik.per_bulan(ik.parse_tab("November 2026", NOV)) == {"2026-11": {"kg": 54620.0, "rit": 3}}
+
+
+def test_rencana_rit_menyambung_rumus_sheet():
+    import datetime
+    r, baris = ik.rencana_rit(NOV, "b 9371 pfa", "Nendi", 18240, "Cirebon", datetime.date(2026, 11, 19), "Cirebon")
+    assert r == 8   # baris data terakhir = baris 7 (rit ke-3); baris "20" yang hanya bernomor tidak dihitung
+    assert baris[0] == "=A7+1" and baris[6] == "=G7-E8" and baris[1] == "B 9371 PFA"
+    assert baris[4] == 18240.0 and baris[7] == 46345 and baris[8] == "Cirebon"
+
+
+def test_rencana_rit_setelah_baris_tambahan_dan_so_awal():
+    import datetime
+    d = datetime.date(2026, 11, 19)
+    tamb = NOV[:6]   # berakhir di baris tambahan (baris 6)
+    r, b = ik.rencana_rit(tamb, "B 9370 PFA", "Dwi", 18030, "Cirebon", d, "Cirebon")
+    assert r == 7 and b[0] == "=A5+1" and b[6] == "=C6-E7"
+    awal = NOV[:3]   # baru judul + SO awal
+    r, b = ik.rencana_rit(awal, "B 9370 PFA", "Dwi", 18030, "Cirebon", d, "Cirebon")
+    assert r == 4 and b[0] == 1 and b[6] == "=C3-E4"
+
+
+def test_rencana_tambahan_dan_rit_ganda():
+    import datetime
+    r, b = ik.rencana_tambahan(NOV, 200000, "tambahan no nota 400/XI/TRUK/2026 tgl 19-11-2026")
+    assert r == 8 and b[2] == 200000.0 and b[3].startswith("tambahan no nota 400")
+    nov_tgl = [row[:] for row in NOV]
+    assert ik.rit_sudah_ada(nov_tgl, "B 9372 PFA", 18210, datetime.date(2026, 11, 10))
+    assert not ik.rit_sudah_ada(nov_tgl, "B 9372 PFA", 18210, datetime.date(2026, 11, 19))

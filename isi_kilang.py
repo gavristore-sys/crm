@@ -82,7 +82,7 @@ def parse_tab(judul_tab, nilai):
                 "mobil": mobil, "supir": ambil(r, jsup).title(), "kg": kg,
                 "unit": ambil(r, jun), "stok_masuk": ambil(r, jmasuk), "tujuan": ambil(r, jtuj),
             })
-    if not any(g["baris"] for g in segs):
+    if not segs:
         return []
     if len(segs) == 1 and segs[0]["so"] == 0:   # tab lama: volume SO ada di baris Total (kolom ke-3)
         for r in nilai[ih + 1:]:
@@ -129,3 +129,147 @@ def per_bulan(daftar):
                 d["kg"] += b["kg"]
                 d["rit"] += 1
     return dict(sorted(out.items()))
+
+
+# ---------- tulis ke Google Sheet (input dari web) ----------
+# Baris ditulis persis seperti kebiasaan di Sheet: No = baris atas + 1, Sisa = Sisa atas - volume
+# (atau Vol SO nota bila baris atasnya baris SO/tambahan), tanggal berupa nilai tanggal Sheet.
+import datetime
+import re as _re
+
+SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
+
+
+def serial_tanggal(tgl):
+    """datetime.date / 'YYYY-MM-DD' -> nomor seri tanggal Google Sheets."""
+    if isinstance(tgl, str):
+        tgl = datetime.date.fromisoformat(tgl)
+    return (tgl - datetime.date(1899, 12, 30)).days
+
+
+def _sel(nilai, i, j):
+    """Sel nilai[i][j] (0-based) sebagai teks, '' bila tidak ada."""
+    return str(nilai[i][j]).strip() if i < len(nilai) and j < len(nilai[i]) else ""
+
+
+def _letak(nilai):
+    """(indeks baris judul 0-based, indeks baris terakhir yang berisi data kolom B..I) atau (None, None)."""
+    ih = next((i for i, r in enumerate(nilai) if {"no mobil", "volume"} <= {str(c).strip().lower() for c in r}), None)
+    if ih is None:
+        return None, None
+    akhir = ih
+    for i in range(ih + 1, len(nilai)):
+        if any(_sel(nilai, i, j) for j in range(1, 9)):
+            akhir = i
+    return ih, akhir
+
+
+def rencana_rit(nilai, mobil, supir, kg, unit, tgl, masuk):
+    """(nomor baris Sheet 1-based, [A..I]) untuk satu rit baru di bawah data terakhir tab."""
+    ih, akhir = _letak(nilai)
+    if ih is None:
+        raise ValueError("Baris judul kolom (No mobil, volume) tidak ditemukan di tab ini.")
+    if akhir == ih:
+        raise ValueError("Tab ini belum punya baris Vol SO. Isi volume SO dulu (tambah nota).")
+    r = akhir + 2   # nomor baris baru (1-based)
+    p = akhir + 1   # nomor baris atas (1-based)
+    atas_so = skh.angka_id(_sel(nilai, akhir, 2)) > 0 and not _sel(nilai, akhir, 1)
+    if atas_so:
+        no = f"=A{p - 1}+1" if p - 1 > ih + 1 and _sel(nilai, akhir - 1, 0) else 1
+        sisa = f"=C{p}-E{r}"
+    else:
+        no, sisa = f"=A{p}+1", f"=G{p}-E{r}"
+    return r, [no, str(mobil).strip().upper(), "", str(supir).strip(), float(kg), str(unit).strip(), sisa, serial_tanggal(tgl), str(masuk).strip()]
+
+
+def rencana_tambahan(nilai, kg, keterangan):
+    """Baris 'tambahan nota': Vol SO di kolom C dan keterangan di kolom D."""
+    ih, akhir = _letak(nilai)
+    if ih is None:
+        raise ValueError("Baris judul kolom (No mobil, volume) tidak ditemukan di tab ini.")
+    return akhir + 2, ["", "", float(kg), str(keterangan).strip(), "", "", "", "", ""]
+
+
+def rit_sudah_ada(nilai, mobil, kg, tgl):
+    """True bila baris dengan mobil, volume, dan tanggal yang sama sudah ada (cegah klik ganda)."""
+    ih, _ = _letak(nilai)
+    if ih is None:
+        return False
+    sasaran = (str(mobil).strip().upper().replace(" ", ""), round(float(kg)), skh.tanggal_iso(tgl) if isinstance(tgl, str) else tgl.isoformat())
+    for i in range(ih + 1, len(nilai)):
+        if (_sel(nilai, i, 1).upper().replace(" ", ""), round(skh.angka_id(_sel(nilai, i, 4))), skh.tanggal_iso(_sel(nilai, i, 7))) == sasaran:
+            return True
+    return False
+
+
+def _q(teks):
+    from urllib.parse import quote
+    return quote("'" + str(teks).replace("'", "''") + "'", safe="")
+
+
+def daftar_tab(sesi, file_id):
+    """[(judul, sheetId)] urutan tab di Sheet."""
+    import drive_io
+    r = drive_io._periksa(drive_io._kirim(sesi, "GET", f"{SHEETS}/{file_id}", params={"fields": "sheets.properties(title,sheetId)"}),
+                          "Membaca daftar tab kilang")
+    return [(x["properties"]["title"], x["properties"]["sheetId"]) for x in r.json().get("sheets", [])]
+
+
+def baca_tab(sesi, file_id, tab):
+    import drive_io
+    r = drive_io._periksa(drive_io._kirim(sesi, "GET", f"{SHEETS}/{file_id}/values/{_q(tab)}",
+                                          params={"valueRenderOption": "FORMATTED_VALUE"}), f"Membaca tab {tab}")
+    return r.json().get("values", [])
+
+
+def _format_baris(sesi, file_id, sheet_id, baris):
+    """Format angka/tanggal untuk baris yang baru ditulis (baris di bawah area berformat tidak otomatis berformat)."""
+    import drive_io
+
+    def rng(c1, c2):
+        return {"sheetId": sheet_id, "startRowIndex": baris - 1, "endRowIndex": baris, "startColumnIndex": c1, "endColumnIndex": c2}
+    req = [{"repeatCell": {"range": rng(c1, c2), "cell": {"userEnteredFormat": {"numberFormat": nf}}, "fields": "userEnteredFormat.numberFormat"}}
+           for c1, c2, nf in ((2, 3, {"type": "NUMBER", "pattern": "#,##0"}), (4, 5, {"type": "NUMBER", "pattern": "#,##0"}),
+                              (6, 7, {"type": "NUMBER", "pattern": "#,##0"}), (7, 8, {"type": "DATE", "pattern": "dd-mm-yyyy"}))]
+    drive_io._periksa(drive_io._kirim(sesi, "POST", f"{SHEETS}/{file_id}:batchUpdate", json={"requests": req}), "Memformat baris")
+
+
+def tulis_baris(sesi, file_id, tab, sheet_id, baris, nilai):
+    """Tulis satu baris A..I (USER_ENTERED supaya rumus berlaku) lalu rapikan formatnya."""
+    import drive_io
+    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(tab)}!A{baris}:I{baris}",
+                                      params={"valueInputOption": "USER_ENTERED"}, json={"values": [nilai]}),
+                      "Menulis ke Google Sheet (pastikan akun aplikasi berstatus Editor di Sheet ini)")
+    try:
+        _format_baris(sesi, file_id, sheet_id, baris)
+    except Exception:
+        pass   # format hanya kosmetik
+
+
+def judul_nota(tgl, no_nota, kg):
+    return f"mulai Isi kilang cilacap {tgl.strftime('%d-%m-%Y')} , no nota {str(no_nota).strip()} ({int(round(kg)):,} Kg)"
+
+
+def buat_tab(sesi, file_id, nama, judul, kg_so):
+    """Tab baru berisi judul, baris judul kolom, dan baris Vol SO; mengembalikan sheetId."""
+    import drive_io
+    r = drive_io._periksa(drive_io._kirim(sesi, "POST", f"{SHEETS}/{file_id}:batchUpdate",
+                                          json={"requests": [{"addSheet": {"properties": {"title": nama}}}]}),
+                          "Membuat tab baru (pastikan akun aplikasi berstatus Editor di Sheet ini)")
+    sid = r.json()["replies"][0]["addSheet"]["properties"]["sheetId"]
+    isi = [[judul], ["No", "No mobil", "Vol SO", "supir", "volume", "unit", "Sisa", "isi tgl", "Stok Masuk ke"], ["", "", float(kg_so)]]
+    drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(nama)}!A1:I3",
+                                      params={"valueInputOption": "USER_ENTERED"}, json={"values": isi}), "Mengisi tab baru")
+    req = [{"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": 9},
+                           "cell": {"userEnteredFormat": {"backgroundColor": {"red": 1, "green": 1, "blue": 0}, "textFormat": {"bold": True},
+                                                          "horizontalAlignment": "CENTER"}},
+                           "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)"}},
+           {"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 1},
+                           "cell": {"userEnteredFormat": {"textFormat": {"bold": True}}}, "fields": "userEnteredFormat.textFormat"}},
+           {"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 2, "endRowIndex": 3, "startColumnIndex": 2, "endColumnIndex": 3},
+                           "cell": {"userEnteredFormat": {"numberFormat": {"type": "NUMBER", "pattern": "#,##0"}}}, "fields": "userEnteredFormat.numberFormat"}}]
+    try:
+        drive_io._periksa(drive_io._kirim(sesi, "POST", f"{SHEETS}/{file_id}:batchUpdate", json={"requests": req}), "Memformat tab baru")
+    except Exception:
+        pass
+    return sid
