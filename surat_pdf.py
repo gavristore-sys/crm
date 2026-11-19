@@ -78,6 +78,28 @@ def rupiah(n):
     return f"{int(round(float(n))):,}".replace(",", ".")
 
 
+def satuan_produk(nama, satuan=None):
+    """'drum' (harga per drum 200 kg) atau 'ton'. Satuan eksplisit didahulukan; bila kosong, produk bernama emulsi = drum."""
+    x = str(satuan or "").strip().lower()
+    if x.startswith("drum"):
+        return "drum"
+    if x.startswith("ton"):
+        return "ton"
+    return "drum" if "emulsi" in str(nama).lower() else "ton"
+
+
+def produk_dari_editor(records):
+    """Baris tabel Produk di form -> [(nama, harga, 'ton'|'drum')]; baris tanpa nama dibuang."""
+    hasil = []
+    for r in records:
+        n = str(r.get("Jenis produk", "")).strip()
+        if not n or n.lower() == "nan":
+            continue
+        h = r.get("Harga (Rp)")
+        hasil.append((n, float(h) if h == h and h is not None else 0.0, satuan_produk(n, r.get("Satuan"))))
+    return hasil
+
+
 def buat_pdf(d):
     """d: {tanggal(date), kota, nomor, lampiran, perihal, kepada, di, pembuka, produk[(nama, harga)], ketentuan(teks),
     penutup, ttd_nama, ttd_jabatan, cp_nama, cp_hp}. Mengembalikan bytes PDF."""
@@ -135,25 +157,40 @@ def buat_pdf(d):
     y = paragraf(kiri, y, d.get("pembuka") or PEMBUKA_BAWAAN, lebar)
     y -= 1 * mm
 
-    # tabel produk
-    x2 = kiri + lebar * 0.60
+    # tabel produk. Bila ada produk berharga per drum (aspal emulsi), tabel memakai dua kolom harga: Harga/Ton dan Harga/Drum @200Kg.
+    produk = [(p_[0], p_[1], satuan_produk(p_[0], p_[2] if len(p_) > 2 else None)) for p_ in d.get("produk", []) if str(p_[0]).strip()]
+    dua = any(sat == "drum" for _, _, sat in produk)
     tinggi_h, tinggi_b = 13 * mm, 6.2 * mm
+    if dua:
+        x2, x3 = kiri + lebar * 0.50, kiri + lebar * 0.75
+    else:
+        x2, x3 = kiri + lebar * 0.60, None
     c.setLineWidth(1.2)
     c.rect(kiri, y - tinggi_h, lebar, tinggi_h)
     c.line(x2, y, x2, y - tinggi_h)
+    if dua:
+        c.line(x3, y, x3, y - tinggi_h)
     c.setFont(TRB, ukuran)
     c.drawCentredString((kiri + x2) / 2, y - 8 * mm, "Jenis Produk")
-    c.drawCentredString((x2 + kanan) / 2, y - 5.2 * mm, "Harga/Ton")
-    c.drawCentredString((x2 + kanan) / 2, y - 10 * mm, "(Rupiah)")
+    kol_h = [(x2, x3 if dua else kanan, "Harga/Ton")] + ([(x3, kanan, "Harga/Drum @200Kg")] if dua else [])
+    for xa, xb, judul in kol_h:
+        c.setFont(TRB, ukuran)
+        c.drawCentredString((xa + xb) / 2, y - 5.2 * mm, judul)
+        c.drawCentredString((xa + xb) / 2, y - 10 * mm, "(Rupiah)")
     y -= tinggi_h
-    produk = [(n, h) for n, h in d.get("produk", []) if str(n).strip()]
     c.setLineWidth(0.8)
-    for n, h in produk:
+    for n, h, sat in produk:
         c.rect(kiri, y - tinggi_b, lebar, tinggi_b)
         c.line(x2, y, x2, y - tinggi_b)
+        if dua:
+            c.line(x3, y, x3, y - tinggi_b)
         teks(kiri + 1.5 * mm, y - 4.4 * mm, str(n))
         c.setFont(TRB, ukuran)
-        c.drawRightString(kanan - 3 * mm, y - 4.4 * mm, rupiah(h))
+        if dua:
+            c.drawRightString(x3 - 3 * mm, y - 4.4 * mm, rupiah(h) if sat == "ton" else "-")
+            c.drawRightString(kanan - 3 * mm, y - 4.4 * mm, rupiah(h) if sat == "drum" else "-")
+        else:
+            c.drawRightString(kanan - 3 * mm, y - 4.4 * mm, rupiah(h))
         y -= tinggi_b
     y -= 8 * mm
 

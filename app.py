@@ -4785,13 +4785,18 @@ if tab_surat is not None:
                 pembuka_s = st.text_area("Kalimat pembuka", surat_pdf.PEMBUKA_BAWAAN, height=90, key="sk_pembuka")
                 st.markdown("**Produk dan harga**")
                 if edit_s:
-                    produk_awal = pd.DataFrame([{"Jenis produk": n_, "Harga per ton (Rp)": int(round(float(h_)))} for n_, h_ in edit_s["isi"].get("produk", [])]
-                                               or {"Jenis produk": [""], "Harga per ton (Rp)": [0]})
+                    produk_awal = pd.DataFrame([{"Jenis produk": p_[0], "Harga (Rp)": int(round(float(p_[1]))),
+                                                 "Satuan": "Drum 200 kg" if surat_pdf.satuan_produk(p_[0], p_[2] if len(p_) > 2 else "ton") == "drum" else "Ton"}
+                                                for p_ in edit_s["isi"].get("produk", [])]
+                                               or {"Jenis produk": [""], "Harga (Rp)": [0], "Satuan": ["Ton"]})
                 else:
-                    produk_awal = pd.DataFrame({"Jenis produk": ["Aspal Curah Pen 60/70"], "Harga per ton (Rp)": [0]})
+                    produk_awal = pd.DataFrame({"Jenis produk": ["Aspal Curah Pen 60/70"], "Harga (Rp)": [0], "Satuan": ["Ton"]})
                 produk_s = st.data_editor(produk_awal, num_rows="dynamic",
                                           hide_index=True, width="stretch", key=f"sk_produk_{edit_s['nomor']}" if edit_s else "sk_produk",
-                                          column_config={"Harga per ton (Rp)": st.column_config.NumberColumn(min_value=0, step=1000, format="localized")})
+                                          column_config={"Harga (Rp)": st.column_config.NumberColumn(min_value=0, step=1000, format="localized"),
+                                                         "Satuan": st.column_config.SelectboxColumn(options=["Ton", "Drum 200 kg"], default="Ton", width=120)})
+                st.caption("Satuan Ton = Harga/Ton; Drum 200 kg = Harga/Drum @200Kg. Bila ada produk per drum (mis. aspal emulsi), surat memakai tabel dua kolom harga. "
+                           "Satuan yang dikosongkan otomatis Drum untuk nama yang memuat \"emulsi\", selain itu Ton.")
                 h1, h2, h3, h4 = st.columns([2, 1, 2, 2])
                 syarat_s = h1.radio("Syarat pembayaran", ["Cash before delivery", "Kredit"], horizontal=True, key="sk_syarat")
                 tempo_s = h2.number_input("Tempo (hari)", min_value=1, max_value=365, value=30, step=1, key="sk_tempo",
@@ -4827,12 +4832,11 @@ if tab_surat is not None:
                 if edit_s:
                     simpan_ubah = st.button(f"Simpan perubahan surat {edit_s['nomor']}", type="primary", disabled=not bisa_input, key="sk_simpan_ubah")
                 if edit_s and simpan_ubah:
-                    produk_ok = [(str(r_["Jenis produk"]).strip(), float(r_["Harga per ton (Rp)"] or 0)) for r_ in produk_s.to_dict("records")
-                                 if str(r_["Jenis produk"]).strip() and str(r_["Jenis produk"]).strip().lower() != "nan"]
+                    produk_ok = surat_pdf.produk_dari_editor(produk_s.to_dict("records"))
                     if not str(kepada_s).strip():
                         st.error("Isi nama customer (Kepada Yth).")
-                    elif not produk_ok or any(h_ <= 0 for _, h_ in produk_ok):
-                        st.error("Isi minimal satu produk dan harga per ton harus lebih dari 0.")
+                    elif not produk_ok or any(p_[1] <= 0 for p_ in produk_ok):
+                        st.error("Isi minimal satu produk dan harganya harus lebih dari 0.")
                     else:
                         lama = edit_s["isi"]
                         isi_s = {**lama, "kota": kota_s, "lampiran": lamp_s, "perihal": perihal_s, "kepada": str(kepada_s).strip(), "di": di_s,
@@ -4864,12 +4868,11 @@ if tab_surat is not None:
                             st.session_state.pop("sk_edit", None)
                             st.rerun()
                 if not edit_s and st.button("Buat surat dan catat nomor", type="primary", disabled=not bisa_input or slot_s is None, key="sk_buat"):
-                    produk_ok = [(str(r_["Jenis produk"]).strip(), float(r_["Harga per ton (Rp)"] or 0)) for r_ in produk_s.to_dict("records")
-                                 if str(r_["Jenis produk"]).strip() and str(r_["Jenis produk"]).strip().lower() != "nan"]
+                    produk_ok = surat_pdf.produk_dari_editor(produk_s.to_dict("records"))
                     if not str(kepada_s).strip():
                         st.error("Isi nama customer (Kepada Yth).")
-                    elif not produk_ok or any(h_ <= 0 for _, h_ in produk_ok):
-                        st.error("Isi minimal satu produk dan harga per ton harus lebih dari 0.")
+                    elif not produk_ok or any(p_[1] <= 0 for p_ in produk_ok):
+                        st.error("Isi minimal satu produk dan harganya harus lebih dari 0.")
                     else:
                         try:
                             nomor_s, n_s, baris_s = nsr.ambil_nomor(sesi_drive(), id_reg, tgl_s, nsr.KODE_PENAWARAN, str(kepada_s).strip(),
