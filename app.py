@@ -3600,7 +3600,7 @@ if tab_sj is not None:
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
             tombol_muat_ulang("sj_muat_ulang")
             tampil = pilih_menu if pilih_menu in MENU_PISAH else st.session_state["nav_sub"]   # dipilih lewat submenu di sidebar
-            if tampil not in ("Piutang", "Rekap Hutang", "Stok harian", "Isi Kilang"):
+            if tampil not in ("Piutang", "Rekap Hutang", "Stok harian", "Isi Kilang", "Rencana vs realisasi"):
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("Surat jalan", len(sj_list) - n_batal)
                 m2.metric("Belum dicocokkan", n_belum)
