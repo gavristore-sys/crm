@@ -3,7 +3,11 @@ name: Pengingat tugas WhatsApp
 
 on:
   schedule:
-    - cron: "30 0 * * *"   # 07.30 WIB, setiap hari Senin-Minggu
+    # Target kirim 08.00-10.00 WIB tiap hari. Tiga jadwal berurutan: yang pertama berhasil mengirim, sisanya otomatis dilewati
+    # (log "sudah dikirim hari ini"). Menit sengaja tidak :00/:30 karena antrean GitHub pada jam bulat sering terlambat berjam-jam.
+    - cron: "7 1 * * *"    # 08.07 WIB
+    - cron: "47 1 * * *"   # 08.47 WIB (cadangan)
+    - cron: "27 2 * * *"   # 09.27 WIB (cadangan)
   workflow_dispatch:
     inputs:
       uji:
