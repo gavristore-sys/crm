@@ -4958,6 +4958,45 @@ if tab_surat is not None:
                     riw = sorted(riw, key=lambda r_: str(r_.get("dibuat_pada", "")), reverse=True)
                     tr_s = pd.DataFrame([{"Nomor": r_["nomor"], "Tanggal": r_["tanggal"], "Customer": r_["customer"], "Perihal": r_["perihal"],
                                           "Dibuat oleh": r_["dibuat_oleh"]} for r_ in riw])
+                    if bisa_input:
+                        with st.expander("Sinkronkan ke register (Google Drive)"):
+                            st.caption("Surat yang ada di riwayat aplikasi tetapi barisnya belum terisi di register nomor surat akan ditulis ke register. "
+                                       "Baris register yang sudah terisi tidak pernah ditimpa.")
+                            _tahun_sk = st.selectbox("Tahun", sorted({str(r_["tanggal"])[:4] for r_ in riw}, reverse=True), key="sk_sync_tahun")
+                            _entri_sk = []
+                            for r_ in riw:
+                                try:
+                                    if str(r_["tanggal"])[:4] != _tahun_sk or f"/{nsr.KODE_PENAWARAN}/" not in str(r_["nomor"]):
+                                        continue
+                                    _isi_sk = json.loads(r_["isi"]) if r_.get("isi") else {}
+                                    _entri_sk.append({"n": int(str(r_["nomor"]).split("/")[0]), "tgl": date.fromisoformat(str(r_["tanggal"])[:10]),
+                                                      "customer": str(r_["customer"]).strip(), "ket": nsr.KETERANGAN_PENAWARAN,
+                                                      "pic": str(_isi_sk.get("pic") or _isi_sk.get("cp_nama") or "").strip()})
+                                except Exception:
+                                    continue
+                            try:
+                                _tulis_sk, _lewati_sk = nsr.sinkron_register(sesi_drive(), id_reg, int(_tahun_sk), _entri_sk, tulis_nyata=False)
+                            except Exception as e_:
+                                _tulis_sk, _lewati_sk = [], []
+                                st.error(f"Register tidak bisa dibaca: {e_}")
+                            if _tulis_sk:
+                                st.write(f"Akan ditulis ke register ({len(_tulis_sk)} surat):")
+                                st.dataframe(pd.DataFrame([{"Baris": b_, "Nomor": e_["n"], "Tanggal": e_["tgl"], "Customer": e_["customer"], "PIC": e_["pic"]}
+                                                           for b_, e_ in _tulis_sk]), hide_index=True, width="stretch")
+                                if st.button(f"Tulis {len(_tulis_sk)} surat ke register", type="primary", key="sk_sync_tulis"):
+                                    try:
+                                        _t2, _ = nsr.sinkron_register(sesi_drive(), id_reg, int(_tahun_sk), _entri_sk)
+                                        st.session_state["pesan"] = f"{len(_t2)} surat ditulis ke register."
+                                        st.rerun()
+                                    except Exception as e_:
+                                        st.error(f"Gagal menulis ke register: {e_}")
+                            elif not _lewati_sk:
+                                st.caption("Tidak ada surat penawaran tahun ini di riwayat.")
+                            else:
+                                st.success("Semua surat di riwayat sudah ada di register.")
+                            for e_, alasan in _lewati_sk:
+                                if "sudah ada" not in alasan or "atas nama" in alasan:
+                                    st.warning(f"Nomor {e_['n']:03d} ({e_['customer']}): {alasan}")
                     pil_s = st.dataframe(tr_s, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="sk_riwayat")
                     if pil_s.selection.rows:
                         r_pilih = riw[pil_s.selection.rows[0]]

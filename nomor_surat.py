@@ -16,7 +16,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SHEET_NATIVE = "application/vnd.google-apps.spreadsheet"
 ROMAWI = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
 KODE_PENAWARAN = "PNW"        # kode di nomor surat
-KETERANGAN_PENAWARAN = "SPH"  # isi kolom Keterangan di register untuk surat penawaran harga (sesuai kebiasaan di register)
+KETERANGAN_PENAWARAN = "PNW"  # isi kolom Keterangan di register untuk surat penawaran harga (kode Penawaran di tabel kode register)
 KOLOM_LOG = ["nomor", "tanggal", "customer", "perihal", "kode", "baris_register", "isi", "dibuat_oleh", "dibuat_pada", "diubah_oleh", "diubah_pada"]
 
 
@@ -338,3 +338,63 @@ def ubah_customer_register(sesi, file_id, tahun, baris, nomor_urut, customer):
     drive_io._periksa(drive_io._kirim(sesi, "PUT", f"{SHEETS}/{file_id}/values/{_q(sel_d)}", params={"valueInputOption": "RAW"},
                                       json={"values": [[customer]]}), "Mengubah customer di register")
     return True
+
+
+# ---------- sinkron: surat di riwayat aplikasi yang belum ada di register ----------
+
+def rencana_sinkron(ws, tahun, entri):
+    """ws: sheet register (openpyxl atau _Grid). entri: [{'n', 'tgl'(date), 'customer', 'ket', 'pic'}].
+    Mengembalikan (tulis, lewati): tulis = [(baris, entri)] untuk baris yang kosong (kolom Tanggal sampai PIC) dan bernomor sama;
+    lewati = [(entri, alasan)]. Baris yang sudah terisi tidak pernah ditimpa."""
+    awal = None
+    for r in range(1, min(ws.max_row, 40) + 1):
+        if "nomor" in str(ws.cell(r, 2).value or "").lower():
+            awal = r + 1
+            break
+    if awal is None:
+        raise RegisterError(f"Sheet '{ws.title}' tidak punya baris judul 'Nomor Surat' di kolom B.")
+    r_akhir = awal - 1
+    isi = {}
+    for r in range(awal, ws.max_row + 1):
+        t = _tgl(ws.cell(r, 3).value)
+        if t is not None and t.year == tahun and not _kosong(ws.cell(r, 4).value):
+            r_akhir = r
+            isi[_angka(ws.cell(r, 2).value)] = str(ws.cell(r, 4).value).strip()
+    tulis, lewati = [], []
+    for e in sorted(entri, key=lambda x: x["n"]):
+        if e["n"] in isi:
+            lewati.append((e, "sudah ada di register" + ("" if isi[e["n"]].lower() == e["customer"].lower() else f" (atas nama {isi[e['n']]})")))
+            continue
+        baris = next((r for r in range(r_akhir + 1, ws.max_row + 1) if _angka(ws.cell(r, 2).value) == e["n"]
+                      and all(_kosong(ws.cell(r, c).value) for c in range(3, 7))), None)
+        if baris is None:
+            lewati.append((e, "baris bernomor itu tidak ada atau tidak kosong di register"))
+        else:
+            tulis.append((baris, e))
+    return tulis, lewati
+
+
+def sinkron_register(sesi, file_id, tahun, entri, tulis_nyata=True):
+    """Tulis surat riwayat yang belum ada di register tahun `tahun`. Mengembalikan (tulis, lewati) seperti rencana_sinkron.
+    tulis_nyata=False hanya menghitung rencana (pratinjau)."""
+    if _meta(sesi, file_id).get("mimeType") == SHEET_NATIVE:
+        sheet_id, grid = _muat_native(sesi, file_id, tahun)
+        tulis, lewati = rencana_sinkron(grid, tahun, entri)
+        if tulis_nyata:
+            for baris, e in tulis:
+                _tulis_native(sesi, file_id, sheet_id, tahun, baris, [e["n"], (e["tgl"] - _EPOCH).days, e["customer"], e["ket"], e["pic"]])
+        return tulis, lewati
+    meta, wb, ws = _muat(sesi, file_id, tahun)
+    tulis, lewati = rencana_sinkron(ws, tahun, entri)
+    if tulis and tulis_nyata:
+        for baris, e in tulis:
+            ws.cell(baris, 3).value = datetime(e["tgl"].year, e["tgl"].month, e["tgl"].day)
+            ws.cell(baris, 4).value = e["customer"]
+            ws.cell(baris, 5).value = e["ket"]
+            ws.cell(baris, 6).value = e["pic"]
+        buf = io.BytesIO()
+        wb.save(buf)
+        if _meta(sesi, file_id).get("modifiedTime") != meta.get("modifiedTime"):
+            raise RegisterError("Register diubah orang lain selama proses. Coba lagi.")
+        _timpa(sesi, file_id, buf.getvalue())
+    return tulis, lewati
