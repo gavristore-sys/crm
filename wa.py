@@ -70,9 +70,10 @@ def susun_pesan(nama, kelompok, hari, url=""):
         for t in daftar[:MAKS_PER_KELOMPOK]:
             tempo = date.fromisoformat(str(t["jatuh_tempo"]).strip())
             baris.append(f"• {t['judul']} – {t['nama_customer'] or ('Internal ' + str(t.get('kategori') or 'Umum'))} (tempo {tgl_indo(tempo)})")
+            baris.append("")   # satu baris kosong di antara poin tugas
         if len(daftar) > MAKS_PER_KELOMPOK:
             baris.append(f"… dan {len(daftar) - MAKS_PER_KELOMPOK} lainnya")
-        baris.append("")
+            baris.append("")
     if url:
         baris.append(f"Buka aplikasi: {url}")
     return "\n".join(baris).strip()
