@@ -1,5 +1,13 @@
 """Dukungan multi-unit. Kolom 'unit' kosong dianggap unit bawaan (JTC)."""
 UNIT_BAWAAN = "JTC"
+PRODUK_BAWAAN = "CURAH"
+
+# Kode unit -> nama tampilan. Kode dipakai di nama tab/tabel database dan kolom 'unit'.
+NAMA_UNIT = {"JTC": "JTI Cilacap", "JTI": "JTI Cirebon", "JTE": "JTI Emulsi", "GBU": "GBU Cirebon"}
+# Kode produk -> nama tampilan. Bag dan Drum: harga di data tertera per bag / per drum (bukan per kg).
+NAMA_PRODUK = {"CURAH": "Aspal Curah", "JAP": "JAP", "BUTON": "Buton", "BAG": "Bag", "DRUM": "Drum", "LATEX": "Latex",
+               "CURAH_EMUL": "Curah Emulsi", "DRUM_EMUL": "Drum Emulsi", "COLDMIX": "Cold Mix", "EMUL_SOLUTION": "Emulsi Solution"}
+HARGA_PER_SATUAN = {"BAG", "DRUM", "DRUM_EMUL"}   # harga tertera per bag / per drum
 
 
 def unit_dari(nilai):
@@ -14,11 +22,20 @@ def daftar_unit(seri):
     return sorted(u, key=lambda x: (x != UNIT_BAWAAN, x))
 
 
-def nama_tab(dasar, unit=UNIT_BAWAAN):
-    """Nama tab Sheet data impor sebuah unit. Unit bawaan memakai tab lama ('SuratJalan'), unit lain tab sendiri ('SuratJalan_JTI'),
-    jadi nomor yang sama di dua unit tidak saling menimpa dan penggantian isi tab hanya mengenai unit itu."""
-    u = unit_dari(unit)
-    return dasar if u == UNIT_BAWAAN else f"{dasar}_{u}"
+def produk_dari(nilai):
+    """Kode produk rapi (huruf besar); kosong -> CURAH."""
+    s = "" if nilai is None else str(nilai).strip().upper().replace(" ", "_")
+    return s or PRODUK_BAWAAN
+
+
+def nama_tab(dasar, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
+    """Nama tab/tabel data impor sebuah unit dan produk. Unit bawaan + produk bawaan memakai tab lama ('SuratJalan'); produk Curah di unit lain
+    'SuratJalan_JTI'; produk lain 'SuratJalan_JTI_JAP'. Tiap kombinasi unit-produk punya tab sendiri, jadi nomor yang sama
+    (tiap produk punya program dan penomoran sendiri) tidak saling menimpa."""
+    u, pr = unit_dari(unit), produk_dari(produk)
+    if pr == PRODUK_BAWAAN:
+        return dasar if u == UNIT_BAWAAN else f"{dasar}_{u}"
+    return f"{dasar}_{u}_{pr}"
 
 
 def kunci_folder_data(unit=UNIT_BAWAAN):

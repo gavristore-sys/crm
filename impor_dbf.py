@@ -135,12 +135,19 @@ def keluarkan_dbt(arsip, tujuan):
         else:
             try:
                 import py7zr
-            except ImportError as e:
-                raise ValueError("pembaca 7z belum terpasang (tambahkan p7zip-full di packages.txt dan py7zr di requirements.txt)") from e
-            with py7zr.SevenZipFile(arsip, mode="r") as z:
-                dipilih = [n for n in z.getnames() if _aman(n) and nama_dbt(n.replace("\\", "/").rsplit("/", 1)[-1])]
-                if dipilih:
-                    z.extract(path=tujuan, targets=dipilih)
+            except ImportError:
+                py7zr = None
+            if py7zr is not None:
+                with py7zr.SevenZipFile(arsip, mode="r") as z:
+                    dipilih = [n for n in z.getnames() if _aman(n) and nama_dbt(n.replace("\\", "/").rsplit("/", 1)[-1])]
+                    if dipilih:
+                        z.extract(path=tujuan, targets=dipilih)
+            else:   # tanpa program 7z maupun py7zr: pembaca 7z bawaan (arsip7z.py)
+                import arsip7z
+                try:
+                    dipilih = arsip7z.ekstrak_pilihan(arsip, tujuan, lambda n: _aman(n) and nama_dbt(n.rsplit("/", 1)[-1]))
+                except NotImplementedError as e:
+                    raise ValueError(f"arsip 7z memakai kompresi yang tidak didukung pembaca bawaan ({e}); pasang 7-Zip atau ekstrak manual") from e
     hasil = []
     for n in dipilih:
         n = n.replace("\\", "/")
