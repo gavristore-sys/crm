@@ -4,7 +4,10 @@ Pakai:  python crm_data.py cust.xls   ->  menulis pelanggan_bersih.xlsx
 """
 import re
 import sys
-import pandas as pd
+try:
+    import pandas as pd
+except ImportError:   # PC uploader: hanya kunci_nama yang dipakai, pandas tidak wajib
+    pd = None
 
 KOLOM = ["id", "nama_customer", "nama_jobsite", "alamat", "wilayah", "kota", "jobsite",
          "telp", "kontak", "npwp", "tk", "jt_tempo", "plafon", "kd_group",

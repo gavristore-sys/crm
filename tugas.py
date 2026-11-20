@@ -1,7 +1,10 @@
 """Tugas follow-up di tab 'Tugas' pada Google Sheet yang sama (tanpa Streamlit, agar mudah diuji)."""
 from datetime import date, datetime, timedelta, timezone
 
-import gspread
+try:
+    import gspread
+except ImportError:   # PC uploader tanpa gspread: hanya sekarang() yang dipakai
+    gspread = None
 from sheets_io import edit_kolom, pastikan_kolom
 
 KOLOM = ["id", "id_pelanggan", "nama_customer", "judul", "jatuh_tempo", "status",
