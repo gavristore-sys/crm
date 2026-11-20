@@ -5,7 +5,7 @@ Satu arsip = satu unit + satu produk + satu jenis (keuangan atau surat jalan), d
 Pemakaian (di komputer yang punya unggah_config.json berisi database_url, mis. cilacap2):
   python impor_arsip.py "C:\\temp\\data SJ Keuangan"              uji: baca arsip, tampilkan ringkasan, TIDAK menulis ke database
   python impor_arsip.py "C:\\temp\\data SJ Keuangan" --kirim      tulis ke database
-  tambahan: --hanya "BAG"  (hanya arsip yang namanya memuat teks itu)   --tahun 2019  (data sebelum tahun ini dilewati)
+  tambahan: --hanya "BAG"  (hanya arsip yang namanya memuat teks itu)   --tahun 1900  (data sebelum tahun ini dilewati; bawaan: semua data masuk)
 Aturan sama dengan uploader: surat jalan = upsert per no_do; kwitansi/pembayaran/dll = baris sama diperbarui, baru ditambahkan;
 master customer (limit) hanya dua folder bulan terakhir. Data tiap unit-produk disimpan di tab/tabel sendiri."""
 import json
@@ -64,11 +64,10 @@ def baca_arsip(path, jenis_sumber, tahun, cetak):
 def main(argv):
     folder = next((a for a in argv if not a.startswith("--")), None)
     if not folder or not os.path.isdir(folder):
-        sys.exit("Pemakaian: python impor_arsip.py <folder arsip> [--kirim] [--hanya teks] [--tahun 2019]")
+        sys.exit("Pemakaian: python impor_arsip.py <folder arsip> [--kirim] [--hanya teks] [--tahun 1900]")
     kirim = "--kirim" in argv
     hanya = argv[argv.index("--hanya") + 1].lower() if "--hanya" in argv else ""
-    from penagihan import TAHUN_AWAL
-    tahun = int(argv[argv.index("--tahun") + 1]) if "--tahun" in argv else TAHUN_AWAL
+    tahun = int(argv[argv.index("--tahun") + 1]) if "--tahun" in argv else 1900
     from sumber import kenali_arsip, nama_lengkap
     from unggah_dbf import buka_db, catat, simpan_ke_db
     arsip = sorted(n for n in os.listdir(folder) if n.lower().endswith((".zip", ".7z")) and hanya in n.lower())

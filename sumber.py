@@ -28,7 +28,6 @@ SUMBER = [
     ("JTI", "JAP", "surat_jalan", r"D:\PROGRAM\stokjap\database\JTI"),
     ("JTI", "BUTON", "surat_jalan", r"D:\PROGRAM\stokbuton\database\JTI"),
     ("JTI", "BAG", "surat_jalan", r"D:\PROGRAM\stokbag\database\JTI"),
-    ("JTI", "LATEX", "surat_jalan", r"D:\PROGRAM\stoklatex\database\JTI"),
     ("GBU", "CURAH", "surat_jalan", r"D:\PROGRAM\BitumenCurah_gbu\Timbangan_bitumen\database\GBU"),
     ("JTE", "DRUM_EMUL", "surat_jalan", r"\\serverjaya\ASPAL\STOKDRUMEMUL\JTI\DATABASE\JTI"),
     ("JTE", "CURAH_EMUL", "surat_jalan", r"\\serverjaya\ASPAL\STOKCURAHEMUL\JTI\DATABASE\JTI"),
