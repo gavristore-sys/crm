@@ -5,7 +5,7 @@ ditautkan_oleh, ditautkan_pada) yang tidak pernah ditimpa saat impor ulang. Tanp
 import re
 from datetime import date, datetime
 
-import gspread
+from pgsheet import WorksheetNotFound   # tanpa modul gspread (PC uploader) tetap jalan
 from crm_data import kunci_nama
 from sheets_io import _huruf, pastikan_kolom
 from tugas import sekarang
@@ -29,7 +29,7 @@ def ws_suratjalan(sh, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
     tab = nama_tab("SuratJalan", unit, produk)
     try:
         ws = sh.worksheet(tab)
-    except gspread.WorksheetNotFound:
+    except WorksheetNotFound:
         ws = sh.add_worksheet(tab, rows=2000, cols=len(KOLOM))
         ws.update(range_name="A1", values=[KOLOM], value_input_option="RAW")
         return ws

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 import re
 
-import gspread
+from pgsheet import WorksheetNotFound   # tanpa modul gspread (PC uploader) tetap jalan
 from crm_data import kunci_nama
 from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
 from unit import PRODUK_BAWAAN, UNIT_BAWAAN, nama_tab
@@ -105,7 +105,7 @@ def ws_tabel(sh, jenis, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
     tab = nama_tab(jenis, unit, produk)
     try:
         return sh.worksheet(tab)
-    except gspread.WorksheetNotFound:
+    except WorksheetNotFound:
         ws = sh.add_worksheet(tab, rows=500, cols=len(kolom))
         ws.update(range_name="A1", values=[kolom], value_input_option="RAW")
         return ws
