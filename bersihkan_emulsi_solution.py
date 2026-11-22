@@ -2,15 +2,15 @@
 Pakai (di PC yang punya unggah_config.json):
   python bersihkan_emulsi_solution.py            -> hanya menghitung (uji), tidak menghapus
   python bersihkan_emulsi_solution.py --hapus    -> menghapus baris kembar di Emulsi Solution
+Berlaku untuk tabel gabungan (kolom unit/produk); jalankan SETELAH gabungkan_tabel.py --jalankan.
 Baris dianggap kembar bila no_do sama dan seluruh kolom data yang sama-sama ada juga sama."""
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from unit import nama_tab  # noqa: E402
 
-ABAIKAN = {"_baris", "po_id", "id_po", "tautan_po"}
+ABAIKAN = {"_baris", "po_id", "id_po", "tautan_po", "unit", "produk"}
 
 
 def baris_kembar(a_rows, b_rows):
@@ -32,8 +32,9 @@ def main(argv):
     with open(cfg_path, encoding="utf-8") as f:
         cfg = json.load(f)
     sh = PgSheet(bersihkan_dsn(cfg["database_url"]), schema=cfg.get("schema", "crm"))
-    t_a, t_b = nama_tab("SuratJalan", "JTE", "CURAH_EMUL"), nama_tab("SuratJalan", "JTE", "EMUL_SOLUTION")
-    ws_a, ws_b = sh.worksheet(t_a), sh.worksheet(t_b)
+    from suratjalan import ws_suratjalan
+    t_a, t_b = "SuratJalan JTE/CURAH_EMUL", "SuratJalan JTE/EMUL_SOLUTION"
+    ws_a, ws_b = ws_suratjalan(sh, "JTE", "CURAH_EMUL"), ws_suratjalan(sh, "JTE", "EMUL_SOLUTION")
     a_rows, b_rows = ws_a.get_all_records(), ws_b.get_all_records()
     kembar = baris_kembar(a_rows, b_rows)
     print(f"{t_a}: {len(a_rows)} baris | {t_b}: {len(b_rows)} baris | kembar di {t_b}: {len(kembar)}")

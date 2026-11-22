@@ -657,3 +657,77 @@ class PgWorksheet:
     def resize(self, rows=None, cols=None): return None
     def freeze(self, *a, **k): return None
     def format(self, *a, **k): return None
+
+
+class PgWorksheetUnit(PgWorksheet):
+    """Pandangan SATU unit + produk atas tabel gabungan (satu tabel per jenis data untuk semua unit, dengan kolom 'unit' dan 'produk').
+    Antarmukanya sama dengan PgWorksheet: baris yang terlihat, nomor baris, ganti_isi, hapus, dan tulis hanya menyentuh milik unit+produk ini.
+    Baris lama yang kolom unit/produknya masih kosong dianggap milik JTC / CURAH (data sebelum penggabungan)."""
+    BAWAAN = {"unit": "JTC", "produk": "CURAH"}
+
+    def __init__(self, sheet, tabel, judul, unit, produk):
+        super().__init__(sheet, tabel, judul)
+        self.unit, self.produk = str(unit).strip().upper(), str(produk).strip().upper()
+
+    def _nilai_pandang(self):
+        return {"unit": self.unit, "produk": self.produk}
+
+    def _kondisi(self, kols):
+        """(potongan SQL WHERE, parameter) untuk unit+produk ini; kosong bila tabel belum punya kolom unit/produk."""
+        nama = {k[0]: k[1] for k in kols}
+        bagian, par = [], []
+        for h, v in self._nilai_pandang().items():
+            if h in nama:
+                bagian.append(sql.SQL("COALESCE(NULLIF(btrim({}), ''), %s) = %s").format(sql.Identifier(nama[h])))
+                par += [self.BAWAAN[h], v]
+        return (sql.SQL(" AND ").join(bagian) if bagian else sql.SQL("TRUE")), par
+
+    def _semua(self, cur, mentah=False):
+        kols = self.sh._ambil("kol", self.tabel)
+        if kols is None:
+            kols = self._kolom(cur)
+            self.sh._simpan("kol", self.tabel, kols)
+        if not kols:
+            return kols, []
+        kond, par = self._kondisi(kols)
+        cur.execute(sql.SQL("SELECT {} FROM {} WHERE {} ORDER BY _baris").format(
+            sql.SQL(", ").join(sql.Identifier(k[1]) for k in kols), self.sh._t(self.tabel), kond), par)
+        return kols, [[self._keluar(v, mentah) for v in r] for r in cur.fetchall()]
+
+    def _id_baris(self, cur):
+        kond, par = self._kondisi(self._kolom(cur))
+        cur.execute(sql.SQL("SELECT _baris FROM {} WHERE {} ORDER BY _baris").format(self.sh._t(self.tabel), kond), par)
+        return [r[0] for r in cur.fetchall()]
+
+    def _tulis_baris(self, cur, kols, baris_list):
+        """Baris baru selalu diberi unit dan produk pandangan ini."""
+        idx = {k[0]: i for i, k in enumerate(kols)}
+        hasil = []
+        for b in baris_list:
+            b = list(b)
+            for h, v in self._nilai_pandang().items():
+                if h in idx:
+                    b += [None] * (idx[h] + 1 - len(b))
+                    b[idx[h]] = v
+            hasil.append(b)
+        super()._tulis_baris(cur, kols, hasil)
+
+    def ganti_isi(self, values):
+        """Hapus semua baris data MILIK unit+produk ini (header dan unit lain tetap) lalu isi `values`, dalam satu transaksi."""
+        with self.sh._tx() as cur:
+            kols = self._kolom(cur)
+            if not kols:
+                if not values:
+                    return {}
+                self._set_kolom(cur, [str(x) for x in values[0]])
+                values = values[1:]
+                kols = self._kolom(cur)
+            else:
+                kond, par = self._kondisi(kols)
+                cur.execute(sql.SQL("DELETE FROM {} WHERE {}").format(self.sh._t(self.tabel), kond), par)
+            if values:
+                self._tulis_baris(cur, kols, [list(b) for b in values])
+        return {}
+
+    def clear(self):
+        raise RuntimeError("clear() tidak dipakai pada tabel gabungan (akan menghapus data unit lain); pakai ganti_isi")

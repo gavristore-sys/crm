@@ -214,7 +214,11 @@ def _sheet():
 
 def _baca_tab(sh, nama):
     try:
-        return sh.worksheet(nama).get_all_records(numericise_ignore=["all"])
+        ws = sh.worksheet(nama)
+        if nama in ("SuratJalan", "Permohonan", "Kwitansi", "Pembayaran", "TandaTerima", "LimitCus") and hasattr(sh, "_tx"):
+            from pgsheet import PgWorksheetUnit   # tabel gabungan semua unit: chatbot hanya JTI Cilacap (JTC / Curah)
+            ws = PgWorksheetUnit(ws.sh, ws.tabel, ws.title, "JTC", "CURAH")
+        return ws.get_all_records(numericise_ignore=["all"])
     except Exception:   # noqa: BLE001
         return []
 
@@ -749,6 +753,7 @@ CATATAN DATA:
 - Setelah menjawab, bila relevan tulis satu kalimat dasar jawaban (tabel/periode yang dipakai). Jangan menampilkan SQL kecuali diminta.
 
 ATURAN PERHITUNGAN APLIKASI (untuk menafsirkan data dan menjawab pertanyaan yang tidak punya alat resmi):
+- Tabel suratjalan, permohonan, kwitansi, pembayaran, tandaterima, limitcus berisi SEMUA unit dan produk (kolom unit, produk; kosong = JTC / CURAH). Data yang dibahas secara bawaan hanya JTI Cilacap: selalu tambahkan WHERE COALESCE(NULLIF(unit,''),'JTC')='JTC' AND COALESCE(NULLIF(produk,''),'CURAH')='CURAH' pada tabel-tabel itu.
 - Surat jalan (crm.suratjalan): batal bila tglbatal terisi (jangan dihitung). Nomor SJ (no_do) kadang tercatat ganda: hitung satu baris per no_do (mis. SELECT DISTINCT ON (no_do) ... atau COUNT(DISTINCT no_do)). qbersih_m = tonase kirim, qbersih_b = tonase bongkar. Kg yang dihitung = kg bongkar bila flag_real = 'Y' dan terisi, selain itu kg kirim. tdk_kwt = 'Y' berarti tanpa kwitansi.
 - Siklus penagihan per surat jalan: bongkar -> permohonan kwitansi (no_spb = no_do) -> kwitansi -> tanda terima -> pembayaran lunas. Kwitansi tipe U = uang muka, P = pengiriman/realisasi; bila ada keduanya yang dipakai P. Kwitansi batal (id_batal terisi) dan pembayaran batal (btl_byr terisi) diabaikan. Lunas bila terbayar >= nilai - Rp 1.000. Pembayaran memakai total_byr (nil_bayar + adm_bank).
 - Penjualan: tunai = pembayaran pertama paling lambat 1 hari setelah tanggal kwitansi; kredit = selain itu. Volume dari surat jalan (tgl_do), nilai dari kwitansi.

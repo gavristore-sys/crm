@@ -9,7 +9,7 @@ from pgsheet import WorksheetNotFound   # tanpa modul gspread (PC uploader) teta
 from crm_data import kunci_nama
 from sheets_io import _huruf, pastikan_kolom
 from tugas import sekarang
-from unit import PRODUK_BAWAAN, UNIT_BAWAAN, nama_tab
+from unit import PRODUK_BAWAAN, UNIT_BAWAAN, nama_tab, produk_dari, unit_dari
 
 # Kolom DBT002 yang dipakai (nama huruf kecil). Di DBF, kolom nama kenek bernama N_KERNET -> disimpan sebagai n_kenek.
 KOLOM_DBF = ["no_do", "tgl_do", "k_cus", "n_cus", "no_mobil", "n_brg", "k_sales", "k_kenek", "kas_jalan", "fee_sales",
@@ -25,15 +25,24 @@ ANGKA = {"kas_jalan", "fee_sales", "fee_kenek", "qkotor_b", "qtera_b", "qbersih_
 
 
 def ws_suratjalan(sh, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
-    """Tab surat jalan sebuah unit dan produk ('SuratJalan' untuk JTC/Curah); dibuat otomatis jika belum ada."""
-    tab = nama_tab("SuratJalan", unit, produk)
+    """Surat jalan sebuah unit dan produk. Di database: satu tabel 'SuratJalan' untuk semua unit (kolom unit dan produk), dan yang
+    dikembalikan adalah pandangan khusus unit+produk itu. Tanpa database (Google Sheet lama): tab per unit/produk. Dibuat bila belum ada."""
+    u, pr = unit_dari(unit), produk_dari(produk)
+    kolom = KOLOM + ["unit", "produk"]
+    if hasattr(sh, "_tx"):
+        tab = "SuratJalan"
+    else:
+        tab = nama_tab("SuratJalan", u, pr)
     try:
         ws = sh.worksheet(tab)
     except WorksheetNotFound:
-        ws = sh.add_worksheet(tab, rows=2000, cols=len(KOLOM))
-        ws.update(range_name="A1", values=[KOLOM], value_input_option="RAW")
-        return ws
-    pastikan_kolom(ws, KOLOM)
+        ws = sh.add_worksheet(tab, rows=2000, cols=len(kolom))
+        ws.update(range_name="A1", values=[kolom], value_input_option="RAW")
+    else:
+        pastikan_kolom(ws, kolom)
+    if hasattr(sh, "_tx"):
+        from pgsheet import PgWorksheetUnit
+        return PgWorksheetUnit(ws.sh, ws.tabel, ws.title, u, pr)
     return ws
 
 
@@ -87,21 +96,25 @@ def dari_dbf(baris_dbf):
 
 
 def pastikan_unik(ws):
-    """Di database (PgSheet): indeks unik no_do agar nomor SJ ganda mustahil. True bila terpasang. False bila bukan database
-    atau masih ada nomor ganda (rapikan dulu); dicoba lagi di impor berikutnya."""
+    """Di database (PgSheet): indeks unik (unit, produk, no_do) agar nomor SJ ganda dalam satu unit+produk mustahil (unit/produk lain
+    boleh memakai nomor yang sama). True bila terpasang. False bila bukan database atau masih ada nomor ganda (rapikan dulu);
+    dicoba lagi di impor berikutnya."""
     sh, tabel = getattr(ws, "sh", None), getattr(ws, "tabel", None)
     if sh is None or tabel is None or not hasattr(sh, "_tx"):
         return False
     try:
         from psycopg2 import sql
         with sh._tx() as cur:
-            cur.execute(sql.SQL("SELECT kolom FROM {} WHERE tabel = %s AND header = 'no_do'").format(sh._t("_kolom")), (tabel,))
-            r = cur.fetchone()
-            if not r:
+            cur.execute(sql.SQL("SELECT header, kolom FROM {} WHERE tabel = %s AND header IN ('no_do','unit','produk')").format(sh._t("_kolom")), (tabel,))
+            kol = dict(cur.fetchall())
+            if "no_do" not in kol:
                 return False
-            kol = sql.Identifier(r[0])
-            cur.execute(sql.SQL("CREATE UNIQUE INDEX IF NOT EXISTS {} ON {} ({}) WHERE btrim({}::text) <> ''").format(
-                sql.Identifier("uq_" + tabel + "_no_do"), sh._t(tabel), kol, kol))
+            ifn = lambda h, d: sql.SQL("COALESCE(NULLIF(btrim({}), ''), {})").format(sql.Identifier(kol[h]), sql.Literal(d)) if h in kol else sql.Literal(d)
+            # indeks lama (hanya no_do) bentrok dengan tabel gabungan: dibuang
+            cur.execute(sql.SQL("DROP INDEX IF EXISTS {}").format(sql.Identifier(sh.schema, "uq_" + tabel + "_no_do")))
+            cur.execute(sql.SQL("CREATE UNIQUE INDEX IF NOT EXISTS {} ON {} ({}, {}, {}) WHERE btrim({}::text) <> ''").format(
+                sql.Identifier("uq_" + tabel + "_unit_no_do"), sh._t(tabel), ifn("unit", "JTC"), ifn("produk", "CURAH"),
+                sql.Identifier(kol["no_do"]), sql.Identifier(kol["no_do"])))
         return True
     except Exception:  # noqa: BLE001  (mis. masih ada ganda): tidak boleh menggagalkan impor
         return False

@@ -9,7 +9,7 @@ import re
 from pgsheet import WorksheetNotFound   # tanpa modul gspread (PC uploader) tetap jalan
 from crm_data import kunci_nama
 from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
-from unit import PRODUK_BAWAAN, UNIT_BAWAAN, nama_tab
+from unit import PRODUK_BAWAAN, UNIT_BAWAAN, nama_tab, produk_dari, unit_dari
 
 TAHUN_AWAL = 2019   # data yang diimpor ke Sheet: tahun ini dan sesudahnya
 TAHUN_PIUTANG = TAHUN_AWAL   # kwitansi lama yang masih terbuka tetap dihitung (seperti laporan sistem); yang sudah lunas tidak tampil
@@ -100,15 +100,23 @@ def limit_pada(baris, sd):
 
 
 def ws_tabel(sh, jenis, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
-    """Tab salah satu tabel TABEL untuk sebuah unit dan produk (nama tab = jenis untuk JTC/Curah); dibuat otomatis jika belum ada."""
-    kolom = TABEL[jenis]["kolom"]
-    tab = nama_tab(jenis, unit, produk)
+    """Tabel salah satu jenis TABEL untuk sebuah unit dan produk. Di database: satu tabel per jenis untuk semua unit (kolom unit dan produk);
+    yang dikembalikan pandangan khusus unit+produk itu. Tanpa database (Google Sheet lama): tab per unit/produk. Dibuat bila belum ada."""
+    u, pr = unit_dari(unit), produk_dari(produk)
+    kolom = TABEL[jenis]["kolom"] + ["unit", "produk"]
+    tab = jenis if hasattr(sh, "_tx") else nama_tab(jenis, u, pr)
     try:
-        return sh.worksheet(tab)
+        ws = sh.worksheet(tab)
     except WorksheetNotFound:
         ws = sh.add_worksheet(tab, rows=500, cols=len(kolom))
         ws.update(range_name="A1", values=[kolom], value_input_option="RAW")
-        return ws
+    else:
+        from sheets_io import pastikan_kolom
+        pastikan_kolom(ws, kolom)
+    if hasattr(sh, "_tx"):
+        from pgsheet import PgWorksheetUnit
+        return PgWorksheetUnit(ws.sh, ws.tabel, ws.title, u, pr)
+    return ws
 
 
 def baca(ws):

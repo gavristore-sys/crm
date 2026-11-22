@@ -27,3 +27,11 @@ def test_kenali_arsip():
             assert False, salah
         except ValueError:
             pass
+
+
+def test_kenali_tab_lama_untuk_migrasi():
+    from gabungkan_tabel import kenali_tab
+    assert kenali_tab("Kwitansi_JTE_CURAH_EMUL", "Kwitansi") == ("JTE", "CURAH_EMUL")
+    assert kenali_tab("SuratJalan_JTI", "SuratJalan") == ("JTI", "CURAH")
+    assert kenali_tab("Kwitansi", "Kwitansi") is None
+    assert kenali_tab("Kwitansi_XYZ", "Kwitansi") is None
