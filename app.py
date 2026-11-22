@@ -23,7 +23,8 @@ def _sorot_gt(r):
 import pandas as pd
 import altair as alt
 import streamlit as st
-from unit import UNIT_BAWAAN, daftar_unit, kunci_folder_data, unit_dari
+from sumber import SUMBER
+from unit import NAMA_PRODUK, NAMA_UNIT, PRODUK_BAWAAN, UNIT_BAWAAN, daftar_unit, kunci_folder_data, produk_dari, unit_dari
 from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
@@ -541,25 +542,30 @@ def unit_aktif():
     return unit_dari(st.session_state.get("filter_unit"))
 
 
+def produk_aktif():
+    """Produk yang sedang dipilih di sidebar (CURAH bila belum ada pilihan)."""
+    return produk_dari(st.session_state.get("filter_produk"))
+
+
 def folder_data_unit():
     """Isi Secrets folder data Drive unit aktif: drive_folder_data (JTC), drive_folder_data_JTI, drive_folder_data_GBU."""
     return _rahasia(kunci_folder_data(unit_aktif()))
 
 
 @st.cache_resource
-def _sambung_sj(unit):
-    """Tab surat jalan sebuah unit (dibuat otomatis jika belum ada), atau None (mode lokal)."""
+def _sambung_sj(unit, produk=PRODUK_BAWAAN):
+    """Surat jalan sebuah unit dan produk (dibuat otomatis jika belum ada), atau None (mode lokal)."""
     sh = buka_sheet()
-    return None if sh is None else ws_suratjalan(sh, unit)
+    return None if sh is None else ws_suratjalan(sh, unit, produk)
 
 
 def sambung_sj():
-    return _sambung_sj(unit_aktif())
+    return _sambung_sj(unit_aktif(), produk_aktif())
 
 
 @st.cache_data(ttl=300)
-def _muat_sj(unit):
-    ws = _sambung_sj(unit)
+def _muat_sj(unit, produk=PRODUK_BAWAAN):
+    ws = _sambung_sj(unit, produk)
     d = pd.DataFrame(baca_sj(ws)) if ws is not None else pd.DataFrame()
     d = d.reindex(columns=KOLOM_SJ).fillna("").astype(str)
     d = d[d["no_do"].str.strip() != ""]  # baris kosong sisa penghapusan manual di Sheet diabaikan
@@ -569,34 +575,34 @@ def _muat_sj(unit):
 
 
 def muat_sj():
-    return _muat_sj(unit_aktif())
+    return _muat_sj(unit_aktif(), produk_aktif())
 
 
 muat_sj.clear = _muat_sj.clear
 
 
 @st.cache_data(ttl=300)
-def _ganda_sj(unit):
-    ws = _sambung_sj(unit)
+def _ganda_sj(unit, produk=PRODUK_BAWAAN):
+    ws = _sambung_sj(unit, produk)
     return baris_ganda_sj(baca_sj(ws)) if ws is not None else []
 
 
 def ganda_sj_unit():
-    return _ganda_sj(unit_aktif())
+    return _ganda_sj(unit_aktif(), produk_aktif())
 
 
 ganda_sj_unit.clear = _ganda_sj.clear
 
 
 @st.cache_resource
-def _sambung_pen(jenis, unit):
-    """Tab salinan tabel internal (Permohonan, Kwitansi, Pembayaran, TandaTerima), atau None (mode lokal)."""
+def _sambung_pen(jenis, unit, produk=PRODUK_BAWAAN):
+    """Salinan tabel internal (Permohonan, Kwitansi, Pembayaran, TandaTerima, LimitCus) sebuah unit dan produk, atau None (mode lokal)."""
     sh = buka_sheet()
-    return None if sh is None else ws_tabel(sh, jenis, unit)
+    return None if sh is None else ws_tabel(sh, jenis, unit, produk)
 
 
 def sambung_pen(jenis):
-    return _sambung_pen(jenis, unit_aktif())
+    return _sambung_pen(jenis, unit_aktif(), produk_aktif())
 
 
 @st.cache_resource
@@ -718,14 +724,14 @@ def intip_nomor(file_id, tahun):
 
 
 @st.cache_data(ttl=300)
-def _muat_pen(jenis, unit):
-    ws = _sambung_pen(jenis, unit)
+def _muat_pen(jenis, unit, produk=PRODUK_BAWAAN):
+    ws = _sambung_pen(jenis, unit, produk)
     d = pd.DataFrame(baca_pen(ws)) if ws is not None else pd.DataFrame()
     return d.reindex(columns=TABEL_PEN[jenis]["kolom"]).fillna("").astype(str)
 
 
 def muat_pen(jenis):
-    return _muat_pen(jenis, unit_aktif())
+    return _muat_pen(jenis, unit_aktif(), produk_aktif())
 
 
 muat_pen.clear = _muat_pen.clear
@@ -1424,10 +1430,18 @@ if pengguna["peran"] != "admin" and not pengguna.get("marketing", "").strip():
 df_semua = muat()
 if "unit" not in df_semua.columns:  # hasil cache lama (sebelum kolom unit ada)
     df_semua = df_semua.assign(unit=UNIT_BAWAAN)
-_unit_ada = daftar_unit(df_semua["unit"])
-if len(_unit_ada) > 1:  # filter unit hanya muncul bila ada lebih dari satu unit
-    # satu unit per tampilan: surat jalan, kwitansi, dan pembayaran tiap unit ada di tab sendiri
-    _unit_pilih = st.sidebar.selectbox("Unit", _unit_ada, key="filter_unit")
+# Unit dan produk selalu tampil (semua unit): data tiap unit+produk ada di tabel gabungan dan dipilih lewat filter di sidebar.
+_unit_ada = list(NAMA_UNIT)
+_unit_pilih = st.sidebar.selectbox("Unit", _unit_ada, key="filter_unit", format_func=lambda k_: NAMA_UNIT.get(k_, k_))
+_produk_unit = [p_ for u_, p_, j_, _ in SUMBER if u_ == _unit_pilih and j_ == "surat_jalan"]
+_produk_unit = list(dict.fromkeys(_produk_unit or [PRODUK_BAWAAN]))
+if len(_produk_unit) > 1 or _produk_unit[0] != PRODUK_BAWAAN:
+    if st.session_state.get("filter_produk") not in _produk_unit:
+        st.session_state["filter_produk"] = _produk_unit[0]   # ganti unit: produk pertama unit itu
+    st.sidebar.selectbox("Produk", _produk_unit, key="filter_produk", format_func=lambda k_: NAMA_PRODUK.get(k_, k_))
+else:
+    st.session_state["filter_produk"] = PRODUK_BAWAAN
+if (df_semua["unit"] == _unit_pilih).any():   # daftar customer dibatasi ke unit itu bila unit itu punya customer di master
     df_semua = df_semua[df_semua["unit"] == _unit_pilih]
 if pengguna["peran"] == "admin":
     df = df_semua  # admin melihat semua customer
@@ -1439,7 +1453,7 @@ grup = ringkas_grup(cust)
 PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="localized")}
 
 @st.cache_data(ttl=300, show_spinner=False)
-def rekap_penjualan_data(unit, admin, kunci_boleh):
+def rekap_penjualan_data(unit, produk, admin, kunci_boleh):
     """Baris dasar volume dan penjualan (tunai/kredit) per surat jalan dan kwitansi; [] bila data belum ada."""
     if sambung_sj() is None:
         return []
@@ -1452,7 +1466,7 @@ def rekap_penjualan_data(unit, admin, kunci_boleh):
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def piutang_beranda_data(unit, admin, kunci_boleh, tgl):
+def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
     """(total piutang, piutang umur kwitansi > 90 hari) per tanggal laporan; None bila data kwitansi belum ada. Sama dengan menu Piutang (dasar tanggal kwitansi)."""
     if sambung_sj() is None:
         return None
@@ -1472,7 +1486,7 @@ def piutang_beranda_data(unit, admin, kunci_boleh, tgl):
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def tanggal_data_terakhir(unit):
+def tanggal_data_terakhir(unit, produk):
     """Tanggal terbaru tiap sumber data impor: (surat jalan, kwitansi, pembayaran); None bila belum ada."""
     if sambung_sj() is None:
         return None
@@ -1484,17 +1498,17 @@ def tanggal_data_terakhir(unit):
 
 _galat_hdr = []
 try:
-    piutang_hdr = piutang_beranda_data(unit_aktif(), pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini())
+    piutang_hdr = piutang_beranda_data(unit_aktif(), produk_aktif(), pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini())
 except Exception as e_:
     piutang_hdr = None
     _galat_hdr.append(f"piutang: {type(e_).__name__}: {e_}")
 try:
-    dasar_hdr = rekap_penjualan_data(unit_aktif(), pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))))
+    dasar_hdr = rekap_penjualan_data(unit_aktif(), produk_aktif(), pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))))
 except Exception as e_:
     dasar_hdr = []
     _galat_hdr.append(f"penjualan: {type(e_).__name__}: {e_}")
 try:
-    tgl_data_hdr = tanggal_data_terakhir(unit_aktif())
+    tgl_data_hdr = tanggal_data_terakhir(unit_aktif(), produk_aktif())
 except Exception:
     tgl_data_hdr = None
 
