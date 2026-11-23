@@ -33,6 +33,7 @@ SUMBER = [
     ("JTE", "CURAH_EMUL", "surat_jalan", r"\\serverjaya\ASPAL\STOKCURAHEMUL\JTI\DATABASE\JTI"),
     ("JTE", "COLDMIX", "surat_jalan", r"\\serverjaya\ASPAL\STOKCOLDMIX\JTI\DATABASE\JTI"),
     ("JTI", "LATEX", "surat_jalan", r"\\serverjaya\ASPAL\STOKLATEX\JTI\DATABASE\JTI"),
+    ("JTI", "DRUM", "surat_jalan", r"\\serverjaya\ASPAL\STOKDRUM\JTI\DATABASE\JTI"),
     ("JTE", "EMUL_SOLUTION", "surat_jalan", r"\\serverjaya\ASPAL\STOKEMULSOLUTION\JTI\DATABASE\JTI"),
 ]
 
