@@ -87,10 +87,10 @@ def adalah_induk(k_cus):
     return not k[4:10].strip("0")
 
 
-def limit_pada(baris, sd, kolom="limit", agregat=max, induk_dulu=False):
+def limit_pada(baris, sd, kolom="limit", agregat=max, induk_dulu=True):
     """(limit {kunci_nama customer: limit}, bulan_dipakai) dari salinan DBM001 di tab LimitCus: salinan bulan terakhir yang
     <= bulan `sd`; bila belum ada yang sedini itu, salinan paling awal. Beberapa kode customer dengan nama sama: diambil yang terbesar.
-    `induk_dulu=True` (dipakai untuk u_muka): nilai diambil dari baris customer induk saja (jobsite hanya bila tidak ada induk)."""
+    `induk_dulu=True` (bawaan, untuk limit dan u_muka): nilai diambil dari baris customer induk saja (jobsite hanya bila tidak ada induk)."""
     per_bulan = {}
     for r in baris:
         b = re.sub(r"\D", "", _s(r.get("bulan")))[:6]
