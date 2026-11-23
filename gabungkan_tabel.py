@@ -88,6 +88,8 @@ def main(argv):
         sh._buang_cache()
         if jenis == "SuratJalan" and not pastikan_unik(ws):
             print("   PERINGATAN: ada nomor SJ ganda dalam satu unit+produk; indeks unik belum terpasang (rapikan dulu lewat aplikasi)")
+        if ws.pastikan_indeks():
+            print("   indeks (unit, produk, _baris) terpasang")
         with sh._tx() as cur:
             ku = {h: k for h, k, _ in ws._kolom(cur)}
             cur.execute(sql.SQL("SELECT {}, {}, count(*) FROM {} GROUP BY 1, 2 ORDER BY 1, 2").format(

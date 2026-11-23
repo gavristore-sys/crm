@@ -729,5 +729,18 @@ class PgWorksheetUnit(PgWorksheet):
                 self._tulis_baris(cur, kols, [list(b) for b in values])
         return {}
 
+    def pastikan_indeks(self):
+        """Indeks komposit (unit, produk, _baris) dengan ekspresi yang sama persis dengan filter pandangan: kolom persamaan dulu,
+        _baris terakhir untuk ORDER BY (praktik Postgres: composite index). Aman diulang; True bila terpasang."""
+        with self.sh._tx() as cur:
+            cur.execute("SET LOCAL lock_timeout = '15s'")   # jangan menggantung bila ada transaksi lain yang memegang kunci
+            nama = {k[0]: k[1] for k in self._kolom(cur)}
+            if "unit" not in nama or "produk" not in nama:
+                return False
+            ekspr = [sql.SQL("COALESCE(NULLIF(btrim({}), ''), {})").format(sql.Identifier(nama[h]), sql.Literal(self.BAWAAN[h])) for h in ("unit", "produk")]
+            cur.execute(sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} ({}, {}, _baris)").format(
+                sql.Identifier("idx_" + self.tabel + "_unit_produk"), self.sh._t(self.tabel), ekspr[0], ekspr[1]))
+        return True
+
     def clear(self):
         raise RuntimeError("clear() tidak dipakai pada tabel gabungan (akan menghapus data unit lain); pakai ganti_isi")
