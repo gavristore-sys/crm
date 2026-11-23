@@ -43,6 +43,34 @@ def _tgl_rec(jenis, r):
     return str(r.get("tgl_do" if jenis == "SuratJalan" else TABEL[jenis]["tgl"], ""))[:10]
 
 
+def batas_bulan(hari, n):
+    """Tanggal awal (teks ISO) jendela `n` bulan terakhir: tanggal 1 pada bulan (bulan ini dikurangi n-1). n=3 pada 23-11-2026 -> 2026-09-01."""
+    idx = hari.year * 12 + (hari.month - 1) - (n - 1)
+    return f"{idx // 12:04d}-{idx % 12 + 1:02d}-01"
+
+
+def saring_bulan_terakhir(paket, hari, n):
+    """Batasi isi paket unggahan ke `n` bulan terakhir (bulan ini + n-1 bulan sebelumnya) supaya proses cepat. n<=0 = tanpa batas.
+    Baris disaring menurut tanggal acuan tiap jenis. Pembayaran disaring per kwitansi: bila ada satu baris bayar di jendela,
+    SEMUA baris bayar kwitansi itu ikut (unggahan Pembayaran mengganti seluruh baris sebuah kwitansi). LimitCus tidak disaring
+    (salinan master per bulan, kecil). Data lama di database tidak disentuh. Mengembalikan ({jenis: recs}, jumlah_dibuang)."""
+    if not n or n <= 0:
+        return paket, 0
+    batas = batas_bulan(hari, n)
+    hasil, dibuang = {}, 0
+    for jenis, recs in paket.items():
+        if jenis == "LimitCus":
+            hasil[jenis] = recs
+            continue
+        baru = [r for r in recs if _tgl_rec(jenis, r) >= batas]
+        if jenis != "SuratJalan" and TABEL[jenis].get("kelompok"):
+            kunci_ada = {_kunci_rec(jenis, r) for r in baru}
+            baru = [r for r in recs if _kunci_rec(jenis, r) in kunci_ada]
+        dibuang += len(recs) - len(baru)
+        hasil[jenis] = baru
+    return hasil, dibuang
+
+
 def _kunci_rec(jenis, r):
     if jenis == "SuratJalan":
         return (r["no_do"],)

@@ -24,6 +24,7 @@ sys.path.insert(0, FOLDER_SKRIP)
 NAMA_DEFAULT = ["dbt002.dbf", "dbt002_mhn.dbf", "dbt003.dbf", "dbt004.dbf", "dbt005.dbf", "dbm001.dbf"]
 BERKAS_STATE = os.path.join(FOLDER_SKRIP, "unggah_state.json")
 VERSI_SKEMA = "4"   # 4 = LimitCus menyimpan u_muka; 3 = kcus_jti (penulisan menurut nama kolom)
+BULAN_TERAKHIR = 3   # isi tabel yang diunggah dibatasi ke bulan ini + 2 bulan sebelumnya; ubah lewat "bulan_terakhir" di unggah_config.json (0 = semua)
 BERKAS_KUNCI = os.path.join(FOLDER_SKRIP, "unggah_lock.txt")
 
 
@@ -198,7 +199,7 @@ def simpan_ke_db(sh, paket, unit="JTC", produk="CURAH"):
 
 
 def jalankan(config, hari=None, sh=None):
-    from impor_dbf import baca_berkas, gabung_folder
+    from impor_dbf import baca_berkas, gabung_folder, saring_bulan_terakhir
     from penagihan import TAHUN_AWAL
     from unit import produk_dari, unit_dari
     hari = hari or date.today()
@@ -249,6 +250,10 @@ def jalankan(config, hari=None, sh=None):
                 catat(f"[{nama}] tidak ada berkas yang berubah")
                 continue
             paket = gabung_folder(sorted(hasil_baca, key=lambda x: (x[0], x[1])))
+            n_bulan = int(config.get("bulan_terakhir", BULAN_TERAKHIR) or 0)   # 0 = tanpa batas
+            paket, dibuang = saring_bulan_terakhir(paket, hari, n_bulan)
+            if dibuang:
+                catat(f"[{nama}] hanya {n_bulan} bulan terakhir diunggah ({dibuang} baris lebih lama dilewati; data lama di database tetap)")
             try:
                 sh = sh or buka_db(config)
                 ok, galat = simpan_ke_db(sh, paket, unit, produk)
