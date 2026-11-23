@@ -1422,7 +1422,10 @@ with st.sidebar:
             st.session_state["_keluar"] = True
             st.rerun()
 
-if pengguna["peran"] != "admin" and not pengguna.get("marketing", "").strip():
+# Sementara: semua marketing melihat semua customer. Matikan dengan mengisi di Secrets:  marketing_lihat_semua = false
+# (setelah itu marketing hanya melihat customer miliknya, ditambah customer yang belum diberi marketing).
+MARKETING_LIHAT_SEMUA = str(st.secrets.get("marketing_lihat_semua", True)).strip().lower() not in ("false", "0", "tidak", "no")
+if pengguna["peran"] != "admin" and not pengguna.get("marketing", "").strip() and not MARKETING_LIHAT_SEMUA:
     st.warning("Akun Anda belum dihubungkan ke marketing, jadi belum ada data yang dapat ditampilkan. "
                "Hubungi admin.")
     st.stop()
@@ -1478,11 +1481,12 @@ else:
     if df_semua.empty:
         st.info("Belum ada customer untuk unit dan produk ini (menunggu data dari uploader). Pilih unit atau produk lain di sidebar.")
         st.stop()
-if pengguna["peran"] == "admin":
-    df = df_semua  # admin melihat semua customer
-else:  # marketing hanya melihat customer miliknya
+if pengguna["peran"] == "admin" or MARKETING_LIHAT_SEMUA:
+    df = df_semua  # admin (dan sementara semua marketing) melihat semua customer
+else:  # marketing melihat customer miliknya + customer yang belum diberi marketing (mis. customer baru dari DBM001)
     mk_saya = pengguna["marketing"].strip().lower()
-    df = df_semua[df_semua["marketing"].str.strip().str.lower() == mk_saya]
+    mk_df_ = df_semua["marketing"].str.strip().str.lower()
+    df = df_semua[(mk_df_ == mk_saya) | (mk_df_ == "")]
 cust = ringkas_customer(df)
 grup = ringkas_grup(cust)
 PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="localized")}
