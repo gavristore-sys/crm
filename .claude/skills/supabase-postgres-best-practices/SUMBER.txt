@@ -1,0 +1,1 @@
+Sumber: https://github.com/supabase/agent-skills (skills/supabase-postgres-best-practices), versi commit c9be0e9, lisensi MIT. Disalin utuh tanpa perubahan.

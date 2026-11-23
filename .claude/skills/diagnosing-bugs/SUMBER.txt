@@ -1,0 +1,1 @@
+Sumber: https://github.com/mattpocock/skills (skills/engineering/diagnosing-bugs), versi commit abeeaf9, lisensi MIT. Disalin utuh tanpa perubahan.
