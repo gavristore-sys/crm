@@ -189,6 +189,27 @@ def _panel_kas_jalan(sh, klk, hapus_cache, admin):
                      hide_index=True, width="stretch")
     if not admin:
         return
+    with st.expander("✏️ Ubah nama customer di kas jalan"):
+        st.caption("Pilih nama customer, ketik nama barunya, lalu simpan. Semua rute dengan nama itu ikut berubah (jarak dan biaya tidak berubah).")
+        semua_r = klk.baca(klk.ws_rute(sh))
+        daftar_nama = sorted({_teks_sel(r.get("customer")) for r in semua_r if _teks_sel(r.get("customer"))}, key=str.upper)
+        c1, c2 = st.columns(2)
+        lama = c1.selectbox("Nama customer sekarang", daftar_nama, index=None, placeholder="Pilih customer", key="kr_nama_lama")
+        baru = c2.text_input("Nama baru", value=lama or "", key=f"kr_nama_baru_{lama or ''}").strip()
+        jml = sum(1 for r in semua_r if _teks_sel(r.get("customer")) == lama) if lama else 0
+        if lama:
+            st.caption(f"{jml} rute akan memakai nama baru." if baru and baru != lama else "Ketik nama yang berbeda dari nama sekarang.")
+        if st.button("Simpan nama baru", key="kr_nama_simpan", type="primary", disabled=not (lama and baru and baru != lama)):
+            baris_n = []
+            for r in semua_r:
+                b_ = {k: r.get(k, "") for k in klk.KOLOM_RUTE}
+                if _teks_sel(b_["customer"]) == lama:
+                    b_["customer"] = baru
+                baris_n.append(b_)
+            klk.simpan_tabel(klk.ws_rute(sh), klk.KOLOM_RUTE, baris_n)
+            hapus_cache()
+            st.session_state["pesan_kalk"] = f"Nama \"{lama}\" diubah menjadi \"{baru}\" ({jml} rute)."
+            st.rerun()
     with st.expander("✏️ Parameter umum dan data rute"):
         st.markdown("**Parameter umum**")
         kol = st.columns(3)
