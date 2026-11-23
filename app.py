@@ -744,7 +744,7 @@ muat_pen.clear = _muat_pen.clear
 @st.cache_data(ttl=300, show_spinner=False)
 def _peta_marketing():
     """{alias: nama baku} pemetaan nama marketing (admin); kosong bila tabel belum ada."""
-    sh = sambung_sj()
+    sh = buka_sheet()
     if sh is None:
         return {}
     try:
@@ -3020,8 +3020,8 @@ if tab1 is not None:
                     if st.button("Simpan pemetaan", type="primary", key="mm_simpan"):
                         try:
                             baru_m_ = mm.gabung_edit(peta_m_, dict(zip(ed_m_["Nama di data"], ed_m_["Nama baku"])))
-                            ws_m_ = mm.ws_map(sambung_sj())
-                            ws_m_.ganti_isi([mm.KOLOM] + mm.baris_tabel(baru_m_))
+                            ws_m_ = mm.ws_map(buka_sheet())
+                            ws_m_.ganti_isi(mm.baris_tabel(baru_m_))   # header tabel tetap; hanya baris data diganti
                         except Exception as e:   # noqa: BLE001
                             st.error(f"Gagal menyimpan: {e}")
                         else:
