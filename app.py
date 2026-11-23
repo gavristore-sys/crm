@@ -1520,28 +1520,28 @@ cust = ringkas_customer(df)
 grup = ringkas_grup(cust)
 PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="localized")}
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=6)
+@st.cache_data(ttl=300, show_spinner=False, max_entries=8)
 def rekap_penjualan_data(unit, produk, admin, kunci_boleh):
     """Baris dasar volume dan penjualan (tunai/kredit) per surat jalan dan kwitansi; [] bila data belum ada."""
-    if sambung_sj() is None:
+    if _sambung_sj(unit, produk) is None:
         return []
-    sj_b = muat_sj()
+    sj_b = _muat_sj(unit, produk)
     if not admin:
         sj_b = sj_b[sj_b["n_cus"].map(kunci_nama).isin(set(kunci_boleh))]
     sj_bl = sj_b.to_dict("records")
-    kwt_b, byr_b, ttk_b = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
-    return pjl.rekap(bangun_siklus(sj_bl, muat_pen("Permohonan").to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
+    kwt_b, byr_b, ttk_b = (_muat_pen(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+    return pjl.rekap(bangun_siklus(sj_bl, _muat_pen("Permohonan", unit, produk).to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
 
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=6)
+@st.cache_data(ttl=300, show_spinner=False, max_entries=8)
 def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
     """(total piutang, piutang umur kwitansi > 90 hari) per tanggal laporan; None bila data kwitansi belum ada. Sama dengan menu Piutang (dasar tanggal kwitansi)."""
-    if sambung_sj() is None:
+    if _sambung_sj(unit, produk) is None:
         return None
-    kwt_p, byr_p, ttk_p = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+    kwt_p, byr_p, ttk_p = (_muat_pen(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
     if not kwt_p:
         return None
-    sj_p = muat_sj()
+    sj_p = _muat_sj(unit, produk)
     nama_p = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_p.to_dict("records") if r_["k_cus"]},
               **dict(zip(df["id"].astype(str), df["nama_customer"]))}
     jt_p = pd.to_numeric(df["jt_tempo"], errors="coerce")
@@ -1551,6 +1551,36 @@ def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
         piu_p = [p_ for p_ in piu_p if kunci_nama(p_["customer"]) in set(kunci_boleh)]
     bel_p = [p_ for p_ in piu_p if not p_["lunas"]]
     return (sum(p_["sisa"] for p_ in bel_p), sum(p_["sisa"] for p_ in bel_p if p_["umur_kwt"] > 90))
+
+
+# unit dan produk yang diringkas di Beranda (urut tampil)
+RINGKAS_BERANDA = (("JTC", "CURAH"), ("JTI", "CURAH"), ("JTI", "JAP"), ("JTE", "DRUM_EMUL"), ("JTE", "CURAH_EMUL"))
+
+
+def ringkasan_unit_produk(admin, kunci_boleh, tgl):
+    """[{unit, produk, piutang, p90, nilai, tunai, kredit, kg}] per unit+produk; tahun = tahun tanggal laporan."""
+    thn = str(tgl.year)
+    hasil = []
+    for u_, p_ in RINGKAS_BERANDA:
+        d_ = {"unit": u_, "produk": p_, "piutang": 0.0, "p90": 0.0, "nilai": 0.0, "tunai": 0.0, "kredit": 0.0, "kg": 0.0, "ada": False}
+        try:
+            pi_ = piutang_beranda_data(u_, p_, admin, kunci_boleh, tgl)
+            if pi_:
+                d_["piutang"], d_["p90"], d_["ada"] = pi_[0], pi_[1], True
+            for r_ in rekap_penjualan_data(u_, p_, admin, kunci_boleh):
+                if str(r_["bulan"])[:4] != thn:
+                    continue
+                d_["ada"] = True
+                d_["kg"] += r_["kg"]
+                if r_["kategori"] == pjl.TUNAI:
+                    d_["tunai"] += r_["nilai"]
+                elif r_["kategori"] == pjl.KREDIT:
+                    d_["kredit"] += r_["nilai"]
+            d_["nilai"] = d_["tunai"] + d_["kredit"]
+        except Exception as e_:
+            d_["galat"] = f"{type(e_).__name__}: {e_}"
+        hasil.append(d_)
+    return hasil
 
 
 @st.cache_data(ttl=300, show_spinner=False, max_entries=8)
@@ -5905,6 +5935,29 @@ if tab_beranda is not None:
             _n = ("surat jalan", "kwitansi", "pembayaran")
             st.caption("Data terakhir: " + ", ".join(f"{n_} s.d. {t_:%d-%m-%Y}" for n_, t_ in zip(_n, tgl_data_hdr) if t_)
                        + ". Data diimpor dari DBF; bila tanggalnya sudah lama, cek unggahan otomatis di komputer kantor.")
+        if "Pelanggan dan Grup" in menu_ok:   # ringkasan per unit dan produk (angka sama dengan kartu di atas bila unit/produk dipilih)
+            with st.expander("🏭 Ringkasan per unit & produk", expanded=True):
+                try:
+                    rg_ = ringkasan_unit_produk(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini())
+                    baris_rg = []
+                    for d_ in rg_:
+                        baris_rg.append({"Unit": NAMA_UNIT.get(d_["unit"], d_["unit"]), "Produk": NAMA_PRODUK.get(d_["produk"], d_["produk"]),
+                                         "Piutang terbaru": d_["piutang"], "Piutang > 90 hari": d_["p90"], f"Penjualan {hari_ini().year}": d_["nilai"],
+                                         "Tunai": d_["tunai"], "Kredit": d_["kredit"], "Volume (ton)": d_["kg"] / 1000})
+                    tot_rg = {"Unit": "TOTAL", "Produk": ""}
+                    for k_ in list(baris_rg[0])[2:]:
+                        tot_rg[k_] = sum(b_[k_] for b_ in baris_rg)
+                    tab_rg = pd.DataFrame(baris_rg + [tot_rg])
+                    cfg_rg = {k_: st.column_config.NumberColumn(k_, format="localized") for k_ in list(tab_rg.columns)[2:]}
+                    cfg_rg["Volume (ton)"] = st.column_config.NumberColumn("Volume (ton)", format="localized")
+                    st.dataframe(tab_rg, hide_index=True, width="stretch", column_config=cfg_rg)
+                    gl_rg = [f"{NAMA_UNIT.get(d_['unit'], d_['unit'])} {NAMA_PRODUK.get(d_['produk'], d_['produk'])}: {d_['galat']}" for d_ in rg_ if d_.get("galat")]
+                    if gl_rg:
+                        st.warning("Sebagian baris gagal dihitung (bukan berarti nol): " + " | ".join(gl_rg))
+                    st.caption("Rupiah. Piutang = sisa kwitansi belum lunas per hari ini; penjualan dan volume = tahun berjalan (nilai kwitansi tunai + kredit; "
+                               "volume dari surat jalan tidak batal, Drum/Bag dalam kg). Total volume mencampur produk berbeda.")
+                except Exception as e_:
+                    st.warning(f"Ringkasan per unit gagal dihitung: {type(e_).__name__}: {e_}")
         if dasar_hdr and "Pelanggan dan Grup" in menu_ok:   # grafik harga jual rata-rata per bulan / per tahun
             try:
                 import altair as alt
