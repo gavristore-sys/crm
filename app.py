@@ -24,7 +24,7 @@ import pandas as pd
 import altair as alt
 import streamlit as st
 from sumber import SUMBER
-from unit import NAMA_PRODUK, NAMA_UNIT, PRODUK_BAWAAN, UNIT_BAWAAN, daftar_unit, kunci_folder_data, produk_dari, unit_dari
+from unit import NAMA_PRODUK, NAMA_UNIT, PRODUK_BAWAAN, UNIT_BAWAAN, daftar_unit, kunci_folder_data, produk_dari, unit_dari, kg_per_satuan
 from crm_data import kunci_nama, label_bayar, ringkas_customer, ringkas_grup
 from sheets_io import edit_kolom, tambah_pelanggan
 from auth import (PERAN, ada_admin_aktif, baca, cek_kekuatan, ganti_sandi, ganti_sandi_sendiri,
@@ -90,7 +90,7 @@ from penagihan import BUCKET as BUCKET_UMUR, BELUM_TTK as BELUM_TTK_UMUR, bangun
 from penagihan import baca as baca_pen
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
-from suratjalan import kg_hitung, ringkas_po, saran_massal, selisih_persen, terkirim_per_po, angka as angka_sj
+from suratjalan import ke_kg, kg_hitung, ringkas_po, saran_massal, selisih_persen, terkirim_per_po, angka as angka_sj
 from suratjalan import baca as baca_sj, baris_ganda as baris_ganda_sj, rapikan_ganda as rapikan_ganda_sj
 from suratjalan import tautan_nomor_po
 
@@ -570,6 +570,7 @@ def _muat_sj(unit, produk=PRODUK_BAWAAN):
     d = pd.DataFrame(baca_sj(ws)) if ws is not None else pd.DataFrame()
     d = d.reindex(columns=KOLOM_SJ).fillna("").astype(str)
     d = d[d["no_do"].str.strip() != ""]  # baris kosong sisa penghapusan manual di Sheet diabaikan
+    d = ke_kg(d, ("qkotor_b", "qtera_b", "qbersih_b", "qkotor_m", "qtera_m", "qbersih_m"), kg_per_satuan(produk))   # Bag 25 kg, Drum 200 kg
     # nomor SJ ganda dihitung sekali: yang ditautkan ke PO didahulukan, lalu yang paling atas
     d = d.assign(_tt=(d["id_po_dok"].str.strip() == "")).sort_values("_tt", kind="stable")
     return d.drop_duplicates("no_do", keep="first").drop(columns="_tt").sort_index()
@@ -728,7 +729,8 @@ def intip_nomor(file_id, tahun):
 def _muat_pen(jenis, unit, produk=PRODUK_BAWAAN):
     ws = _sambung_pen(jenis, unit, produk)
     d = pd.DataFrame(baca_pen(ws)) if ws is not None else pd.DataFrame()
-    return d.reindex(columns=TABEL_PEN[jenis]["kolom"]).fillna("").astype(str)
+    d = d.reindex(columns=TABEL_PEN[jenis]["kolom"]).fillna("").astype(str)
+    return ke_kg(d, ("qty_keu",), kg_per_satuan(produk)) if jenis == "Permohonan" else d   # jumlah bag/drum -> kg
 
 
 def muat_pen(jenis):

@@ -234,6 +234,22 @@ def real(sj):
     return str(sj.get("flag_real", "")).strip().upper() == "Y"
 
 
+def ke_kg(df, kolom, faktor):
+    """DataFrame teks: kolom jumlah (bag/drum) dikalikan `faktor` menjadi kg; sel kosong tetap kosong. faktor 1 = tidak berubah."""
+    if faktor == 1:
+        return df
+    df = df.copy()
+    for k in kolom:
+        if k in df.columns:
+            def _kali(v):
+                if str(v).strip() == "":
+                    return v
+                x = angka(v) * faktor
+                return str(int(x)) if x == int(x) else str(round(x, 3))
+            df[k] = df[k].map(_kali)
+    return df
+
+
 def kg_kirim(sj):
     return angka(sj.get("qbersih_m"))
 

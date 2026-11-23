@@ -8,6 +8,14 @@ NAMA_UNIT = {"JTC": "JTI Cilacap", "JTI": "JTI Cirebon", "JTE": "JTI Emulsi", "G
 NAMA_PRODUK = {"CURAH": "Aspal Curah", "JAP": "JAP", "BUTON": "Buton", "BAG": "Bag", "DRUM": "Drum", "LATEX": "Latex",
                "CURAH_EMUL": "Curah Emulsi", "DRUM_EMUL": "Drum Emulsi", "COLDMIX": "Cold Mix", "EMUL_SOLUTION": "Emulsi Solution"}
 HARGA_PER_SATUAN = {"BAG", "DRUM", "DRUM_EMUL"}   # harga tertera per bag / per drum
+# Produk yang jumlahnya dicatat dalam bag/drum (bukan kg): kg per satuan. Jumlah di surat jalan (qkotor/qtera/qbersih) dan qty_keu
+# pada permohonan kwitansi dikalikan faktor ini saat dibaca aplikasi, sehingga tonase dan harga rata-rata per kg ikut benar.
+KG_PER_SATUAN = {"BAG": 25, "DRUM": 200, "DRUM_EMUL": 200}
+
+
+def kg_per_satuan(produk):
+    """Kg per bag/drum untuk produk itu; 1 bila produk dicatat dalam kg."""
+    return KG_PER_SATUAN.get(produk_dari(produk), 1)
 
 
 def unit_dari(nilai):
