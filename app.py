@@ -76,6 +76,7 @@ import kalkulasi_pdf
 import stok_keluar as stk
 import stok_harian as skh
 import isi_kilang
+import nota_pertamina
 import nomor_surat as nsr
 import surat_pdf
 import ttd_pad
@@ -4631,12 +4632,12 @@ if tab_sj is not None:
 
                         def _simpan_ik(aksi_):
                             try:
-                                aksi_()
+                                hasil_ik_ = aksi_()
                             except Exception as e_:
                                 st.error(f"Gagal menulis ke Google Sheet: {e_}")
                                 return
                             muat_isi_kilang.clear()
-                            st.session_state["pesan"] = "Tersimpan ke Google Sheet."
+                            st.session_state["pesan"] = hasil_ik_ if isinstance(hasil_ik_, str) else "Tersimpan ke Google Sheet."
                             st.rerun()
                         try:
                             sesi_ik = drive_io.buat_sesi(st.secrets)
@@ -4645,6 +4646,9 @@ if tab_sj is not None:
                             tab_ik = []
                             st.error(f"Daftar tab belum terbaca: {e_}")
                         if mode_ik != "Tab / SO baru" and tab_ik:
+                            usul_tab_ = st.session_state.pop("ik_tab_usul", None)   # dari nota yang baru diunggah (bulan tanggal nota)
+                            if usul_tab_ in [n_ for n_, _ in tab_ik]:
+                                st.session_state["ik_tab"] = usul_tab_
                             nama_tab_ik = st.selectbox("Tab (nota) tujuan", [n_ for n_, _ in tab_ik], key="ik_tab")
                             id_tab_ik = dict(tab_ik)[nama_tab_ik]
                         if mode_ik == "Rit baru" and tab_ik:
@@ -4679,19 +4683,68 @@ if tab_sj is not None:
                                         isi_kilang.tulis_baris(sesi_ik, _fid_ik, nama_tab_ik, id_tab_ik, baris_, isi_)
                                     _simpan_ik(_tulis_rit)
                         elif mode_ik == "Tambahan nota" and tab_ik:
+                            n_nota_ = st.session_state.get("ik_nota_n", 0)   # naik setelah tersimpan: mengosongkan unggahan dan isian
+
+                            def _baca_nota_unggah():
+                                f_ = st.session_state.get(f"ik_nota_file_{st.session_state.get('ik_nota_n', 0)}")
+                                nn_ = st.session_state.get("ik_nota_n", 0)
+                                st.session_state.pop("ik_nota_info", None)
+                                if f_ is None:
+                                    return
+                                data_ = f_.getvalue()
+                                try:
+                                    periksa_berkas(f_.name, data_)
+                                    teks_ = nota_pertamina.teks_pdf(data_) if f_.name.lower().endswith(".pdf") else ""
+                                except ValueError as e_:
+                                    st.session_state["ik_nota_info"] = ("error", str(e_))
+                                    return
+                                h_ = nota_pertamina.baca_nota(teks_)
+                                if h_["no_nota"]:
+                                    st.session_state[f"ik_nota_tamb_{nn_}"] = h_["no_nota"]
+                                if h_["tanggal"]:
+                                    st.session_state[f"ik_tgl_tamb_{nn_}"] = h_["tanggal"]
+                                    st.session_state["ik_tab_usul"] = nota_pertamina.nama_tab_bulan(h_["tanggal"])
+                                if h_["volume_kg"]:
+                                    st.session_state[f"ik_kg_tamb_{nn_}"] = h_["volume_kg"]
+                                if h_["no_nota"] and h_["tanggal"] and h_["volume_kg"]:
+                                    st.session_state["ik_nota_info"] = ("ok", "Isian terbaca dari nota. Periksa dulu, lalu simpan.")
+                                else:
+                                    st.session_state["ik_nota_info"] = ("warn", "Sebagian isian tidak terbaca otomatis. Lengkapi yang kosong secara manual; file tetap ikut diunggah.")
+                            file_nota_ = st.file_uploader("Unggah nota (PDF/JPG/PNG) untuk mengisi otomatis dan disimpan ke Drive", type=["pdf", "jpg", "jpeg", "png"],
+                                                          key=f"ik_nota_file_{n_nota_}", on_change=_baca_nota_unggah)
+                            info_nota_ = st.session_state.get("ik_nota_info") if file_nota_ is not None else None
+                            if info_nota_:
+                                {"ok": st.success, "warn": st.warning, "error": st.error}[info_nota_[0]](info_nota_[1])
                             f1_, f2_, f3_ = st.columns(3)
-                            nota_ik = f1_.text_input("Nomor nota tambahan", placeholder="316/XI/TRUK/2026", key="ik_nota_tamb")
-                            tglnota_ik = f2_.date_input("Tanggal nota", value=hari_ini(), key="ik_tgl_tamb")
-                            kgtamb_ik = f3_.number_input("Volume tambahan (kg)", min_value=0, step=1000, value=0, key="ik_kg_tamb")
+                            nota_ik = f1_.text_input("Nomor nota tambahan", placeholder="316/XI/TRUK/2026", key=f"ik_nota_tamb_{n_nota_}")
+                            tglnota_ik = f2_.date_input("Tanggal nota", key=f"ik_tgl_tamb_{n_nota_}")
+                            kgtamb_ik = f3_.number_input("Volume tambahan (kg)", min_value=0, step=1000, key=f"ik_kg_tamb_{n_nota_}")
                             if st.button("Simpan tambahan nota ke Sheet", key="ik_simpan_tamb", type="primary"):
                                 if not nota_ik.strip() or kgtamb_ik <= 0:
                                     st.error("Isi nomor nota dan volume tambahan.")
                                 else:
                                     def _tulis_tamb():
                                         nilai_ = isi_kilang.baca_tab(sesi_ik, _fid_ik, nama_tab_ik)
-                                        baris_, isi_ = isi_kilang.rencana_tambahan(
-                                            nilai_, kgtamb_ik, f"tambahan no nota {nota_ik.strip()} tgl {tglnota_ik.strftime('%d-%m-%Y')}")
-                                        isi_kilang.tulis_baris(sesi_ik, _fid_ik, nama_tab_ik, id_tab_ik, baris_, isi_)
+                                        if nota_pertamina.nota_sudah_ada(nilai_, nota_ik):
+                                            raise ValueError(f"Nota {nota_ik.strip()} sudah ada di tab {nama_tab_ik} (tidak ditulis ulang).")
+                                        sesi_d_, tersimpan_ = None, []
+                                        if file_nota_ is not None:   # file nota ke Drive dulu; bila menulis Sheet gagal, file dibatalkan
+                                            sesi_d_ = sesi_drive()
+                                            ext_ = file_nota_.name.rsplit(".", 1)[-1].lower()
+                                            nm_d_ = f"Nota {re.sub(r'[^A-Za-z0-9]+', '-', nota_ik.strip()).strip('-')} {tglnota_ik:%Y-%m-%d}.{ext_}"
+                                            hd_ = drive_io.simpan_dokumen(sesi_d_, drive_io.id_folder(_rahasia("drive_folder_id")), ["Nota Pertamina", str(tglnota_ik.year)],
+                                                                          nm_d_, drive_io.mime_dari_nama(nm_d_), file_nota_.getvalue(), cache_folder_drive())
+                                            tersimpan_.append({"drive_file_id": hd_["id"]})
+                                        try:
+                                            baris_, isi_ = isi_kilang.rencana_tambahan(
+                                                nilai_, kgtamb_ik, f"tambahan no nota {nota_ik.strip()} tgl {tglnota_ik.strftime('%d-%m-%Y')}")
+                                            isi_kilang.tulis_baris(sesi_ik, _fid_ik, nama_tab_ik, id_tab_ik, baris_, isi_)
+                                        except Exception:
+                                            batalkan_unggahan(sesi_d_, tersimpan_)
+                                            raise
+                                        st.session_state["ik_nota_n"] = n_nota_ + 1
+                                        st.session_state.pop("ik_nota_info", None)
+                                        return "Tersimpan ke Google Sheet" + (f" dan file nota diunggah ke Drive (Nota Pertamina/{tglnota_ik.year})." if tersimpan_ else ".")
                                     _simpan_ik(_tulis_tamb)
                         elif mode_ik == "Tab / SO baru":
                             f1_, f2_ = st.columns(2)
