@@ -3,10 +3,6 @@ Bawaannya setiap n_mkt berdiri sendiri (tanpa digabung). Penggabungan hanya dila
 (kolom alias, nama). Kemiripan ejaan hanya petunjuk, tidak pernah diterapkan otomatis (mis. YESSI dan YOSIE orang berbeda)."""
 import difflib
 
-import gspread
-
-from sheets_io import pastikan_kolom
-
 NAMA_TAB = "MappingMarketing"
 KOLOM = ["alias", "nama"]
 
@@ -18,6 +14,8 @@ def kunci(n):
 
 
 def ws_map(sh):
+    import gspread
+    from sheets_io import pastikan_kolom
     try:
         ws = sh.worksheet(NAMA_TAB)
     except gspread.WorksheetNotFound:
