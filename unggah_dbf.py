@@ -23,6 +23,7 @@ sys.path.insert(0, FOLDER_SKRIP)
 
 NAMA_DEFAULT = ["dbt002.dbf", "dbt002_mhn.dbf", "dbt003.dbf", "dbt004.dbf", "dbt005.dbf", "dbm001.dbf"]
 BERKAS_STATE = os.path.join(FOLDER_SKRIP, "unggah_state.json")
+VERSI_SKEMA = "2"   # 2 = LimitCus menyimpan kcus_jti
 BERKAS_KUNCI = os.path.join(FOLDER_SKRIP, "unggah_lock.txt")
 
 
@@ -227,6 +228,7 @@ def jalankan(config, hari=None, sh=None):
                         shutil.copy2(path, salinan)
                         md5 = md5_berkas(salinan)
                         kst = f"{nama}|{bulan}|{kunci}"
+                        md5 = f"{md5}:{VERSI_SKEMA}"   # ganti VERSI_SKEMA bila kolom yang disimpan bertambah: semua berkas dibaca ulang sekali
                         if state.get(kst) == md5:
                             continue
                         with open(salinan, "rb") as f:

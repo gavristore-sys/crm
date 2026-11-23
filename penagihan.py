@@ -25,8 +25,8 @@ TABEL = {
     "TandaTerima": {"kolom": ["no_ttk", "tgl_ttk", "no_kwt"],
                     "kunci": ["no_ttk", "no_kwt"], "ciri": {"NO_TTK", "TGL_TTK"}, "tgl": "tgl_ttk", "nama": "Tanda terima kwitansi (DBT005)"},
     # Master customer (DBM001): limit kredit per customer. Satu salinan per folder bulan, jadi limit bisa ditelusuri per bulan.
-    "LimitCus": {"kolom": ["bulan", "k_cus", "n_cus", "limit"], "sumber": ["k_cus", "n_cus", "limit"],
-                 "kunci": ["bulan", "k_cus"], "angka": ["limit"], "ciri": {"K_CUS", "N_CUS", "LIMIT", "LMT_KCB"}, "tgl": "bulan",
+    "LimitCus": {"kolom": ["bulan", "k_cus", "n_cus", "limit", "kcus_jti"], "sumber": ["k_cus", "n_cus", "limit", "kcus_jti"],
+                 "kunci": ["bulan", "k_cus"], "angka": ["limit"], "ciri": {"K_CUS", "N_CUS", "LIMIT", "LMT_KCB", "KCUS_JTI"}, "tgl": "bulan",
                  "nama": "Master customer / limit kredit (DBM001)"},
 }
 CIRI_SJ = {"NO_DO", "NO_MOBIL"}
@@ -71,11 +71,12 @@ def siapkan_limit(baris_dbf, bulan, tahun=TAHUN_AWAL):
         return [], len(baris_dbf)
     recs, lewat = [], 0
     for b in baris_dbf:
-        k = _teks(b.get("k_cus"))
+        k = _teks(b.get("k_cus")) or _teks(b.get("kcus_jti"))
         if not k:
             lewat += 1
             continue
-        recs.append({"bulan": bulan, "k_cus": k, "n_cus": _teks(b.get("n_cus")), "limit": _teks(b.get("limit")) or "0"})
+        recs.append({"bulan": bulan, "k_cus": k, "n_cus": _teks(b.get("n_cus")), "limit": _teks(b.get("limit")) or "0",
+                     "kcus_jti": _teks(b.get("kcus_jti"))})   # kode customer global: sama di semua unit dan produk (untuk konsolidasi)
     return recs, lewat
 
 
