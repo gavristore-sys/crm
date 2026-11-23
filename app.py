@@ -1433,7 +1433,7 @@ if "unit" not in df_semua.columns:  # hasil cache lama (sebelum kolom unit ada)
 # Unit dan produk selalu tampil (semua unit): data tiap unit+produk ada di tabel gabungan dan dipilih lewat filter di sidebar.
 _unit_ada = list(NAMA_UNIT)
 _unit_pilih = st.sidebar.selectbox("Unit", _unit_ada, key="filter_unit", format_func=lambda k_: NAMA_UNIT.get(k_, k_))
-_produk_unit = [p_ for u_, p_, j_, _ in SUMBER if u_ == _unit_pilih and j_ == "surat_jalan"]
+_produk_unit = [p_ for u_, p_, j_, _ in sorted(SUMBER, key=lambda r_: r_[2] != "surat_jalan") if u_ == _unit_pilih]   # produk yang punya sumber surat jalan ATAU keuangan
 _produk_unit = list(dict.fromkeys(_produk_unit or [PRODUK_BAWAAN]))
 if len(_produk_unit) > 1 or _produk_unit[0] != PRODUK_BAWAAN:
     if st.session_state.get("filter_produk") not in _produk_unit:
