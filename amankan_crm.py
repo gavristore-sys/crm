@@ -1,0 +1,67 @@
+"""Pengaman schema crm di Supabase (praktik: RLS + cabut akses role API publik).
+  python amankan_crm.py            -> hanya melaporkan keadaan (tidak mengubah apa pun)
+  python amankan_crm.py --terapkan -> menerapkan
+Yang dilakukan: (1) role API publik (anon, authenticated) dicabut aksesnya ke schema crm dan seluruh tabelnya; (2) RLS diaktifkan di
+tiap tabel crm, dengan kebijakan 'app_penuh' yang mengizinkan semua akses untuk role yang dipakai aplikasi (role yang sedang login di
+sini dan role lain yang punya hak di tabel itu, selain anon/authenticated). Role postgres/service_role melewati RLS dari sananya.
+Aplikasi tidak terpengaruh karena terhubung langsung ke database. Jalankan SETELAH gabungkan_tabel.py selesai; aman diulang.
+Pembatalan bila ada yang aneh: ALTER TABLE crm.<tabel> DISABLE ROW LEVEL SECURITY (per tabel)."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+PUBLIK = ("anon", "authenticated")
+ABAIKAN = ("anon", "authenticated", "postgres", "service_role", "supabase_admin", "PUBLIC")
+
+
+def main(argv):
+    from psycopg2 import sql
+    from pgsheet import PgSheet, bersihkan_dsn
+    terapkan = "--terapkan" in argv
+    cfg_path = next((a for a in argv if a.endswith(".json")), os.path.join(os.path.dirname(os.path.abspath(__file__)), "unggah_config.json"))
+    with open(cfg_path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    skema = cfg.get("schema", "crm")
+    sh = PgSheet(bersihkan_dsn(cfg["database_url"]), schema=skema)
+    print("MODE:", "TERAPKAN (mengubah database)" if terapkan else "LAPORAN saja")
+    with sh._tx() as cur:
+        cur.execute("SELECT current_user")
+        saya = cur.fetchone()[0]
+        cur.execute("SELECT c.relname, c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = %s AND c.relkind = 'r' ORDER BY 1", (skema,))
+        tabel = cur.fetchall()
+        cur.execute("SELECT DISTINCT grantee FROM information_schema.role_table_grants WHERE table_schema = %s", (skema,))
+        peran = sorted({r[0] for r in cur.fetchall()} - set(ABAIKAN) | {saya} - set(ABAIKAN))
+        cur.execute("SELECT count(*) FROM pg_roles WHERE rolname = ANY(%s)", (list(PUBLIK),))
+        ada_publik = cur.fetchone()[0]
+        print(f"role aplikasi saat ini: {saya}; role lain yang diberi kebijakan: {[p for p in peran if p != saya]}")
+        akses = []
+        if ada_publik:
+            for r in PUBLIK:
+                cur.execute("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = %s AND grantee = %s", (skema, r))
+                akses.append((r, cur.fetchone()[0]))
+        print("hak role API publik pada tabel crm:", akses or "role tidak ada")
+        print(f"tabel: {len(tabel)}; RLS sudah aktif di {sum(1 for _, rls in tabel if rls)}")
+        if not terapkan:
+            print("\nUntuk menerapkan: python amankan_crm.py --terapkan")
+            return
+        cur.execute("SET LOCAL lock_timeout = '15s'")
+        if ada_publik:
+            cur.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA {} FROM anon, authenticated").format(sql.Identifier(skema)))
+            cur.execute(sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA {} FROM anon, authenticated").format(sql.Identifier(skema)))
+            cur.execute(sql.SQL("REVOKE USAGE ON SCHEMA {} FROM anon, authenticated").format(sql.Identifier(skema)))
+        for nama, _ in tabel:
+            t = sql.Identifier(skema, nama)
+            cur.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(t))
+            cur.execute("SELECT 1 FROM pg_policies WHERE schemaname = %s AND tablename = %s AND policyname = 'app_penuh'", (skema, nama))
+            if cur.fetchone():
+                cur.execute(sql.SQL("DROP POLICY app_penuh ON {}").format(t))
+            cur.execute(sql.SQL("CREATE POLICY app_penuh ON {} FOR ALL TO {} USING (true) WITH CHECK (true)").format(
+                t, sql.SQL(", ").join(sql.Identifier(p) for p in peran)))
+        print(f"Selesai: RLS aktif di {len(tabel)} tabel; akses anon/authenticated dicabut.")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
