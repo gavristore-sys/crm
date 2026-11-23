@@ -1441,8 +1441,23 @@ if len(_produk_unit) > 1 or _produk_unit[0] != PRODUK_BAWAAN:
     st.sidebar.selectbox("Produk", _produk_unit, key="filter_produk", format_func=lambda k_: NAMA_PRODUK.get(k_, k_))
 else:
     st.session_state["filter_produk"] = PRODUK_BAWAAN
-if (df_semua["unit"] == _unit_pilih).any():   # daftar customer dibatasi ke unit itu bila unit itu punya customer di master
-    df_semua = df_semua[df_semua["unit"] == _unit_pilih]
+# Daftar customer mengikuti unit dan produk yang dipilih: customer yang tercatat di surat jalan atau limit customer unit+produk itu
+# (data tiap unit+produk datang dari folder programnya sendiri), ditambah customer master yang diberi unit itu bila produknya produk utama unit tsb.
+try:
+    _nama_up = {kunci_nama(x_) for x_ in muat_sj()["n_cus"]} | {kunci_nama(x_) for x_ in muat_pen("LimitCus")["n_cus"]}
+except Exception:
+    _nama_up = None
+if _nama_up is None:   # data unit belum terbaca: pakai aturan lama (unit di master)
+    if (df_semua["unit"] == _unit_pilih).any():
+        df_semua = df_semua[df_semua["unit"] == _unit_pilih]
+else:
+    _utama_ = st.session_state.get("filter_produk") == _produk_unit[0]
+    _kunci_ = df_semua["nama_customer"].map(kunci_nama)
+    _ok_ = _kunci_.isin(_nama_up) | ((df_semua["unit"] == _unit_pilih) & _utama_)
+    df_semua = df_semua[_ok_]
+    if df_semua.empty:
+        st.info("Belum ada customer untuk unit dan produk ini (menunggu data dari uploader). Pilih unit atau produk lain di sidebar.")
+        st.stop()
 if pengguna["peran"] == "admin":
     df = df_semua  # admin melihat semua customer
 else:  # marketing hanya melihat customer miliknya
