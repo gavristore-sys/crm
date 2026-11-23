@@ -91,6 +91,7 @@ from penagihan import baca as baca_pen
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
 import marketing_map as mm
+from selisih_tonase import TOLERANSI_PERSEN, baris_susut, rekap_supir
 from suratjalan import ke_kg, kg_hitung, ringkas_po, saran_massal, selisih_persen, terkirim_per_po, angka as angka_sj
 from suratjalan import baca as baca_sj, baris_ganda as baris_ganda_sj, rapikan_ganda as rapikan_ganda_sj
 from suratjalan import tautan_nomor_po
@@ -2469,7 +2470,7 @@ MENU_PP = "Penjualan & Pengiriman"
 LABEL_MENU = {"Piutang": "Piutang & Pemakaian Plafon", "Isi Kilang": "Data pengisian Kilang & AMU Cilacap"}
 SUB_PP = {"Cocokkan": ":material/link:", "Siklus penagihan": ":material/autorenew:", "Cek bukti bayar": ":material/receipt_long:",
           "Penjualan tunai & kredit": ":material/account_balance_wallet:", "Stok keluar harian": ":material/inventory_2:",
-          "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
+          "Per PO": ":material/description:", "Semua surat jalan": ":material/list:", "Selisih tonase bongkar": ":material/scale:", "Rekap supir & kenek": ":material/badge:", "Impor": ":material/upload:"}
 CSS_MENU = """<style>
 [data-testid="stSidebarHeader"]{height:2.2rem;min-height:0;padding-top:.4rem;padding-bottom:0}
 [data-testid="stSidebarUserContent"]{padding-top:0 !important;margin-top:-.6rem}
@@ -4919,6 +4920,60 @@ if tab_sj is not None:
                     st.download_button("Unduh CSV rincian", tabel_ik.to_csv(index=False).encode("utf-8-sig"), f"isi_kilang_{pil_ik.replace(' ', '_').replace('#', '_')}.csv", "text/csv")
                     st.caption("Sumber: Google Sheet Data Isi Kilang & AMU Pertamina Cilacap (satu tab = satu nota/SO), diperbarui otomatis tiap 5 menit "
                                "atau klik Segarkan. Sisa dihitung berurutan dari volume SO dan tambahan nota.")
+
+            elif tampil == "Selisih tonase bongkar":
+                st.caption("Selisih = tonase muat (kirim) dikurangi tonase bongkar; persen dihitung dari tonase muat. Hanya surat jalan yang sudah "
+                           "direalisasi, tidak batal, dan muat serta bongkarnya terisi. Bag/Drum sudah dalam kg.")
+                tol_ = st.number_input("Toleransi susut (% dari tonase muat)", 0.0, 10.0, float(TOLERANSI_PERSEN), 0.1, key="st_tol")
+                bs_ = baris_susut(sj_list, tol_)
+                if not bs_:
+                    st.info("Belum ada surat jalan yang punya tonase muat dan bongkar.")
+                else:
+                    ds_ = pd.DataFrame(bs_)
+                    ds_["tgl"] = pd.to_datetime(ds_["tgl"], errors="coerce")
+                    ds_ = ds_.dropna(subset=["tgl"])
+                    a_, b_ = ds_["tgl"].min().date(), ds_["tgl"].max().date()
+                    f1_, f2_ = st.columns([2, 3])
+                    rn_ = f1_.date_input("Periode tgl kirim", (a_, b_), min_value=a_, max_value=b_, key="st_rentang")
+                    if isinstance(rn_, tuple) and len(rn_) == 2:
+                        ds_ = ds_[(ds_["tgl"].dt.date >= rn_[0]) & (ds_["tgl"].dt.date <= rn_[1])]
+                    pil_cus_ = f2_.multiselect("Customer", sorted(ds_["customer"].dropna().unique()), key="st_cus")
+                    if pil_cus_:
+                        ds_ = ds_[ds_["customer"].isin(pil_cus_)]
+                    pil_sup_ = st.multiselect("Supir", sorted(ds_["supir"].unique()), key="st_sup")
+                    if pil_sup_:
+                        ds_ = ds_[ds_["supir"].isin(pil_sup_)]
+                    if ds_.empty:
+                        st.info("Tidak ada data pada filter ini.")
+                    else:
+                        ds_["tgl"] = ds_["tgl"].dt.strftime("%Y-%m-%d")
+                        tot_m_, tot_s_ = ds_["muat"].sum(), ds_["selisih"].sum()
+                        n_lw_ = int(ds_["lewat"].sum())
+                        k1_, k2_, k3_, k4_ = st.columns(4)
+                        k1_.metric("Surat jalan", len(ds_))
+                        k2_.metric("Total muat (kg)", fmt_angka_id(tot_m_))
+                        k3_.metric("Total susut (kg)", fmt_angka_id(tot_s_))
+                        k4_.metric("Susut / muat", f"{tot_s_ / tot_m_ * 100:.2f}%".replace(".", ","))
+                        st.caption(f"{n_lw_} dari {len(ds_)} surat jalan ({n_lw_ / len(ds_) * 100:.1f}%) susutnya di atas toleransi {str(tol_).replace('.', ',')}%.")
+                        cfg_ = {"muat": st.column_config.NumberColumn("Muat (kg)", format="localized"),
+                                "bongkar": st.column_config.NumberColumn("Bongkar (kg)", format="localized"),
+                                "selisih": st.column_config.NumberColumn("Selisih (kg)", format="localized"),
+                                "persen": st.column_config.NumberColumn("Susut % dari muat", format="%.2f"),
+                                "rit": "Rit", "rit_lewat": "Rit > toleransi",
+                                "persen_rit_lewat": st.column_config.NumberColumn("% rit > toleransi", format="%.1f"),
+                                "terburuk": st.column_config.NumberColumn("Susut terburuk %", format="%.2f"),
+                                "kg_lewat": st.column_config.NumberColumn("Susut di atas toleransi (kg)", format="localized")}
+                        st.markdown("**Track record supir** (urut susut % tertinggi)")
+                        rs_ = pd.DataFrame(rekap_supir(ds_.to_dict("records")))[["supir", "rit", "muat", "bongkar", "selisih", "persen", "rit_lewat", "persen_rit_lewat", "kg_lewat", "terburuk"]]
+                        st.dataframe(rs_.rename(columns={"supir": "Supir"}), hide_index=True, width="stretch", column_config=cfg_)
+                        st.download_button("Unduh CSV track record supir", rs_.to_csv(index=False).encode("utf-8-sig"), "track_record_supir_susut.csv", "text/csv")
+                        st.markdown("**Rincian per surat jalan**")
+                        urut_ = st.radio("Urutkan", ["Susut % tertinggi", "Tanggal terbaru"], horizontal=True, key="st_urut")
+                        dt_ = ds_.sort_values("persen", ascending=False) if urut_ == "Susut % tertinggi" else ds_.sort_values("tgl", ascending=False)
+                        dt_ = dt_[["tgl", "no_do", "customer", "supir", "kenek", "no_mobil", "muat", "bongkar", "selisih", "persen", "lewat"]]
+                        st.dataframe(dt_.rename(columns={"tgl": "Tgl", "no_do": "No DO", "customer": "Customer", "supir": "Supir", "kenek": "Kenek",
+                                                         "no_mobil": "Mobil", "lewat": "> toleransi"}), hide_index=True, width="stretch", column_config=cfg_)
+                        st.download_button("Unduh CSV rincian", dt_.to_csv(index=False).encode("utf-8-sig"), "selisih_tonase_bongkar.csv", "text/csv")
 
             elif tampil == "Rekap supir & kenek":
                 if not sj_list:
