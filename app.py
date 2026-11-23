@@ -1441,6 +1441,7 @@ if len(_produk_unit) > 1 or _produk_unit[0] != PRODUK_BAWAAN:
     st.sidebar.selectbox("Produk", _produk_unit, key="filter_produk", format_func=lambda k_: NAMA_PRODUK.get(k_, k_))
 else:
     st.session_state["filter_produk"] = PRODUK_BAWAAN
+df_master_kunci_ = set(df_semua["nama_customer"].map(kunci_nama))   # seluruh master CRM (semua unit)
 # Daftar customer mengikuti unit dan produk yang dipilih: customer yang tercatat di surat jalan atau limit customer unit+produk itu
 # (data tiap unit+produk datang dari folder programnya sendiri), ditambah customer master yang diberi unit itu bila produknya produk utama unit tsb.
 try:
@@ -1455,6 +1456,25 @@ else:
     _kunci_ = df_semua["nama_customer"].map(kunci_nama)
     _ok_ = _kunci_.isin(_nama_up) | ((df_semua["unit"] == _unit_pilih) & _utama_)
     df_semua = df_semua[_ok_]
+    # Customer yang baru ada di master sistem internal (DBM001 -> LimitCus) tetapi belum ada di master CRM dan belum punya surat jalan:
+    # tetap dimasukkan (id = kode customer di unit itu), supaya bisa dipilih untuk dokumen, rekap hutang, dan seterusnya.
+    try:
+        _lim_ = muat_pen("LimitCus")
+        _lim_ = _lim_[_lim_["n_cus"].astype(str).str.strip() != ""]
+        if not _lim_.empty:
+            _lim_ = _lim_[_lim_["bulan"].astype(str) == _lim_["bulan"].astype(str).max()]
+            _ada_ = set(df_semua["nama_customer"].map(kunci_nama)) | set(df_master_kunci_)
+            _baru_ = _lim_.assign(_k=_lim_["n_cus"].map(kunci_nama))
+            _baru_ = _baru_[~_baru_["_k"].isin(_ada_)].drop_duplicates("_k")
+            if not _baru_.empty:
+                _mentah_ = pd.DataFrame({"id": _baru_["k_cus"].astype(str), "nama_customer": _baru_["n_cus"].astype(str).str.strip(),
+                                         "nama_jobsite": _baru_["n_cus"].astype(str).str.strip(), "alamat": "", "wilayah": "", "kota": "", "jobsite": "",
+                                         "telp": "", "kontak": "", "npwp": "", "tk": "", "jt_tempo": 0,
+                                         "plafon": pd.to_numeric(_baru_["limit"], errors="coerce").fillna(0), "kd_group": "", "status": "",
+                                         "catatan": "", "terakhir_dihubungi": "", "marketing": "", "unit": _unit_pilih})
+                df_semua = pd.concat([df_semua, rapikan(_mentah_)], ignore_index=True)
+    except Exception:   # noqa: BLE001  data limit belum terbaca: daftar customer tetap seperti biasa
+        pass
     if df_semua.empty:
         st.info("Belum ada customer untuk unit dan produk ini (menunggu data dari uploader). Pilih unit atau produk lain di sidebar.")
         st.stop()
@@ -3759,7 +3779,8 @@ if tab_sj is not None:
                 plf_rh = dict(zip(df["nama_customer"].map(kunci_nama), df["plafon"]))
                 rh_.tampil(st, pd, buka_sheet(), sik_rh, mhn_l, kwt_l, byr_l, kunci_nama,
                            lambda i_: label_po(peta_po[i_]) if i_ in peta_po else "",
-                           lambda k_: plf_rh.get(k_, 0), pengguna, bisa_edit, hari_ini())
+                           lambda k_: plf_rh.get(k_, 0), pengguna, bisa_edit, hari_ini(),
+                           tambahan={kunci_nama(n_): n_ for n_ in df["nama_customer"] if _nama_up and kunci_nama(n_) in _nama_up})
             elif tampil == "Piutang":
                 kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
                 if not kwt_l:

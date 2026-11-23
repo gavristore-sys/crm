@@ -504,13 +504,15 @@ def ke_pdf(nama, baris, hari_ini):
     return buf.getvalue()
 
 
-def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini):
+def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini, tambahan=None):
     """Halaman Streamlit. siklus sudah disaring sesuai hak akses pengguna; plafon_dari(kunci) memberi plafon bawaan."""
     st.markdown("<div style='font-size:11px;color:#888;line-height:1.2;margin:-6px 0 -6px 0'>Urutan: PO → surat jalan → kwitansi → pembayaran → info cek → nama paket. Info cek dan nama paket diisi manual di tabel.</div>", unsafe_allow_html=True)
     cus = {}
     for s in siklus:
         if s.get("n_cus"):
             cus.setdefault(kunci_nama(s["n_cus"]), s["n_cus"])
+    for k_, n_ in (tambahan or {}).items():   # customer yang sudah terdaftar tetapi belum punya surat jalan tetap bisa dipilih
+        cus.setdefault(k_, n_)
     if not cus:
         st.info("Belum ada surat jalan.")
         return
@@ -541,7 +543,7 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     sik = [s for s in siklus if s.get("n_cus") and kunci_nama(s["n_cus"]) == kunci]
     baris = bangun_rekap(sik, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_po)
     if not baris:
-        st.info("Tidak ada surat jalan untuk customer ini.")
+        st.info("Belum ada surat jalan untuk customer ini.")
         return
     f1, f2 = st.columns([2, 3])
     tahun = sorted({r["tgl_kwt"].year for r in baris if r["tgl_kwt"]}, reverse=True)
