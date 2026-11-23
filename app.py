@@ -2925,6 +2925,37 @@ def bagian_peluang(r, kunci_r):
 
 if tab1 is not None:
     with tab1:
+        if pengguna["peran"] == "admin":
+            with st.expander("Cek nama customer di surat jalan yang belum terdaftar di data pelanggan"):
+                st.caption("Membandingkan nama customer (n_cus) di surat jalan semua unit dan produk dengan data pelanggan. Penulisan 'PT.' dan 'PT' dianggap sama.")
+                if st.button("Periksa sekarang", key="cek_nama_sj"):
+                    import difflib
+                    master_ = muat()
+                    nama_master_ = {}
+                    for n_ in master_["nama_customer"]:
+                        if str(n_).strip():
+                            nama_master_.setdefault(kunci_nama(n_), str(n_).strip())
+                    hasil_ = []
+                    with st.spinner("Membaca surat jalan semua unit dan produk..."):
+                        for u_, p_ in dict.fromkeys((u0_, p0_) for u0_, p0_, j0_, _ in SUMBER if j0_ == "surat_jalan"):
+                            try:
+                                sj_ = _muat_sj(u_, p_)
+                            except Exception:   # noqa: BLE001
+                                continue
+                            sj_ = sj_[sj_["n_cus"].astype(str).str.strip() != ""]
+                            sj_ = sj_.assign(_k=sj_["n_cus"].map(kunci_nama))
+                            for k_, g_ in sj_[~sj_["_k"].isin(nama_master_)].groupby("_k"):
+                                mirip_ = difflib.get_close_matches(k_, list(nama_master_), n=1, cutoff=0.6)
+                                hasil_.append({"Unit": NAMA_UNIT.get(u_, u_), "Produk": NAMA_PRODUK.get(p_, p_), "Nama di surat jalan": g_["n_cus"].iloc[0],
+                                               "Jumlah SJ": len(g_), "SJ terakhir": str(g_["tgl_do"].max())[:10],
+                                               "Usulan nama di pelanggan": nama_master_[mirip_[0]] if mirip_ else ""})
+                    if not hasil_:
+                        st.success("Semua nama customer di surat jalan sudah terdaftar di data pelanggan.")
+                    else:
+                        tb_ = pd.DataFrame(hasil_).sort_values(["Unit", "Produk", "Jumlah SJ"], ascending=[True, True, False])
+                        st.warning(f"{len(tb_)} nama customer di surat jalan belum ada di data pelanggan.")
+                        st.dataframe(tb_, hide_index=True, width="stretch")
+                        st.download_button("Unduh CSV", tb_.to_csv(index=False).encode("utf-8"), "customer_sj_belum_terdaftar.csv", "text/csv", key="cek_nama_unduh")
         k1, k2, k3, k5, k6, k4 = st.columns([3, 2, 2, 2, 2, 1])
         cari = k1.text_input("Cari nama, alamat, kontak, telepon, kode, marketing")
         wil = k2.multiselect("Wilayah", sorted(x for x in df["wilayah"].unique() if x))
@@ -5258,7 +5289,8 @@ if tab_kalk is not None:
                 st.error(f"Sheet kalkulasi tidak bisa dibaca: {e}")
             tk1, tk2b, tk3, tk2, tk_biaya, tk_ong, tk_lain, tk_pert = st.tabs(["Kalkulasi", "Kas jalan", "Data kalkulasi", "Harga aspal", "Biaya per ton", "Ongkos angkut per rit", "Pengaturan lain", "Harga publish Pertamina"])
             with tk2b:
-                kalk_ui.panel_kas_jalan(buka_sheet(), klk, muat_sumber_kalk.clear, pengguna["peran"] == "admin")
+                kalk_ui.panel_kas_jalan(buka_sheet(), klk, muat_sumber_kalk.clear, pengguna["peran"] == "admin",
+                                        nama_pelanggan=sorted({str(n_).strip() for n_ in list(muat()["nama_customer"]) + list(df["nama_customer"]) if str(n_).strip()}, key=str.upper))
             if src:
                 try:
                     param_app = muat_param_kalk()

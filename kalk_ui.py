@@ -106,7 +106,7 @@ def panel_biaya_ton(sh, klk, hapus_cache, P, admin):
             st.rerun()
 
 
-def _panel_kas_jalan(sh, klk, hapus_cache, admin):
+def _panel_kas_jalan(sh, klk, hapus_cache, admin, nama_pelanggan=None):
     """Tab 'Kas jalan': dihitung otomatis dari parameter rute + harga Dexlite Jawa Tengah awal bulan (rumus: kaskalk.py)."""
     if sh is None:
         st.info("Mode lokal: kas jalan dihitung dari database CRM, tidak tersedia tanpa database.")
@@ -190,12 +190,25 @@ def _panel_kas_jalan(sh, klk, hapus_cache, admin):
     if not admin:
         return
     with st.expander("✏️ Ubah nama customer di kas jalan"):
-        st.caption("Pilih nama customer, ketik nama barunya, lalu simpan. Semua rute dengan nama itu ikut berubah (jarak dan biaya tidak berubah).")
+        st.caption("Nama baru dipilih dari data pelanggan, supaya penulisannya sama dengan di pelanggan. Semua rute dengan nama lama ikut berubah (jarak dan biaya tidak berubah).")
         semua_r = klk.baca(klk.ws_rute(sh))
         daftar_nama = sorted({_teks_sel(r.get("customer")) for r in semua_r if _teks_sel(r.get("customer"))}, key=str.upper)
         c1, c2 = st.columns(2)
         lama = c1.selectbox("Nama customer sekarang", daftar_nama, index=None, placeholder="Pilih customer", key="kr_nama_lama")
-        baru = c2.text_input("Nama baru", value=lama or "", key=f"kr_nama_baru_{lama or ''}").strip()
+        pilihan_baru = list(nama_pelanggan or [])
+        usulan = None
+        if lama and pilihan_baru:
+            import difflib
+            from crm_data import kunci_nama
+            peta_k = {}
+            for n in pilihan_baru:
+                peta_k.setdefault(kunci_nama(n), n)
+            mirip = difflib.get_close_matches(kunci_nama(lama), list(peta_k), n=1, cutoff=0.6)
+            usulan = pilihan_baru.index(peta_k[mirip[0]]) if mirip else None
+        baru = c2.selectbox("Nama baru (dari data pelanggan)", pilihan_baru, index=usulan, placeholder="Pilih nama di data pelanggan",
+                            key=f"kr_nama_baru_{lama or ''}") or ""
+        if lama and usulan is not None:
+            st.caption("Nama baru sudah diisi dengan usulan yang paling mirip. Ganti bila kurang tepat.")
         jml = sum(1 for r in semua_r if _teks_sel(r.get("customer")) == lama) if lama else 0
         if lama:
             st.caption(f"{jml} rute akan memakai nama baru." if baru and baru != lama else "Ketik nama yang berbeda dari nama sekarang.")
