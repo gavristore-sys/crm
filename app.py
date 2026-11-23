@@ -564,7 +564,7 @@ def sambung_sj():
     return _sambung_sj(unit_aktif(), produk_aktif())
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, max_entries=8)
 def _muat_sj(unit, produk=PRODUK_BAWAAN):
     ws = _sambung_sj(unit, produk)
     d = pd.DataFrame(baca_sj(ws)) if ws is not None else pd.DataFrame()
@@ -582,7 +582,7 @@ def muat_sj():
 muat_sj.clear = _muat_sj.clear
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, max_entries=8)
 def _ganda_sj(unit, produk=PRODUK_BAWAAN):
     ws = _sambung_sj(unit, produk)
     return baris_ganda_sj(baca_sj(ws)) if ws is not None else []
@@ -724,7 +724,7 @@ def intip_nomor(file_id, tahun):
     return nsr.intip(sesi_drive(), file_id, tahun)
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, max_entries=24)
 def _muat_pen(jenis, unit, produk=PRODUK_BAWAAN):
     ws = _sambung_pen(jenis, unit, produk)
     d = pd.DataFrame(baca_pen(ws)) if ws is not None else pd.DataFrame()
@@ -1492,7 +1492,7 @@ cust = ringkas_customer(df)
 grup = ringkas_grup(cust)
 PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="localized")}
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False, max_entries=6)
 def rekap_penjualan_data(unit, produk, admin, kunci_boleh):
     """Baris dasar volume dan penjualan (tunai/kredit) per surat jalan dan kwitansi; [] bila data belum ada."""
     if sambung_sj() is None:
@@ -1505,7 +1505,7 @@ def rekap_penjualan_data(unit, produk, admin, kunci_boleh):
     return pjl.rekap(bangun_siklus(sj_bl, muat_pen("Permohonan").to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False, max_entries=6)
 def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
     """(total piutang, piutang umur kwitansi > 90 hari) per tanggal laporan; None bila data kwitansi belum ada. Sama dengan menu Piutang (dasar tanggal kwitansi)."""
     if sambung_sj() is None:
@@ -1525,7 +1525,7 @@ def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
     return (sum(p_["sisa"] for p_ in bel_p), sum(p_["sisa"] for p_ in bel_p if p_["umur_kwt"] > 90))
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False, max_entries=8)
 def tanggal_data_terakhir(unit, produk):
     """Tanggal terbaru tiap sumber data impor: (surat jalan, kwitansi, pembayaran); None bila belum ada."""
     if sambung_sj() is None:
