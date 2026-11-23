@@ -142,7 +142,12 @@ def ganti_isi(ws, jenis, recs):
     kolom = TABEL[jenis]["kolom"]
     nilai = [kolom] + [[_sel(jenis, k, r.get(k, "")) for k in kolom] for r in recs]
     if hasattr(ws, "ganti_isi"):
-        ws.ganti_isi(nilai if not ws.row_values(1) else nilai[1:])
+        hdr = ws.row_values(1)
+        if hdr:   # tulis menurut NAMA kolom di tabel (kolom baru bisa berada di urutan lain, mis. sesudah unit dan produk), bukan posisi
+            hdr = [str(h).strip() for h in hdr]
+            ws.ganti_isi([[_sel(jenis, h, r.get(h, "")) if h in kolom else "" for h in hdr] for r in recs])
+        else:
+            ws.ganti_isi(nilai)
         return len(recs)
     ws.clear()
     ws.resize(rows=max(len(nilai) + 20, 100), cols=len(kolom))

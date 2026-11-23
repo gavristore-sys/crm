@@ -23,7 +23,7 @@ sys.path.insert(0, FOLDER_SKRIP)
 
 NAMA_DEFAULT = ["dbt002.dbf", "dbt002_mhn.dbf", "dbt003.dbf", "dbt004.dbf", "dbt005.dbf", "dbm001.dbf"]
 BERKAS_STATE = os.path.join(FOLDER_SKRIP, "unggah_state.json")
-VERSI_SKEMA = "2"   # 2 = LimitCus menyimpan kcus_jti
+VERSI_SKEMA = "3"   # 3 = LimitCus menyimpan kcus_jti (penulisan menurut nama kolom)
 BERKAS_KUNCI = os.path.join(FOLDER_SKRIP, "unggah_lock.txt")
 
 
