@@ -32,17 +32,24 @@ def main(argv):
         cur.execute("SELECT c.relname, c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
                     "WHERE n.nspname = %s AND c.relkind = 'r' ORDER BY 1", (skema,))
         tabel = cur.fetchall()
-        cur.execute("SELECT DISTINCT grantee FROM information_schema.role_table_grants WHERE table_schema = %s", (skema,))
-        peran = sorted({r[0] for r in cur.fetchall()} - set(ABAIKAN) | {saya} - set(ABAIKAN))
+        # semua role yang bisa login dan TIDAK melewati RLS, selain role API publik dan role internal Supabase: semuanya perlu kebijakan
+        cur.execute("SELECT rolname FROM pg_roles WHERE rolcanlogin AND NOT rolbypassrls AND rolname <> ALL(%s) AND rolname NOT LIKE 'supabase%%' "
+                    "AND rolname NOT LIKE 'pgbouncer%%' AND rolname <> 'authenticator'", (list(ABAIKAN),))
+        peran = sorted({r[0] for r in cur.fetchall()} | {saya})
         cur.execute("SELECT count(*) FROM pg_roles WHERE rolname = ANY(%s)", (list(PUBLIK),))
         ada_publik = cur.fetchone()[0]
-        print(f"role aplikasi saat ini: {saya}; role lain yang diberi kebijakan: {[p for p in peran if p != saya]}")
+        print(f"role aplikasi saat ini: {saya}; semua role yang akan diberi kebijakan: {peran}")
         akses = []
         if ada_publik:
             for r in PUBLIK:
-                cur.execute("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = %s AND grantee = %s", (skema, r))
-                akses.append((r, cur.fetchone()[0]))
-        print("hak role API publik pada tabel crm:", akses or "role tidak ada")
+                cur.execute("SELECT has_schema_privilege(%s, %s, 'USAGE')", (r, skema))
+                usage = cur.fetchone()[0]
+                n = 0
+                for nama, _ in tabel:
+                    cur.execute("SELECT has_table_privilege(%s, %s, 'SELECT')", (r, f'"{skema}"."{nama}"'))
+                    n += 1 if cur.fetchone()[0] else 0
+                akses.append((r, f"akses schema: {usage}, tabel yang bisa dibaca: {n}"))
+        print("hak role API publik:", akses or "role tidak ada")
         print(f"tabel: {len(tabel)}; RLS sudah aktif di {sum(1 for _, rls in tabel if rls)}")
         if not terapkan:
             print("\nUntuk menerapkan: python amankan_crm.py --terapkan")
