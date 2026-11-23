@@ -740,6 +740,18 @@ def muat_pen(jenis):
 muat_pen.clear = _muat_pen.clear
 
 
+def label_harga():
+    """Judul kolom harga PO: Drum dan Bag tertera per drum / per bag, produk lain per kg."""
+    return {"DRUM": "Harga per drum", "DRUM_EMUL": "Harga per drum", "BAG": "Harga per bag"}.get(produk_dari(produk_aktif()), "Harga")
+
+
+def harga_kg(harga):
+    """Harga per kg dari harga per drum/bag (angka atau teks); None bila produk dicatat per kg atau harga kosong."""
+    f = kg_per_satuan(produk_aktif())
+    h = angka_sj(harga)
+    return None if f == 1 or not h else round(h / f, 2)
+
+
 @st.cache_resource
 def sesi_drive_data():
     """Sesi Drive untuk membaca folder data DBF (drive_folder_data). Gagal (tidak di-cache) bila belum diisi."""
@@ -3733,7 +3745,8 @@ if tab_sj is not None:
                         baris.append({"PO": label_po(peta_po[pasti]) if pasti else (label_po(peta_po[sr[0]]) if sr and sr[1] else None),
                                       "No. SJ": s["no_do"],
                                       "Tgl kirim": s["tgl_do"], "Customer": s["n_cus"], "Jobsite": s["njobsite"],
-                                      "Kg": kg_hitung(s), "Harga": angka_sj(s["harga_po"]),
+                                      "Kg": kg_hitung(s), label_harga(): angka_sj(s["harga_po"]),
+                                      **({"Harga per kg": harga_kg(s["harga_po"])} if kg_per_satuan(produk_aktif()) != 1 else {}),
                                       "Saran": "Pasti (nomor PO)" if pasti else (("Yakin" if sr and sr[1] else f"Periksa ({sr[2]} PO)")
                                                                               if sr else "Tidak ada PO customer ini")})
                     tabel = pd.DataFrame(baris)
@@ -3746,7 +3759,8 @@ if tab_sj is not None:
                             disabled=[c for c in tabel.columns if c != "PO"] if bisa_edit else True,
                             column_config={"PO": st.column_config.SelectboxColumn("Tautkan ke PO", options=list(peta_label), width="large"),
                                            "Kg": st.column_config.NumberColumn(format="localized"),
-                                           "Harga": st.column_config.NumberColumn(format="localized")})
+                                           label_harga(): st.column_config.NumberColumn(format="localized"),
+                                           "Harga per kg": st.column_config.NumberColumn(format="localized")})
                         pilih_sj = {r["No. SJ"]: peta_label[r["PO"]] for _, r in edit.iterrows() if r["PO"] in peta_label}
                         if bisa_edit:
                             if st.button(f"Simpan {len(pilih_sj)} tautan", type="primary", disabled=not pilih_sj):
@@ -4298,11 +4312,14 @@ if tab_sj is not None:
                         if d_po.empty:
                             st.caption("Belum ada surat jalan yang ditautkan.")
                         else:
-                            st.dataframe(d_po[["no_do", "tgl_do", "no_mobil", "njobsite", "qbersih_m", "qbersih_b", "harga_po", "tgl_terima", "flag_real"]],
+                            d_po_t = d_po[["no_do", "tgl_do", "no_mobil", "njobsite", "qbersih_m", "qbersih_b", "harga_po", "tgl_terima", "flag_real"]].copy()
+                            if kg_per_satuan(produk_aktif()) != 1:
+                                d_po_t["harga_kg"] = d_po_t["harga_po"].map(harga_kg)
+                            st.dataframe(d_po_t,
                                          hide_index=True, width="stretch",
                                          column_config={"no_do": "No. SJ", "tgl_do": "Tgl kirim", "no_mobil": "Nopol", "njobsite": "Jobsite",
-                                                        "qbersih_m": "Kg kirim", "qbersih_b": "Kg bongkar", "harga_po": "Harga",
-                                                        "tgl_terima": "Tgl bongkar", "flag_real": "Realisasi"})
+                                                        "qbersih_m": "Kg kirim", "qbersih_b": "Kg bongkar", "harga_po": label_harga(),
+                                                        "harga_kg": "Harga per kg", "tgl_terima": "Tgl bongkar", "flag_real": "Realisasi"})
                             if bisa_edit:
                                 lepas = st.multiselect("Lepas tautan surat jalan", list(d_po["no_do"]), key=f"sj_lepas_{pr['id']}")
                                 if st.button("Lepas tautan", disabled=not lepas):
@@ -4388,12 +4405,15 @@ if tab_sj is not None:
                     st.caption(f"{len(dsj)} surat jalan")
                     tamp = ["no_do", "tgl_do", "n_cus", "njobsite", "no_mobil", "n_sales", "n_kenek", "eks_brg", "qbersih_m", "qbersih_b",
                             "selisih_persen", "harga_po", "po", "tgl_terima", "tgl_balik", "flag_real", "tdk_kwt", "jns_spb", "nomor_do"]
-                    st.dataframe(dsj[tamp], hide_index=True, width="stretch",
+                    dsj_t = dsj[tamp].copy()
+                    if kg_per_satuan(produk_aktif()) != 1:
+                        dsj_t["harga_kg"] = dsj_t["harga_po"].map(harga_kg)
+                    st.dataframe(dsj_t, hide_index=True, width="stretch",
                                  column_config={"no_do": "No. SJ", "tgl_do": "Tgl kirim", "n_cus": "Customer", "njobsite": "Jobsite",
                                                 "no_mobil": "Nopol", "n_sales": "Supir", "n_kenek": "Kenek", "eks_brg": "Aspal",
                                                 "qbersih_m": "Kg kirim", "qbersih_b": "Kg bongkar",
                                                 "selisih_persen": st.column_config.NumberColumn("Selisih %", format="%.2f"),
-                                                "harga_po": "Harga", "po": "PO", "tgl_terima": "Tgl bongkar", "tgl_balik": "Tgl balik",
+                                                "harga_po": label_harga(), "harga_kg": "Harga per kg", "po": "PO", "tgl_terima": "Tgl bongkar", "tgl_balik": "Tgl balik",
                                                 "flag_real": "Realisasi", "tdk_kwt": "Kwitansi (T=harus)", "jns_spb": "Jenis SPB",
                                                 "nomor_do": "No. SPM"})
                     st.download_button("Unduh CSV", dsj[KOLOM_SJ_DBF].to_csv(index=False).encode("utf-8-sig"),
