@@ -90,6 +90,7 @@ from penagihan import BUCKET as BUCKET_UMUR, BELUM_TTK as BELUM_TTK_UMUR, bangun
 from penagihan import baca as baca_pen
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
+import marketing_map as mm
 from suratjalan import ke_kg, kg_hitung, ringkas_po, saran_massal, selisih_persen, terkirim_per_po, angka as angka_sj
 from suratjalan import baca as baca_sj, baris_ganda as baris_ganda_sj, rapikan_ganda as rapikan_ganda_sj
 from suratjalan import tautan_nomor_po
@@ -738,6 +739,18 @@ def muat_pen(jenis):
 
 
 muat_pen.clear = _muat_pen.clear
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _peta_marketing():
+    """{alias: nama baku} pemetaan nama marketing (admin); kosong bila tabel belum ada."""
+    sh = sambung_sj()
+    if sh is None:
+        return {}
+    try:
+        return mm.baca_peta(sh.worksheet(mm.NAMA_TAB).get_all_records(numericise_ignore=["all"]))
+    except Exception:
+        return {}
 
 
 def label_harga():
@@ -2971,6 +2984,49 @@ if tab1 is not None:
                         st.warning(f"{len(tb_)} nama customer di surat jalan belum ada di data pelanggan.")
                         st.dataframe(tb_, hide_index=True, width="stretch")
                         st.download_button("Unduh CSV", tb_.to_csv(index=False).encode("utf-8"), "customer_sj_belum_terdaftar.csv", "text/csv", key="cek_nama_unduh")
+            with st.expander("Pemetaan nama marketing (n_mkt di permohonan kwitansi)"):
+                st.caption("Nama marketing di data keuangan (n_mkt) kadang ditulis berbeda. Bawaannya setiap penulisan dianggap marketing sendiri. "
+                           "Isi kolom 'Nama baku' hanya untuk menggabungkan penulisan yang memang orang yang sama (kosongkan atau samakan dengan nama asli = tidak digabung). "
+                           "Kemiripan ejaan hanya petunjuk, bukan bukti orang yang sama.")
+                if st.button("Muat nama marketing dari semua unit dan produk", key="mm_muat"):
+                    jml_ = {}
+                    with st.spinner("Membaca permohonan semua unit dan produk..."):
+                        for u_, p_ in dict.fromkeys((u0_, p0_) for u0_, p0_, j0_, _ in SUMBER if j0_ in ("surat_jalan", "piutang")):
+                            try:
+                                mh_ = pd.DataFrame(baca_pen(_sambung_pen("Permohonan", u_, p_)))
+                            except Exception:   # noqa: BLE001
+                                continue
+                            if mh_.empty or "n_mkt" not in mh_.columns:
+                                continue
+                            for n_, c_ in mh_["n_mkt"].map(mm.kunci).value_counts().items():
+                                a_ = jml_.setdefault(n_ or "(kosong)", {"baris": 0, "unit": set()})
+                                a_["baris"] += int(c_)
+                                a_["unit"].add(u_)
+                    st.session_state["mm_data"] = jml_
+                jml_ = st.session_state.get("mm_data")
+                if jml_:
+                    peta_m_ = _peta_marketing()
+                    nama_m_ = [n_ for n_ in jml_ if n_ != "(kosong)"]
+                    tb_m_ = pd.DataFrame([{"Nama di data": n_, "Baris": jml_[n_]["baris"], "Unit": ", ".join(sorted(jml_[n_]["unit"])),
+                                           "Nama baku": peta_m_.get(n_, n_)}
+                                          for n_ in sorted(nama_m_, key=lambda x: -jml_[x]["baris"])])
+                    mirip_m_ = mm.petunjuk_mirip(nama_m_)
+                    if mirip_m_:
+                        st.info("Petunjuk ejaan mirip (belum tentu orang yang sama): " + "; ".join(f"{a_} ~ {b_}" for a_, b_, _ in mirip_m_[:40]))
+                    ed_m_ = st.data_editor(tb_m_, hide_index=True, width="stretch", key="mm_edit", num_rows="fixed",
+                                           disabled=["Nama di data", "Baris", "Unit"])
+                    if jml_.get("(kosong)"):
+                        st.caption(f"{jml_['(kosong)']['baris']} baris permohonan tanpa n_mkt memakai marketing dari data pelanggan.")
+                    if st.button("Simpan pemetaan", type="primary", key="mm_simpan"):
+                        try:
+                            baru_m_ = mm.gabung_edit(peta_m_, dict(zip(ed_m_["Nama di data"], ed_m_["Nama baku"])))
+                            ws_m_ = mm.ws_map(sambung_sj())
+                            ws_m_.ganti_isi([mm.KOLOM] + mm.baris_tabel(baru_m_))
+                        except Exception as e:   # noqa: BLE001
+                            st.error(f"Gagal menyimpan: {e}")
+                        else:
+                            _peta_marketing.clear()
+                            st.success(f"Pemetaan tersimpan ({len(baru_m_)} penggabungan).")
         k1, k2, k3, k5, k6, k4 = st.columns([3, 2, 2, 2, 2, 1])
         cari = k1.text_input("Cari nama, alamat, kontak, telepon, kode, marketing")
         wil = k2.multiselect("Wilayah", sorted(x for x in df["wilayah"].unique() if x))
@@ -3690,6 +3746,12 @@ if tab_sj is not None:
             mhn_l = muat_pen("Permohonan").to_dict("records")
             cocok_ref, po_hilang, bentrok_ref = tautan_nomor_po(sj_list, mhn_l, pos)
             peta_mk_sj = df.assign(kunci=df["nama_customer"].map(kunci_nama)).drop_duplicates("kunci").set_index("kunci")["marketing"]
+            peta_mkt = _peta_marketing()   # pemetaan nama marketing (admin); bawaan: nama apa adanya
+            mkt_kwt = {}   # marketing per kwitansi = n_mkt permohonan pertama (nomor urut terkecil) yang terisi
+            for m_ in sorted(mhn_l, key=lambda x: (str(x.get("no_kwt", "")), str(x.get("nourut", "")).zfill(8))):
+                if str(m_.get("no_kwt", "")).strip() and mm.baku(m_.get("n_mkt"), peta_mkt):
+                    mkt_kwt.setdefault(str(m_["no_kwt"]).strip(), mm.baku(m_.get("n_mkt"), peta_mkt))
+            mk_kw = lambda no_, nama_: mkt_kwt.get(str(no_).strip(), "") or mm.baku(peta_mk_sj.get(kunci_nama(nama_), ""), peta_mkt)
 
             def label_po(p):
                 sisa = "" if p["kg"] is None else f" · sisa {fmt_angka_id(p['kg'] - terk.get(p['id'], 0.0))} kg"
@@ -3790,7 +3852,7 @@ if tab_sj is not None:
                         c_.metric(f"Tunggu {t_.lower()}", hit[t_])
                     st.caption(f"Selesai (kwitansi lunas dan tanda terima ada): {hit['Selesai']} · tanpa kwitansi: {hit['Tanpa kwitansi']}")
                     for r_ in sik:
-                        r_["mkt"] = peta_mk_sj.get(kunci_nama(r_["n_cus"]), "") or r_["n_mkt"]
+                        r_["mkt"] = mm.baku(r_["n_mkt"], peta_mkt) or mm.baku(peta_mk_sj.get(kunci_nama(r_["n_cus"]), ""), peta_mkt)
                     g1, g2, g3 = st.columns([3, 3, 2])
                     tahap_p = g1.multiselect("Sedang menunggu", TAHAP_SIKLUS, default=TAHAP_SIKLUS, key="sk_tahap")
                     mk_opsi = sorted({r_["mkt"] for r_ in sik if r_["mkt"]})
@@ -3865,13 +3927,14 @@ if tab_sj is not None:
                         um_l = [u_ for u_ in um_l if kunci_nama(u_["customer"]) in kunci_boleh]
                     q1, q2, q3 = st.columns([3, 3, 2])
                     cari_pi = q1.text_input("Cari customer atau nomor kwitansi", key="pi_cari")
-                    mk_pi = q2.multiselect("Marketing", sorted({m_ for m_ in peta_mk_sj.values if m_}), key="pi_mk")
+                    mk_pi = q2.multiselect("Marketing", sorted({mk_kw(p_["no_kwt"], p_["customer"]) for p_ in piu} - {""}), key="pi_mk",
+                                           help="Marketing yang melakukan transaksi (n_mkt di permohonan kwitansi); bila kosong, marketing di data pelanggan.")
                     q3.write("")
                     hanya_90 = q3.checkbox("Hanya umur > 90 hari", key="pi_90", help="Hanya kwitansi belum lunas yang umurnya lebih dari 90 hari sejak tanggal kwitansi. Angka ringkasan di bawah ikut menyesuaikan.")
                     def lolos(nama_, no_=""):
                         if cari_pi and cari_pi.lower() not in f"{nama_} {no_}".lower():
                             return False
-                        return not mk_pi or peta_mk_sj.get(kunci_nama(nama_), "") in mk_pi
+                        return not mk_pi or mk_kw(no_, nama_) in mk_pi
                     piu = [p_ for p_ in piu if lolos(p_["customer"], p_["no_kwt"])]
                     if hanya_90:
                         piu = [p_ for p_ in piu if not p_["lunas"] and p_["umur_kwt"] > 90]
@@ -4022,7 +4085,8 @@ if tab_sj is not None:
                             grup.setdefault(p_["customer"], []).append(p_)
                         for no_g, (nama_g, ps_) in enumerate(grup.items(), 1):
                             for i_p, p_ in enumerate(ps_):
-                                baris_d.append({"No": str(no_g) if i_p == 0 else "", "Customer": p_["customer"], "No. kwitansi": p_["no_kwt"], "Jenis": p_["jenis"], "Tgl kwitansi": p_["tgl_kwt"],
+                                baris_d.append({"No": str(no_g) if i_p == 0 else "", "Customer": p_["customer"], "Marketing": mk_kw(p_["no_kwt"], p_["customer"]),
+                                                "No. kwitansi": p_["no_kwt"], "Jenis": p_["jenis"], "Tgl kwitansi": p_["tgl_kwt"],
                                                 "Tgl tanda terima": p_["tgl_ttk"], "Nilai": p_["nilai"], "Terbayar": p_["terbayar"],
                                                 "Saldo awal": p_["awal"], "Kwitansi dibuka": p_["dibuka"], "Tgl bayar": p_["tgl_bayar"],
                                                 "Pembayaran": p_["pembayaran"], "Adm biaya": p_["adm"], "Total bayar": p_["total_bayar"],
@@ -4426,13 +4490,20 @@ if tab_sj is not None:
                     st.info("Belum ada surat jalan yang bisa direkap. Buka tampilan Impor.")
                 else:
                     d_pj = pd.DataFrame(dasar_pj)
+                    _pm_ = _peta_marketing()
+                    d_pj["marketing"] = [mm.baku(x_, _pm_) or mm.baku(peta_mk_sj.get(kunci_nama(c_), ""), _pm_) or "(tanpa marketing)"
+                                         for x_, c_ in zip(d_pj["marketing"], d_pj["customer"])]
                     bulan_pj = sorted(d_pj["bulan"].unique(), reverse=True)
-                    p1_, p2_ = st.columns([2, 3])
+                    p1_, p2_, p3_ = st.columns([2, 3, 2])
                     pil_bl = p1_.multiselect("Bulan (tanggal surat jalan)", bulan_pj, default=bulan_pj[:1], key="pj_bulan")
                     cus_pj = p2_.multiselect("Customer (kosong = semua)", sorted(d_pj["customer"].unique(), key=str.upper), key="pj_cus")
+                    mk_pj = p3_.multiselect("Marketing", sorted(d_pj["marketing"].unique()), key="pj_mk",
+                                            help="Marketing yang melakukan transaksi (n_mkt di permohonan kwitansi); bila kosong, marketing di data pelanggan.")
                     d_pj = d_pj[d_pj["bulan"].isin(pil_bl)]
                     if cus_pj:
                         d_pj = d_pj[d_pj["customer"].isin(cus_pj)]
+                    if mk_pj:
+                        d_pj = d_pj[d_pj["marketing"].isin(mk_pj)]
                     ton_ = lambda v_: f"{v_ / 1000:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + " ton"
                     ring = d_pj.groupby("kategori")[["kg", "nilai"]].sum()
                     g_ = lambda k_, c_: float(ring.loc[k_, c_]) if k_ in ring.index else 0.0
@@ -4466,6 +4537,13 @@ if tab_sj is not None:
                     st.dataframe(tb_pj, hide_index=True, width="stretch",
                                  column_config={"Volume tunai (ton)": fmt_t, "Volume kredit (ton)": fmt_t, "Belum dikwitansi (ton)": fmt_t, "Total volume (ton)": fmt_t,
                                                 "Penjualan tunai": fmt_r, "Penjualan kredit": fmt_r, "Total penjualan": fmt_r})
+                    with st.expander("Rekap per marketing", expanded=bool(mk_pj)):
+                        _kj_ = d_pj["kategori"].isin([pjl.TUNAI, pjl.KREDIT])
+                        tm_ = pd.DataFrame({"Volume (ton)": d_pj.groupby("marketing")["kg"].sum() / 1000,
+                                            "Penjualan": d_pj[_kj_].groupby("marketing")["nilai"].sum(),
+                                            "Jumlah customer": d_pj.groupby("marketing")["customer"].nunique()}).fillna(0.0).sort_values("Penjualan", ascending=False)
+                        st.dataframe(tm_.reset_index().rename(columns={"marketing": "Marketing"}), hide_index=True, width="stretch",
+                                     column_config={"Volume (ton)": fmt_t, "Penjualan": fmt_r})
                     if len(pil_bl) > 1:
                         pb_ = d_pj.pivot_table(index="bulan", columns="kategori", values=["kg", "nilai"], aggfunc="sum", fill_value=0.0)
                         tb_b = pd.DataFrame({"Bulan": pb_.index})
