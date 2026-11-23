@@ -3816,7 +3816,8 @@ if tab_sj is not None:
                 rh_.tampil(st, pd, buka_sheet(), sik_rh, mhn_l, kwt_l, byr_l, kunci_nama,
                            lambda i_: label_po(peta_po[i_]) if i_ in peta_po else "",
                            lambda k_: plf_rh.get(k_, 0), pengguna, bisa_edit, hari_ini(),
-                           tambahan={kunci_nama(n_): n_ for n_ in df["nama_customer"] if _nama_up and kunci_nama(n_) in _nama_up})
+                           tambahan={kunci_nama(n_): n_ for n_ in df["nama_customer"] if _nama_up and kunci_nama(n_) in _nama_up},
+                           unit=unit_aktif(), produk=produk_aktif())
             elif tampil == "Piutang":
                 kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
                 if not kwt_l:

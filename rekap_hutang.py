@@ -7,6 +7,7 @@ import re
 
 import gspread
 from sheets_io import pastikan_kolom
+from unit import PRODUK_BAWAAN, UNIT_BAWAAN, produk_dari, unit_dari
 
 WIB = timezone(timedelta(hours=7))
 KOL_CUS = ["kunci", "customer", "top_hari", "cek_hari", "plafon", "diubah_oleh", "diubah_pada"]
@@ -38,23 +39,35 @@ def _n(x):
         return 0.0
 
 
-def _ws(sh, nama, kolom):
+def _ws(sh, nama, kolom, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
+    """Tab isian manual sebuah unit dan produk. Di database: satu tabel untuk semua unit (kolom unit dan produk) dan yang
+    dikembalikan pandangan khusus unit+produk itu (baris lama tanpa unit dianggap JTC / CURAH). Tanpa database: tab per unit/produk."""
+    u, pr = unit_dari(unit), produk_dari(produk)
+    kolom = kolom + ["unit", "produk"]
+    pg = hasattr(sh, "_tx")
+    tab = nama
+    if not pg and (u, pr) != (UNIT_BAWAAN, PRODUK_BAWAAN):
+        from unit import nama_tab
+        tab = nama_tab(nama, u, pr)
     try:
-        ws = sh.worksheet(nama)
+        ws = sh.worksheet(tab)
     except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(nama, rows=500, cols=len(kolom))
+        ws = sh.add_worksheet(tab, rows=500, cols=len(kolom))
         ws.update(range_name="A1", values=[kolom], value_input_option="RAW")
-        return ws
-    pastikan_kolom(ws, kolom)
+    else:
+        pastikan_kolom(ws, kolom)
+    if pg:
+        from pgsheet import PgWorksheetUnit
+        return PgWorksheetUnit(ws.sh, ws.tabel, ws.title, u, pr)
     return ws
 
 
-def ws_customer(sh):
-    return _ws(sh, "HutangCustomer", KOL_CUS)
+def ws_customer(sh, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
+    return _ws(sh, "HutangCustomer", KOL_CUS, unit, produk)
 
 
-def ws_sj(sh):
-    return _ws(sh, "HutangSJ", KOL_SJ)
+def ws_sj(sh, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
+    return _ws(sh, "HutangSJ", KOL_SJ, unit, produk)
 
 
 def baca(ws):
@@ -504,7 +517,8 @@ def ke_pdf(nama, baris, hari_ini):
     return buf.getvalue()
 
 
-def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini, tambahan=None):
+def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini, tambahan=None,
+           unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
     """Halaman Streamlit. siklus sudah disaring sesuai hak akses pengguna; plafon_dari(kunci) memberi plafon bawaan."""
     st.markdown("<div style='font-size:11px;color:#888;line-height:1.2;margin:-6px 0 -6px 0'>Urutan: PO → surat jalan → kwitansi → pembayaran → info cek → nama paket. Info cek dan nama paket diisi manual di tabel.</div>", unsafe_allow_html=True)
     cus = {}
@@ -516,7 +530,7 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     if not cus:
         st.info("Belum ada surat jalan.")
         return
-    ws_c, ws_s = ws_customer(sh), ws_sj(sh)
+    ws_c, ws_s = ws_customer(sh, unit, produk), ws_sj(sh, unit, produk)
     cfg_c = {_s(r.get("kunci")): r for r in baca(ws_c)}
     info_sj = {_s(r.get("no_do")): r for r in baca(ws_s)}
     kunci = st.selectbox("Customer", sorted(cus, key=lambda k: cus[k]), format_func=lambda k: cus[k], key="rh_cus")
