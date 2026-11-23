@@ -3815,9 +3815,11 @@ if tab_sj is not None:
                 plf_rh = dict(zip(df["nama_customer"].map(kunci_nama), df["plafon"]))
                 # limit dari DBM001 unit+produk ini menang, termasuk limit 0 (customer uang muka); data pelanggan hanya cadangan
                 limit_rh, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), hari_ini())
+                um_rh, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), hari_ini(), "u_muka", lambda a_, b_: a_ + b_)
                 rh_.tampil(st, pd, buka_sheet(), sik_rh, mhn_l, kwt_l, byr_l, kunci_nama,
                            lambda i_: label_po(peta_po[i_]) if i_ in peta_po else "",
                            lambda k_: limit_rh[k_] if k_ in limit_rh else plf_rh.get(k_, 0), pengguna, bisa_edit, hari_ini(),
+                           uang_muka_dari=lambda k_: um_rh.get(k_, 0.0),
                            tambahan={kunci_nama(n_): n_ for n_ in df["nama_customer"] if _nama_up and kunci_nama(n_) in _nama_up},
                            unit=unit_aktif(), produk=produk_aktif())
             elif tampil == "Piutang":
@@ -3835,6 +3837,7 @@ if tab_sj is not None:
                     n1, n2, n3, n4 = st.columns([2, 2, 3, 3])
                     sd = n1.date_input("Sampai tanggal", value=hari_ini(), key="pi_sd")
                     limit_k, bln_limit = limit_pada(muat_pen("LimitCus").to_dict("records"), sd)
+                    um_k, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), sd, "u_muka", lambda a_, b_: a_ + b_)
                     mode_pi = (n2.radio("Tampilan piutang", ["Rekap", "Detail"], horizontal=True, key="pi_mode")
                                if bag_pi == "Piutang" else "Plafon & piutang")
                     dasar_pi = n3.radio("Umur piutang dihitung dari", ["Tanggal kwitansi", "Tanggal tanda terima"], horizontal=True, key="pi_dasar",
@@ -3909,7 +3912,8 @@ if tab_sj is not None:
                             br_.append({"customer": c_, "plafon": plf_, "piutang": g_["piutang"], "sisa_plafon": sisa_,
                                         "pakai": (100 * g_["piutang"] / plf_) if plf_ > 0 else None,
                                         "terlama": int(g_["terlama"]) if g_["terlama"] is not None else None,
-                                        "kwt_terlama": g_["kwt_terlama"], "kwitansi": g_["kwitansi"], "status": status_})
+                                        "kwt_terlama": g_["kwt_terlama"], "kwitansi": g_["kwitansi"], "status": status_,
+                                        "uang_muka": float(um_k.get(kunci_nama(c_), 0) or 0)})
                         nama_k_ = {}
                         for n_ in df["nama_customer"]:
                             nama_k_.setdefault(kunci_nama(n_), n_)
@@ -3922,7 +3926,8 @@ if tab_sj is not None:
                             if plf_ <= 0 or (pengguna["peran"] != "admin" and k_ not in kunci_boleh) or not lolos(nm_):
                                 continue
                             tanpa_.append({"customer": nm_, "plafon": plf_, "piutang": 0.0, "sisa_plafon": plf_, "pakai": 0.0,
-                                           "terlama": None, "kwt_terlama": "", "kwitansi": 0, "status": "Tanpa piutang"})
+                                           "terlama": None, "kwt_terlama": "", "kwitansi": 0, "status": "Tanpa piutang",
+                                           "uang_muka": float(um_k.get(k_, 0) or 0)})
                         if not br_ and not tanpa_:
                             st.success("Tidak ada customer berpiutang atau berplafon untuk filter ini.")
                         else:
@@ -3957,7 +3962,8 @@ if tab_sj is not None:
                                                         "sisa_plafon": rp_cfg("Sisa plafon"),
                                                         "pakai": st.column_config.NumberColumn("Terpakai (%)", format="%.0f%%"),
                                                         "terlama": st.column_config.NumberColumn("Umur terlama (hari)", format="%d"),
-                                                        "kwt_terlama": "Kwitansi terlama", "kwitansi": "Kwitansi belum lunas", "status": "Status"})
+                                                        "kwt_terlama": "Kwitansi terlama", "kwitansi": "Kwitansi belum lunas", "status": "Status",
+                                                        "uang_muka": rp_cfg("Uang muka")})
                             st.caption(f"Urutan: {len(tp_)} customer berpiutang di atas (urut {ur_pp.lower()}), lalu {len(tn_)} customer berplafon "
                                        f"tanpa piutang (abu-abu, urut plafon terbesar). Piutang = sisa kwitansi belum lunas s.d. {sd.strftime('%d-%m-%Y')}; "
                                        f"umur terlama dihitung dari {dasar_pi.lower()}. Plafon dari limit kredit sistem (dbm001"

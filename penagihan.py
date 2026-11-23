@@ -25,8 +25,8 @@ TABEL = {
     "TandaTerima": {"kolom": ["no_ttk", "tgl_ttk", "no_kwt"],
                     "kunci": ["no_ttk", "no_kwt"], "ciri": {"NO_TTK", "TGL_TTK"}, "tgl": "tgl_ttk", "nama": "Tanda terima kwitansi (DBT005)"},
     # Master customer (DBM001): limit kredit per customer. Satu salinan per folder bulan, jadi limit bisa ditelusuri per bulan.
-    "LimitCus": {"kolom": ["bulan", "k_cus", "n_cus", "limit", "kcus_jti"], "sumber": ["k_cus", "n_cus", "limit", "kcus_jti"],
-                 "kunci": ["bulan", "k_cus"], "angka": ["limit"], "ciri": {"K_CUS", "N_CUS", "LIMIT", "LMT_KCB", "KCUS_JTI"}, "tgl": "bulan",
+    "LimitCus": {"kolom": ["bulan", "k_cus", "n_cus", "limit", "kcus_jti", "u_muka"], "sumber": ["k_cus", "n_cus", "limit", "kcus_jti", "u_muka"],
+                 "kunci": ["bulan", "k_cus"], "angka": ["limit", "u_muka"], "ciri": {"K_CUS", "N_CUS", "LIMIT", "LMT_KCB", "KCUS_JTI"}, "tgl": "bulan",
                  "nama": "Master customer / limit kredit (DBM001)"},
 }
 CIRI_SJ = {"NO_DO", "NO_MOBIL"}
@@ -76,13 +76,14 @@ def siapkan_limit(baris_dbf, bulan, tahun=TAHUN_AWAL):
             lewat += 1
             continue
         recs.append({"bulan": bulan, "k_cus": k, "n_cus": _teks(b.get("n_cus")), "limit": _teks(b.get("limit")) or "0",
-                     "kcus_jti": _teks(b.get("kcus_jti"))})   # kode customer global: sama di semua unit dan produk (untuk konsolidasi)
+                     "kcus_jti": _teks(b.get("kcus_jti")), "u_muka": _teks(b.get("u_muka")) or "0"})   # u_muka = saldo pembayaran di muka   # kode customer global: sama di semua unit dan produk (untuk konsolidasi)
     return recs, lewat
 
 
-def limit_pada(baris, sd):
+def limit_pada(baris, sd, kolom="limit", agregat=max):
     """(limit {kunci_nama customer: limit}, bulan_dipakai) dari salinan DBM001 di tab LimitCus: salinan bulan terakhir yang
-    <= bulan `sd`; bila belum ada yang sedini itu, salinan paling awal. Beberapa kode customer dengan nama sama: diambil yang terbesar."""
+    <= bulan `sd`; bila belum ada yang sedini itu, salinan paling awal. Beberapa kode customer dengan nama sama: diambil yang terbesar.
+    `kolom`='u_muka' dengan agregat=lambda a, b: a + b memberi saldo uang muka (dijumlahkan per nama)."""
     per_bulan = {}
     for r in baris:
         b = re.sub(r"\D", "", _s(r.get("bulan")))[:6]
@@ -96,7 +97,7 @@ def limit_pada(baris, sd):
     hasil = {}
     for r in per_bulan[pakai]:
         k = kunci_nama(_s(r.get("n_cus")))
-        hasil[k] = max(hasil.get(k, 0.0), angka(r.get("limit")))
+        hasil[k] = agregat(hasil.get(k, 0.0), angka(r.get(kolom)))
     return hasil, pakai
 
 

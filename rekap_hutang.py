@@ -518,7 +518,7 @@ def ke_pdf(nama, baris, hari_ini):
 
 
 def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari, pengguna, bisa_edit, hari_ini, tambahan=None,
-           unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
+           unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN, uang_muka_dari=None):
     """Halaman Streamlit. siklus sudah disaring sesuai hak akses pengguna; plafon_dari(kunci) memberi plafon bawaan."""
     st.markdown("<div style='font-size:11px;color:#888;line-height:1.2;margin:-6px 0 -6px 0'>Urutan: PO → surat jalan → kwitansi → pembayaran → info cek → nama paket. Info cek dan nama paket diisi manual di tabel.</div>", unsafe_allow_html=True)
     cus = {}
@@ -585,7 +585,10 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     m[0].metric("Plafon", rp(plafon) if plafon else "plafon belum diisi")
     m[1].metric("Penjualan", rp(jual_t))
     m[2].metric("Pembayaran", rp(bayar_t))
-    m2 = st.columns(3)
+    uang_muka = float((uang_muka_dari(kunci) if uang_muka_dari else 0) or 0)   # saldo pembayaran di muka (u_muka di DBM001)
+    m2 = st.columns(4 if uang_muka else 3)
+    if uang_muka:
+        m2[3].metric("Uang muka", rp(uang_muka))
     m2[0].metric("Total piutang", rp(pj_ini + pj_lama))
     m2[0].caption(f"> 90 hari: {rp(pj_90)} · ≤ 90 hari: {rp(pj_90_eq)}")
     m2[1].metric("Sisa plafon", rp(rk["sisa_plafon"]) if plafon else "plafon belum diisi")
