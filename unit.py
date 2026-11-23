@@ -41,3 +41,10 @@ def nama_tab(dasar, unit=UNIT_BAWAAN, produk=PRODUK_BAWAAN):
 def kunci_folder_data(unit=UNIT_BAWAAN):
     """Nama isian Secrets untuk folder data Drive sebuah unit: drive_folder_data (bawaan), drive_folder_data_JTI (unit lain)."""
     return nama_tab("drive_folder_data", unit)
+
+
+def kode_global(nilai):
+    """Kode customer global (kcus_jti, dari DBM001) untuk konsolidasi antar unit. Kosong atau seluruhnya angka nol
+    ('0', '00', '00000') = tidak punya kode: customer itu berdiri sendiri dan tidak boleh digabung dengan customer lain. Hasil '' bila begitu."""
+    s = "" if nilai is None else str(nilai).strip()
+    return "" if not s or set(s) <= {"0"} else s
