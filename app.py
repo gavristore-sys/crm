@@ -1553,8 +1553,8 @@ def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
     return (sum(p_["sisa"] for p_ in bel_p), sum(p_["sisa"] for p_ in bel_p if p_["umur_kwt"] > 90))
 
 
-# unit dan produk yang diringkas di Beranda (urut tampil)
-RINGKAS_BERANDA = (("JTC", "CURAH"), ("JTI", "CURAH"), ("JTI", "JAP"), ("JTE", "DRUM_EMUL"), ("JTE", "CURAH_EMUL"))
+# unit dan produk yang diringkas di Beranda (urut tampil); GBU hanya punya Curah
+RINGKAS_BERANDA = (("JTC", "CURAH"), ("JTI", "CURAH"), ("JTI", "JAP"), ("JTE", "DRUM_EMUL"), ("JTE", "CURAH_EMUL"), ("GBU", "CURAH"))
 
 
 def ringkasan_unit_produk(admin, kunci_boleh, tgl):
