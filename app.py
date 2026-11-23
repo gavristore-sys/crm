@@ -3813,9 +3813,11 @@ if tab_sj is not None:
                 kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
                 sik_rh = bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini())
                 plf_rh = dict(zip(df["nama_customer"].map(kunci_nama), df["plafon"]))
+                # limit dari DBM001 unit+produk ini menang, termasuk limit 0 (customer uang muka); data pelanggan hanya cadangan
+                limit_rh, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), hari_ini())
                 rh_.tampil(st, pd, buka_sheet(), sik_rh, mhn_l, kwt_l, byr_l, kunci_nama,
                            lambda i_: label_po(peta_po[i_]) if i_ in peta_po else "",
-                           lambda k_: plf_rh.get(k_, 0), pengguna, bisa_edit, hari_ini(),
+                           lambda k_: limit_rh[k_] if k_ in limit_rh else plf_rh.get(k_, 0), pengguna, bisa_edit, hari_ini(),
                            tambahan={kunci_nama(n_): n_ for n_ in df["nama_customer"] if _nama_up and kunci_nama(n_) in _nama_up},
                            unit=unit_aktif(), produk=produk_aktif())
             elif tampil == "Piutang":
@@ -3895,7 +3897,9 @@ if tab_sj is not None:
                                 g_["terlama"], g_["kwt_terlama"] = u_, p_["no_kwt"]
 
                         def _plafon(k_):
-                            return float(limit_k.get(k_, 0) or 0) or float(plf_crm.get(k_, 0) or 0)
+                            if k_ in limit_k:   # limit DBM001 menang walau 0 (customer uang muka tanpa plafon)
+                                return float(limit_k[k_] or 0)
+                            return float(plf_crm.get(k_, 0) or 0)
                         br_ = []
                         for c_, g_ in rk_.items():
                             plf_ = _plafon(kunci_nama(c_))
