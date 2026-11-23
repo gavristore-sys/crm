@@ -3815,7 +3815,7 @@ if tab_sj is not None:
                 plf_rh = dict(zip(df["nama_customer"].map(kunci_nama), df["plafon"]))
                 # limit dari DBM001 unit+produk ini menang, termasuk limit 0 (customer uang muka); data pelanggan hanya cadangan
                 limit_rh, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), hari_ini())
-                um_rh, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), hari_ini(), "u_muka", lambda a_, b_: a_ + b_)
+                um_rh, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), hari_ini(), "u_muka", induk_dulu=True)
                 rh_.tampil(st, pd, buka_sheet(), sik_rh, mhn_l, kwt_l, byr_l, kunci_nama,
                            lambda i_: label_po(peta_po[i_]) if i_ in peta_po else "",
                            lambda k_: limit_rh[k_] if k_ in limit_rh else plf_rh.get(k_, 0), pengguna, bisa_edit, hari_ini(),
@@ -3837,7 +3837,7 @@ if tab_sj is not None:
                     n1, n2, n3, n4 = st.columns([2, 2, 3, 3])
                     sd = n1.date_input("Sampai tanggal", value=hari_ini(), key="pi_sd")
                     limit_k, bln_limit = limit_pada(muat_pen("LimitCus").to_dict("records"), sd)
-                    um_k, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), sd, "u_muka", lambda a_, b_: a_ + b_)
+                    um_k, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), sd, "u_muka", induk_dulu=True)
                     mode_pi = (n2.radio("Tampilan piutang", ["Rekap", "Detail"], horizontal=True, key="pi_mode")
                                if bag_pi == "Piutang" else "Plafon & piutang")
                     dasar_pi = n3.radio("Umur piutang dihitung dari", ["Tanggal kwitansi", "Tanggal tanda terima"], horizontal=True, key="pi_dasar",

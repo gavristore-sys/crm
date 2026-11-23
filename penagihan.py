@@ -80,10 +80,17 @@ def siapkan_limit(baris_dbf, bulan, tahun=TAHUN_AWAL):
     return recs, lewat
 
 
-def limit_pada(baris, sd, kolom="limit", agregat=max):
+def adalah_induk(k_cus):
+    """Kode customer DBM001 = 4 digit customer + 6 digit jobsite. Digit ke-5 sampai 10 nol semua (atau tidak ada) = customer induk;
+    ada angka = jobsite milik customer itu."""
+    k = re.sub(r"\s", "", _s(k_cus))
+    return not k[4:10].strip("0")
+
+
+def limit_pada(baris, sd, kolom="limit", agregat=max, induk_dulu=False):
     """(limit {kunci_nama customer: limit}, bulan_dipakai) dari salinan DBM001 di tab LimitCus: salinan bulan terakhir yang
     <= bulan `sd`; bila belum ada yang sedini itu, salinan paling awal. Beberapa kode customer dengan nama sama: diambil yang terbesar.
-    `kolom`='u_muka' dengan agregat=lambda a, b: a + b memberi saldo uang muka (dijumlahkan per nama)."""
+    `induk_dulu=True` (dipakai untuk u_muka): nilai diambil dari baris customer induk saja (jobsite hanya bila tidak ada induk)."""
     per_bulan = {}
     for r in baris:
         b = re.sub(r"\D", "", _s(r.get("bulan")))[:6]
@@ -94,10 +101,16 @@ def limit_pada(baris, sd, kolom="limit", agregat=max):
     target = f"{sd.year:04d}{sd.month:02d}"
     ada = sorted(per_bulan)
     pakai = max((b for b in ada if b <= target), default=ada[0])
-    hasil = {}
+    hasil, induk, jobsite = {}, {}, {}
     for r in per_bulan[pakai]:
         k = kunci_nama(_s(r.get("n_cus")))
-        hasil[k] = agregat(hasil.get(k, 0.0), angka(r.get(kolom)))
+        if induk_dulu:   # induk dan jobsite sering sama-sama memuat nilainya: pakai baris induk, jobsite hanya bila induk tidak ada
+            tujuan = induk if adalah_induk(r.get("k_cus")) else jobsite
+            tujuan[k] = max(tujuan.get(k, 0.0), angka(r.get(kolom)))
+        else:
+            hasil[k] = agregat(hasil.get(k, 0.0), angka(r.get(kolom)))
+    if induk_dulu:
+        hasil = {**jobsite, **induk}
     return hasil, pakai
 
 
