@@ -1683,10 +1683,11 @@ def tabel_ringkasan_html(rg, thn):
         ".rgt tr.tot td.tua{background:#b71c1c!important;color:#fff}"
         ".rgt tr.tot td.tunai,.rgt tr.tot td.kredit{color:#fff}</style>")
     h = ['<div class="rgt"><table><thead>',
-         '<tr><th class="l" rowspan="2">Unit</th><th class="l" rowspan="2">Produk</th><th rowspan="2">Saldo awal</th>'
-         '<th class="c" colspan="3">Penjualan</th><th rowspan="2">Pembayaran</th><th rowspan="2">Saldo akhir</th>'
-         '<th rowspan="2">Piutang 0–90 hari</th><th rowspan="2">Piutang 91–180 hari</th><th rowspan="2">Piutang 181–365 hari</th>'
-         '<th class="c" colspan="4">Piutang &gt; 365 hari (menurut tahun kwitansi)</th></tr>',
+         '<tr><th class="l" rowspan="3">Unit</th><th class="l" rowspan="3">Produk</th><th rowspan="3">Saldo awal</th>'
+         '<th class="c" colspan="3" rowspan="2">Penjualan</th><th rowspan="3">Pembayaran</th><th rowspan="3">Saldo akhir</th>'
+         '<th class="c" colspan="7">Piutang (umur sejak tanggal kwitansi)</th></tr>',
+         '<tr><th rowspan="2">0–90 hari</th><th rowspan="2">91–180 hari</th><th rowspan="2">181–365 hari</th>'
+         '<th class="c" colspan="4">&gt; 365 hari (menurut tahun kwitansi)</th></tr>',
          f'<tr><th>Tunai</th><th>Kredit</th><th>Volume (ton)</th><th>{thn - 1}</th><th>{thn - 2}</th><th>{thn - 3}</th><th>&lt; {thn - 3}</th></tr>',
          "</thead><tbody>"]
 
