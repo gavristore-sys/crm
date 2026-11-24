@@ -452,8 +452,19 @@ _LAMA = [("PT TUNAS SENTOSA ABADI", "KKAC1209015", "2012-09-16", 213197468), ("P
          ("PT TUNAS SENTOSA ABADI", "KKAC1305046", "2013-05-31", 264370700), ("PT TUNAS SENTOSA ABADI", "KKAC1306002", "2013-06-03", 117516300),
          ("PT SINAR SAKETI PRATAMA", "KKAC1812111", "2018-12-15", 129000000), ("PT SINAR SAKETI PRATAMA", "KKAC1812119", "2018-12-17", 166500000),
          ("PT SINAR SAKETI PRATAMA", "KKAC1812126", "2018-12-18", 166500000), ("PT TINDODI KARYA LESTARI", "KKAC1808104", "2018-08-10", 108919481)]
-PIUTANG_LAMA = {("JTI", "CURAH"): [{"no_kwt": n, "tgl_kwt": t, "k_cus": c, "nil_kwt": str(v), "id_batal": "", "type_kwt": "P", "nokwt_um": n}
-                                     for c, n, t, v in _LAMA]}
+# GBU Cirebon Curah: 12 kwitansi PT Tindodi Karya Lestari (Agu-Okt 2018) yang masih terbuka di laporan sistem (total Rp1.411.146.903; sama di laporan 30-09, 31-10, 24-11-2026).
+_LAMA_GBU = [("PT TINDODI KARYA LESTARI", n, t, v) for n, t, v in [
+    ("KGAC1808127", "2018-08-24", 32331403), ("KGAC1808147", "2018-08-28", 117047000), ("KGAC1808168", "2018-08-30", 115839500),
+    ("KGAC1809050", "2018-09-07", 114873500), ("KGAC1809054", "2018-09-09", 119140000), ("KGAC1809088", "2018-09-16", 161000000),
+    ("KGAC1809122", "2018-09-22", 117530000), ("KGAC1809133", "2018-09-24", 107145500), ("KGAC1810054", "2018-10-18", 133232000),
+    ("KGAC1810064", "2018-10-19", 130416000), ("KGAC1810067", "2018-10-21", 131384000), ("KGAC1810070", "2018-10-21", 131208000)]]
+
+
+def _baris_lama(daftar):
+    return [{"no_kwt": n, "tgl_kwt": t, "k_cus": c, "nil_kwt": str(v), "id_batal": "", "type_kwt": "P", "nokwt_um": n} for c, n, t, v in daftar]
+
+
+PIUTANG_LAMA = {("JTI", "CURAH"): _baris_lama(_LAMA), ("GBU", "CURAH"): _baris_lama(_LAMA_GBU)}
 NO_PIUTANG_LAMA = {r["no_kwt"] for daftar in PIUTANG_LAMA.values() for r in daftar}
 
 

@@ -25,5 +25,11 @@ def test_unit_lain_tidak_kena_dan_tidak_ganda():
     assert len(P.tambah_piutang_lama(ada, "JTI", "CURAH")) == 10   # 1 sudah ada + 9 baru
 
 
+def test_piutang_lama_gbu_curah():
+    kwt = P.tambah_piutang_lama([], "GBU", "CURAH")
+    piu, _ = P.bangun_piutang(kwt, [], [], {}, {}, date(2026, 11, 24))
+    assert len(piu) == 12 and round(sum(p["sisa"] for p in piu)) == 1411146903
+
+
 if __name__ == "__main__":
-    test_piutang_lama_jti_curah_masuk(); test_unit_lain_tidak_kena_dan_tidak_ganda(); print("ok")
+    test_piutang_lama_jti_curah_masuk(); test_unit_lain_tidak_kena_dan_tidak_ganda(); test_piutang_lama_gbu_curah(); print("ok")
