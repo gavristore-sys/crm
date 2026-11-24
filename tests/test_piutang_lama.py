@@ -31,5 +31,11 @@ def test_piutang_lama_gbu_curah():
     assert len(piu) == 12 and round(sum(p["sisa"] for p in piu)) == 1411146903
 
 
+def test_piutang_lama_jap():
+    kwt = P.tambah_piutang_lama([], "JTI", "JAP")
+    piu, _ = P.bangun_piutang(kwt, [], [], {}, {}, date(2026, 11, 24))
+    assert len(piu) == 4 and round(sum(p["sisa"] for p in piu)) == 455471000
+
+
 if __name__ == "__main__":
-    test_piutang_lama_jti_curah_masuk(); test_unit_lain_tidak_kena_dan_tidak_ganda(); test_piutang_lama_gbu_curah(); print("ok")
+    test_piutang_lama_jti_curah_masuk(); test_unit_lain_tidak_kena_dan_tidak_ganda(); test_piutang_lama_gbu_curah(); test_piutang_lama_jap(); print("ok")

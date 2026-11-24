@@ -461,11 +461,17 @@ _LAMA_GBU = [("PT TINDODI KARYA LESTARI", n, t, v) for n, t, v in [
     ("KGAC1810064", "2018-10-19", 130416000), ("KGAC1810067", "2018-10-21", 131384000), ("KGAC1810070", "2018-10-21", 131208000)]]
 
 
+# JTI Cirebon JAP: 4 kwitansi PT Nadzif Putra (Des 2017) yang masih terbuka di laporan sistem (total Rp455.471.000; sama di laporan 30-09, 31-10, 24-11-2026).
+_LAMA_JAP = [("PT NADZIF PUTRA", n, t, v) for n, t, v in [
+    ("KJAP1712006", "2017-12-13", 111221000), ("KJAP1712014", "2017-12-19", 121662000),
+    ("KJAP1712020", "2017-12-21", 137862000), ("KJAP1712021", "2017-12-23", 84726000)]]
+
+
 def _baris_lama(daftar):
     return [{"no_kwt": n, "tgl_kwt": t, "k_cus": c, "nil_kwt": str(v), "id_batal": "", "type_kwt": "P", "nokwt_um": n} for c, n, t, v in daftar]
 
 
-PIUTANG_LAMA = {("JTI", "CURAH"): _baris_lama(_LAMA), ("GBU", "CURAH"): _baris_lama(_LAMA_GBU)}
+PIUTANG_LAMA = {("JTI", "CURAH"): _baris_lama(_LAMA), ("GBU", "CURAH"): _baris_lama(_LAMA_GBU), ("JTI", "JAP"): _baris_lama(_LAMA_JAP)}
 NO_PIUTANG_LAMA = {r["no_kwt"] for daftar in PIUTANG_LAMA.values() for r in daftar}
 
 
