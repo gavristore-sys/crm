@@ -926,11 +926,12 @@ def tampil_rencana_unit(unit_r, produk_r, dt):
     tersimpan = rcu.ambil(semua, bulan_k, unit_r, produk_r, jenis_k)
     master = sorted(set(dt["nama"]) | {r_["customer"] for r_ in tersimpan})
     peta_mk_master = dt["peta_mk"]
-    try:   # pengguna aktif ikut jadi pilihan Marketing (kolom marketing pengguna; bila kosong, nama pengguna)
-        _mk_user = {(u_["marketing"].strip() or u_["nama"].strip()) for u_ in muat_pengguna_ringkas() if u_["peran"] != "admin"} - {""}
+    try:   # pilihan Marketing = nama marketing di n_mkt permohonan kwitansi (unit+produk ini), sesudah pemetaan nama baku
+        _peta_mkt_r = _peta_marketing()
+        _mk_n = {mm.baku(n_, _peta_mkt_r) for n_ in dt["pen"]("Permohonan")["n_mkt"]} - {""}
     except Exception:
-        _mk_user = set()
-    opsi_mk = sorted({m_ for m_ in peta_mk_master.values() if m_} | _mk_user | {r_["marketing"] for r_ in tersimpan if r_["marketing"]})
+        _mk_n = set()
+    opsi_mk = sorted(_mk_n | {r_["marketing"] for r_ in tersimpan if r_["marketing"]})
     satuan = "kg" if vol_mode else "Rp"
     awal = pd.DataFrame([{"Customer": r_["customer"], "Marketing": r_["marketing"] or peta_mk_master.get(kunci_nama(r_["customer"]), ""),
                           **{f"M{i}": r_[f"m{i}"] for i in rcu.MINGGU}} for r_ in tersimpan],
