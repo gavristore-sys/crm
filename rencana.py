@@ -142,6 +142,58 @@ def baca_rencana(sesi, file_id, tahun, bulan):
             "tab_vol": vol, "tab_cash": cash}
 
 
+# ---------- Penyuntingan rencana dari web, disinkronkan ke spreadsheet ----------
+
+def huruf_kolom(n):
+    """Indeks kolom 0-based -> huruf A1 (0 -> A, 26 -> AA)."""
+    h = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        h = chr(65 + r) + h
+    return h
+
+
+def posisi_tab(nilai):
+    """Letak sel rencana di tab: ({kolom_rencana(0-based): (minggu, dari, sampai)}, [(nomor_baris_sheet(1-based), nama)]).
+    Aturan baris sama dengan parse_tab (baris TOTAL mengakhiri tabel)."""
+    kolom_minggu, awal = {}, None
+    for i, baris in enumerate(nilai):
+        ketemu = {}
+        for j, c in enumerate(baris):
+            m = POLA_MINGGU.search(str(c))
+            if m:
+                ketemu[j] = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if ketemu:
+            kolom_minggu, awal = ketemu, i + 1
+            break
+    if not kolom_minggu:
+        return {}, []
+    baris_cus = []
+    for i in range(awal, len(nilai)):
+        baris = list(nilai[i]) + [""] * 3
+        nama = str(baris[1]).strip()
+        if nama.upper().startswith(("TOTAL", "GRAND TOTAL")) or str(baris[0]).strip().upper().startswith(("TOTAL", "GRAND")):
+            break
+        if _nomor(baris[0]) is None or not nama or nama.upper().startswith("JTI"):
+            continue
+        baris_cus.append((i + 1, nama))
+    return kolom_minggu, baris_cus
+
+
+def tulis_sel(sesi, file_id, judul_tab, perubahan):
+    """perubahan: {(baris_sheet_1based, kolom_0based): angka}. Hanya sel itu yang ditulis (sel lain, rumus, dan format tidak disentuh)."""
+    import drive_io
+    if not perubahan:
+        return 0
+    data = [{"range": f"'{judul_tab.replace(chr(39), chr(39) * 2)}'!{huruf_kolom(k)}{b}", "values": [[v]]}
+            for (b, k), v in sorted(perubahan.items())]
+    drive_io._periksa(drive_io._kirim(
+        sesi, "POST", f"https://sheets.googleapis.com/v4/spreadsheets/{file_id}/values:batchUpdate",
+        json={"valueInputOption": "USER_ENTERED", "data": data}), "Menulis rencana ke spreadsheet")
+    return len(data)
+
+
 # ---------- pencocokan nama dan realisasi ----------
 
 def inti_nama(s):

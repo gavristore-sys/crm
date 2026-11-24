@@ -696,6 +696,60 @@ def muat_ket():
     return ktr.baca(ws) if ws is not None else []
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def muat_nilai_tab_rencana(file_id, judul):
+    return rcn._nilai_tab(sesi_drive_rencana(), file_id, judul)
+
+
+def editor_rencana_sheet(file_id, judul_tab, vol_mode, thn_r, bln_r):
+    """Sunting rencana mingguan Cilacap langsung di web; perubahan ditulis ke sel yang sama di Google Sheet rencana (sel lain tidak disentuh)."""
+    try:
+        nilai = muat_nilai_tab_rencana(file_id, judul_tab)
+    except drive_io.DriveError as e:
+        st.warning(f"Rencana tidak bisa dibuka untuk disunting: {e}")
+        return
+    kolom_minggu, baris_cus = rcn.posisi_tab(nilai)
+    if not baris_cus:
+        return
+    satuan = "kg" if vol_mode else "Rp"
+    kol = sorted(kolom_minggu)
+    label = {j_: f"M{kolom_minggu[j_][0]} ({kolom_minggu[j_][1]}-{kolom_minggu[j_][2]})" for j_ in kol}
+
+    def _sel(b_, j_):
+        baris = nilai[b_ - 1]
+        return rcn.angka_sel(baris[j_]) if j_ < len(baris) else 0.0
+
+    awal = pd.DataFrame([{"Customer": n_, **{label[j_]: _sel(b_, j_) for j_ in kol}} for b_, n_ in baris_cus],
+                        index=[b_ for b_, _ in baris_cus])
+    with st.expander(f"Input rencana {'Volume' if vol_mode else 'Cash in'} (tersinkron ke Google Sheet)"):
+        st.caption(f"Ubah angka rencana per minggu ({satuan}); tombol Simpan menulis nilainya ke sel yang sama di spreadsheet '{judul_tab}'. "
+                   "Hanya sel yang Anda ubah yang ditulis. Customer baru atau baris total tetap diatur langsung di spreadsheet.")
+        cfg = {"Customer": st.column_config.TextColumn(disabled=True, width="large")}
+        for j_ in kol:
+            cfg[label[j_]] = st.column_config.NumberColumn(min_value=0, step=1, format="%d " + satuan if vol_mode else "Rp %d")
+        edit = st.data_editor(awal, hide_index=True, width="stretch", disabled=not bisa_input, column_config=cfg,
+                              key=f"rvs_ed_{file_id}_{judul_tab}")
+        if st.button("Simpan ke Google Sheet", key=f"rvs_simpan_{file_id}_{judul_tab}", disabled=not bisa_input):
+            ubah = {}
+            for b_ in awal.index:
+                for j_ in kol:
+                    baru, lama = float(edit.at[b_, label[j_]] or 0), float(awal.at[b_, label[j_]])
+                    if abs(baru - lama) > 0.0001:
+                        ubah[(b_, j_)] = int(baru) if baru == int(baru) else baru
+            if not ubah:
+                st.info("Tidak ada perubahan.")
+            else:
+                try:
+                    n_ = rcn.tulis_sel(sesi_drive_rencana(), file_id, judul_tab, ubah)
+                except drive_io.DriveError as e:
+                    st.error(f"Gagal menulis ke spreadsheet: {e} Pastikan akun aplikasi punya akses Editor ke file ini.")
+                else:
+                    muat_nilai_tab_rencana.clear()
+                    muat_rencana.clear()
+                    st.session_state["pesan"] = f"{n_} sel rencana ditulis ke Google Sheet."
+                    st.rerun()
+
+
 def tampil_rencana_banding(data_r, real_r, real_tunai_r, vol_mode, thn_r, bln_r, bulan_ket, jenis_ket, sumber_r, mk_peta=None, boleh=None, peta_mk=None):
     """Tabel rencana vs realisasi (KPI, tabel per customer + Marketing, keterangan, tunai). Dipakai Cilacap (rencana dari Drive) dan unit lain (input di aplikasi)."""
     mk_peta = mk_peta or {}
@@ -4641,6 +4695,7 @@ if tab_sj is not None:
                                     tunai_r = rcn.tanggal_kwitansi(_dt_ru["pen"]("Kwitansi").to_dict("records"))
                                     real_r = rcn.realisasi_cashin(byr_r, nama_kc_r, thn_r, bln_r, tunai_r, "piutang")
                                     real_tunai_r = rcn.realisasi_cashin(byr_r, nama_kc_r, thn_r, bln_r, tunai_r, "tunai")
+                                editor_rencana_sheet(f_pilih["id"], tab_r, vol_mode, thn_r, bln_r)
                                 tampil_rencana_banding(data_r, real_r, None if vol_mode else real_tunai_r, vol_mode, thn_r, bln_r,
                                                        f"{thn_r}-{bln_r:02d}", "Volume" if vol_mode else "CashIn", f"{f_pilih['name']} / tab {tab_r}",
                                                        None, _dt_ru["boleh"], _dt_ru["peta_mk"])
