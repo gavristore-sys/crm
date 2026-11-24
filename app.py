@@ -869,6 +869,19 @@ def tampil_rencana_banding(data_r, real_r, real_tunai_r, vol_mode, thn_r, bln_r,
     if tanpa_rc:
         st.info("Customer yang ada realisasi tetapi tidak ada di rencana bulan ini: " + ", ".join(k_.title() for k_ in tanpa_rc))
 
+@st.cache_data(ttl=600, show_spinner=False)
+def nama_marketing_permohonan():
+    """Nama marketing baku dari n_mkt tabel Permohonan semua unit+produk (hanya daftar nama kecil yang di-cache, bukan datanya)."""
+    peta = _peta_marketing()
+    hasil = set()
+    for u_, p_ in dict.fromkeys((u_, p_) for u_, p_, j_, _ in SUMBER if j_ == "keuangan"):
+        try:
+            hasil |= {mm.baku(n_, peta) for n_ in _baca_pen("Permohonan", u_, p_)["n_mkt"]}
+        except Exception:
+            continue
+    return sorted(hasil - {""})
+
+
 def data_rencana(unit, produk):
     """Data satu unit+produk untuk menu Rencana vs realisasi (tidak bergantung pada filter sidebar):
     surat jalan, pembayaran/kwitansi, nama customer, peta marketing (master CRM), dan customer yang boleh dilihat pengguna."""
@@ -4032,7 +4045,7 @@ if tab_pengguna is not None:  # tab khusus admin
                 n = c2.text_input("Nama")
                 r = c3.selectbox("Peran", PERAN, index=1)
                 mk_u = st.selectbox("Marketing (wajib untuk non-admin, agar bisa melihat customernya)",
-                                    [""] + sorted(x for x in df_semua["marketing"].unique() if x))
+                                    [""] + sorted({x for x in df_semua["marketing"].unique() if x} | set(nama_marketing_permohonan())))
                 no_wa_u = st.text_input("Nomor WhatsApp pengingat (opsional, contoh: 0812xxxxxxx)")
                 s = st.text_input("Kata sandi awal (minimal 8 karakter)", type="password")
                 if st.form_submit_button("Tambah pengguna"):
@@ -4054,7 +4067,7 @@ if tab_pengguna is not None:  # tab khusus admin
                 peran_b = st.selectbox("Peran", PERAN,
                                        index=PERAN.index(kini["peran"]) if kini["peran"] in PERAN else 1)
                 aktif_b = st.checkbox("Aktif", value=str(kini["aktif"]).strip().lower() == "ya")
-                opsi_mkb = [""] + sorted(x for x in df_semua["marketing"].unique() if x)
+                opsi_mkb = [""] + sorted({x for x in df_semua["marketing"].unique() if x} | set(nama_marketing_permohonan()))
                 mk_awal = str(kini.get("marketing", ""))
                 if mk_awal not in opsi_mkb:
                     opsi_mkb.append(mk_awal)
