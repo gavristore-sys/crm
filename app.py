@@ -83,7 +83,7 @@ import ttd_pad
 from dbf import baca_dbf, info_dbf
 import tempfile
 from impor_dbf import baca_berkas, gabung_folder, keluarkan_dbt, nama_arsip, nama_dbt
-from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, TAHUN_PIUTANG, bangun_siklus, gabung_isi, ganti_isi, hitung_tahap
+from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, TAHUN_PIUTANG, tambah_piutang_lama, bangun_siklus, gabung_isi, ganti_isi, hitung_tahap
 from penagihan import jenis_berkas, limit_pada, siapkan as siapkan_pen, siapkan_limit, ws_tabel
 from penagihan import BEDA as BUKTI_BEDA, COCOK as BUKTI_COCOK, cocokkan_bukti, tagihan_per_po
 from penagihan import BUCKET as BUCKET_UMUR, BELUM_TTK as BELUM_TTK_UMUR, bangun_piutang, ringkas_umur_piutang
@@ -1557,6 +1557,7 @@ def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
     kwt_p, byr_p, ttk_p = (_muat_pen(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
     if not kwt_p:
         return None
+    kwt_p = tambah_piutang_lama(kwt_p, unit, produk)
     sj_p = _muat_sj(unit, produk)
     nama_p = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_p.to_dict("records") if r_["k_cus"]},
               **dict(zip(df["id"].astype(str), df["nama_customer"]))}
@@ -1583,6 +1584,7 @@ def piutang_periode_data(unit, produk, admin, kunci_boleh, dari, sampai):
     kwt_p, byr_p, ttk_p = (_muat_pen(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
     if not kwt_p:
         return None
+    kwt_p = tambah_piutang_lama(kwt_p, unit, produk)
     sj_p = _muat_sj(unit, produk)
     nama_p = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_p.to_dict("records") if r_["k_cus"]},
               **dict(zip(df["id"].astype(str), df["nama_customer"]))}
@@ -4088,7 +4090,7 @@ if tab_sj is not None:
                     dasar_pi = n3.radio("Umur piutang dihitung dari", ["Tanggal kwitansi", "Tanggal tanda terima"], horizontal=True, key="pi_dasar",
                                         help="Tanggal kwitansi = sama seperti laporan Analisa Posisi Piutang di sistem internal.")
                     tampil_lunas = True   # baris yang sudah lunas sebelum bulan ini sudah disaring di bangun_piutang; sisanya (ada saldo awal atau kwitansi dibuka bulan ini) selalu tampil
-                    piu, um_l = bangun_piutang(kwt_l, byr_l, ttk_l, nama_kcus, jt_kcus, sd)
+                    piu, um_l = bangun_piutang(tambah_piutang_lama(kwt_l, unit_aktif(), produk_aktif()), byr_l, ttk_l, nama_kcus, jt_kcus, sd)
                     if pengguna["peran"] != "admin":
                         piu = [p_ for p_ in piu if kunci_nama(p_["customer"]) in kunci_boleh]
                         um_l = [u_ for u_ in um_l if kunci_nama(u_["customer"]) in kunci_boleh]

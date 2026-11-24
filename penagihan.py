@@ -440,6 +440,25 @@ LUNAS_MANUAL = {
 }
 
 
+# Piutang lama (sebelum TAHUN_AWAL) yang masih terbuka menurut laporan sistem. Pembayaran lama tidak ada di database, jadi kwitansi
+# 2012-2018 tidak bisa dibaca dari data impor; dicatat di sini sebagai kwitansi terbuka. Hapus barisnya bila sudah lunas di sistem.
+# k_cus diisi nama customer (kode customer tidak diketahui; nama dipakai sebagai tampilan). Sumber: Laporan Analisa Posisi Piutang per 24-11-2026.
+_LAMA = [("PT TUNAS SENTOSA ABADI", "KKAC1209015", "2012-09-16", 213197468), ("PT TUNAS SENTOSA ABADI", "KKAC1209045", "2012-09-27", 273903300),
+         ("PT TUNAS SENTOSA ABADI", "KKAC1210008", "2012-10-03", 284663500), ("PT TUNAS SENTOSA ABADI", "KKAC1303006", "2013-03-15", 1702109750),
+         ("PT TUNAS SENTOSA ABADI", "KKAC1305046", "2013-05-31", 264370700), ("PT TUNAS SENTOSA ABADI", "KKAC1306002", "2013-06-03", 117516300),
+         ("PT SINAR SAKETI PRATAMA", "KKAC1812111", "2018-12-15", 129000000), ("PT SINAR SAKETI PRATAMA", "KKAC1812119", "2018-12-17", 166500000),
+         ("PT SINAR SAKETI PRATAMA", "KKAC1812126", "2018-12-18", 166500000), ("PT TINDODI KARYA LESTARI", "KKAC1808104", "2018-08-10", 108919481)]
+PIUTANG_LAMA = {("JTI", "CURAH"): [{"no_kwt": n, "tgl_kwt": t, "k_cus": c, "nil_kwt": str(v), "id_batal": "", "type_kwt": "P", "nokwt_um": n}
+                                     for c, n, t, v in _LAMA]}
+NO_PIUTANG_LAMA = {r["no_kwt"] for daftar in PIUTANG_LAMA.values() for r in daftar}
+
+
+def tambah_piutang_lama(kwt, unit, produk):
+    """Daftar kwitansi + piutang lama unit/produk itu (yang belum ada di `kwt`)."""
+    ada = {_s(k.get("no_kwt")) for k in kwt}
+    return list(kwt) + [dict(r) for r in PIUTANG_LAMA.get((unit, produk), []) if r["no_kwt"] not in ada]
+
+
 def kwitansi_diabaikan(kwt, toleransi_rp=1000.0):
     """No kwitansi 'P' yang tidak dihitung sebagai piutang karena induk uang mukanya bermasalah:
       - uang muka induknya dibatalkan, atau
@@ -542,7 +561,7 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
         nilai = angka(k.get("nil_kwt"))
         if no != um:
             realisasi.setdefault(um, []).append(nilai)
-        if d_kwt.year < tahun_awal:   # data lama tetap di Sheet, tetapi tidak ikut piutang
+        if d_kwt.year < tahun_awal and no not in NO_PIUTANG_LAMA:   # data lama tetap di Sheet, tetapi tidak ikut piutang (kecuali piutang lama yang dicatat)
             continue
         pay = bayar.get(no, [])
         sebelum = [x for x in pay if x[0] < awal_bulan]
