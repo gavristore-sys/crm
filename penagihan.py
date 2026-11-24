@@ -437,7 +437,11 @@ DASAR_KWITANSI, DASAR_TTK = "Tanggal kwitansi", "Tanggal tanda terima"
 # (mis. pembayaran utamanya tercatat di nomor kwitansi lain di sumber). {no_kwt: alasan}. Tidak ikut piutang.
 LUNAS_MANUAL = {
     "KKJC2111036": "Pembayaran utama Rp128.505.000 tidak tercatat di nomor ini (tercatat di KKJC2111035); dinyatakan lunas oleh keuangan 06-11-2026",
+    "KKAC2203005": "Rp147.190.000 PT Deltamarga Adyatama - PT Adrian Marga Karya KSO (JTI Cirebon Curah) tidak ada di Laporan Analisa Posisi Piutang per 24-11-2026",
 }
+
+# Saldo kwitansi lama yang dipaksa mengikuti laporan sistem (pembayaran lamanya tidak cocok dengan data impor). {no_kwt: saldo awal}.
+SALDO_MANUAL = {"KKAC1209015": 213197468.0}   # Tunas Sentosa: di database terbayar Rp138.133.732, di laporan sistem saldonya Rp213.197.468
 
 
 # Piutang lama (sebelum TAHUN_AWAL) yang masih terbuka menurut laporan sistem. Pembayaran lama tidak ada di database, jadi kwitansi
@@ -568,6 +572,8 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
         periode = [x for x in pay if x[0] >= awal_bulan] if d_kwt < awal_bulan else pay
         if d_kwt < awal_bulan:
             awal, dibuka = nilai - sum(x[3] for x in sebelum) - komp.get(no, 0.0), 0.0
+            if no in SALDO_MANUAL:
+                awal = SALDO_MANUAL[no]
         else:
             awal, dibuka = 0.0, nilai
         if awal <= 0.5 and dibuka <= 0.5:   # kwitansi yang sudah lunas sebelum bulan ini (atau saldonya minus) tidak ditampilkan
