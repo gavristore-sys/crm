@@ -1565,11 +1565,9 @@ def rekap_penjualan_data(unit, produk, admin, kunci_boleh):
 @st.cache_data(ttl=900, show_spinner=False, max_entries=8)
 def penjualan_harian(unit, produk, admin, kunci_boleh):
     """Penjualan tunai/kredit dan volume per tanggal DO, hasilnya kecil. Membaca data tanpa menyimpannya di cache (aman untuk memori),
-    dipakai ringkasan dan grafik harga Beranda lintas unit. [{bulan, tgl, kategori, nilai, kg}]"""
+    dipakai ringkasan dan grafik harga Beranda lintas unit. Semua kategori disertakan (volume = semua surat jalan). [{bulan, tgl, kategori, nilai, kg}]"""
     agr = {}
     for r_ in _rekap_dasar(unit, produk, admin, kunci_boleh, _baca_sj, _baca_pen):
-        if r_["kategori"] not in (pjl.TUNAI, pjl.KREDIT):
-            continue
         tg_ = str(r_.get("tgl") or str(r_["bulan"]) + "-01")[:10]
         k_ = (tg_, str(r_["bulan"]), r_["kategori"])
         a_ = agr.setdefault(k_, [0.0, 0.0])
