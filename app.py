@@ -721,6 +721,9 @@ def editor_rencana_sheet(file_id, judul_tab, vol_mode, thn_r, bln_r):
 
     awal = pd.DataFrame([{"Customer": n_, **{label[j_]: _sel(b_, j_) for j_ in kol}} for b_, n_ in baris_cus],
                         index=[b_ for b_, _ in baris_cus])
+    awal = awal[awal[[label[j_] for j_ in kol]].sum(axis=1) > 0]   # customer tanpa angka rencana M1-M4 tidak ditampilkan
+    if awal.empty:
+        return
     with st.expander(f"Input rencana {'Volume' if vol_mode else 'Cash in'} (tersinkron ke Google Sheet)"):
         st.caption(f"Ubah angka rencana per minggu ({satuan}); tombol Simpan menulis nilainya ke sel yang sama di spreadsheet '{judul_tab}'. "
                    "Hanya sel yang Anda ubah yang ditulis. Customer baru atau baris total tetap diatur langsung di spreadsheet.")
@@ -930,6 +933,7 @@ def tampil_rencana_unit(unit_r, produk_r, dt):
                         columns=["Customer", "Marketing", "M1", "M2", "M3", "M4"])
     for i_ in rcu.MINGGU:
         awal[f"M{i_}"] = awal[f"M{i_}"].astype(float)
+    awal = awal[awal[[f"M{i_}" for i_ in rcu.MINGGU]].sum(axis=1) > 0].reset_index(drop=True)   # tanpa angka M1-M4 tidak ditampilkan
     with st.expander(f"Input rencana {jenis_rv} - {unit_r} / {produk_r} ({len(tersimpan)} customer)", expanded=not tersimpan and bisa_input):
         st.caption(f"Isi rencana per customer per minggu dalam {satuan} (M1 = tgl 1-7, M2 = 8-14, M3 = 15-21, M4 = 22-akhir bulan). "
                    "Pilih customer dari daftar; Marketing terisi otomatis dari data customer bila dikosongkan dan bisa diganti. "
