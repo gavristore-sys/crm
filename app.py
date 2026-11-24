@@ -869,13 +869,29 @@ def _log_unggah_terbaru(n=40):
         return ["galat"], [(str(e_),)]
 
 
-def info_sinkron():
-    """Teks 'terakhir masuk' dari komputer pengunggah DBF + peringatan bila lama tidak ada kabar (jam kerja > 4 jam)."""
+def peringatan_unggah_lama(ambang_jam=24):
+    """Beranda: tampilkan hanya komputer pengunggah DBF yang belum berhasil mengunggah lebih dari `ambang_jam` jam (atau belum pernah). Normal = tidak tampil apa-apa."""
+    from datetime import datetime, timedelta, timezone
+    wib_ = timezone(timedelta(hours=7))
+    sekarang_ = datetime.now(wib_)
+    for kom_, lok_, ok_, jalan_ in _sinkron_terakhir():
+        if ok_ is None:
+            st.error(f"Unggahan DBF dari {kom_} ({lok_}) belum pernah berhasil.")
+            continue
+        ok_ = ok_.astimezone(wib_)
+        umur_ = sekarang_ - ok_
+        if umur_ > timedelta(hours=ambang_jam):
+            st.error(f"Unggahan DBF dari {kom_} ({lok_}) terakhir berhasil {ok_:%d-%m-%Y %H:%M} WIB, sudah {int(umur_.total_seconds() // 3600)} jam. Cek komputer pengunggah.")
+
+
+def info_sinkron(ringkas=False):
+    """Teks 'terakhir masuk' dari komputer pengunggah DBF + peringatan bila lama tidak ada kabar (jam kerja > 4 jam).
+    ringkas=True (Beranda): hanya log admin; peringatan > 24 jam ditampilkan terpisah oleh peringatan_unggah_lama."""
     from datetime import datetime, timedelta, timezone
     wib_ = timezone(timedelta(hours=7))
     sekarang_ = datetime.now(wib_)
     biasa_ = []
-    for kom_, lok_, ok_, jalan_ in _sinkron_terakhir():
+    for kom_, lok_, ok_, jalan_ in ([] if ringkas else _sinkron_terakhir()):
         if ok_ is None:
             st.warning(f"Unggahan DBF dari {kom_} ({lok_}) belum pernah berhasil.")
             continue
@@ -942,14 +958,14 @@ def blok_tugas_beranda(ada_aktivitas, bisa_ubah):
                 st.rerun(scope="fragment")
 
 
-def tombol_muat_ulang(kunci):
+def tombol_muat_ulang(kunci, ringkas=False):
     """Segarkan tampilan: kosongkan cache bacaan database. Data DBF masuk sendiri dari komputer kantor (tiap jam)."""
     if st.button("\U0001f504 Segarkan tampilan", key=kunci,
                  help="Memuat ulang semua tampilan dari database. Data DBF dikirim otomatis tiap jam dari komputer kantor, jadi tidak perlu diambil manual."):
         st.cache_data.clear()
         st.session_state["pesan"] = "Tampilan disegarkan."
         st.rerun()
-    info_sinkron()
+    info_sinkron(ringkas)
 
 
 @st.cache_resource
@@ -5955,6 +5971,10 @@ if tab_beranda is not None:
             _n = ("surat jalan", "kwitansi", "pembayaran")
             st.caption("Data terakhir: " + ", ".join(f"{n_} s.d. {t_:%d-%m-%Y}" for n_, t_ in zip(_n, tgl_data_hdr) if t_)
                        + ". Data diimpor dari DBF; bila tanggalnya sudah lama, cek unggahan otomatis di komputer kantor.")
+        try:
+            peringatan_unggah_lama(24)   # hanya muncul bila ada komputer pengunggah > 24 jam tanpa unggahan berhasil
+        except Exception:   # noqa: BLE001
+            pass
         if "Pelanggan dan Grup" in menu_ok:   # ringkasan per unit dan produk (angka sama dengan kartu di atas bila unit/produk dipilih)
             with st.expander("🏭 Ringkasan per unit & produk", expanded=True):
                 try:
@@ -6039,7 +6059,7 @@ if tab_beranda is not None:
 
         st.subheader(f"Selamat datang, {pengguna['nama'] or pengguna['username']}")
         st.caption(f"{hari_ini():%d-%m-%Y} · pilih menu di samping kiri.")
-        tombol_muat_ulang("bt_muat_ulang")
+        tombol_muat_ulang("bt_muat_ulang", ringkas=True)
         hari_b = pd.Timestamp(hari_ini())
         n_cus_b = int(df["nama_customer"].map(kunci_nama).nunique())
         blok_tugas_beranda("Aktivitas" in menu_ok, bisa_edit)
