@@ -1069,6 +1069,16 @@ def muat_pengguna_ringkas():
             for u in baca(ws) if str(u["aktif"]).strip().lower() == "ya"]
 
 
+
+def pilih_pencatat(wadah, kunci):
+    """Pilihan 'Dicatat oleh' untuk form interaksi: bawaan pengguna yang login, bisa diganti ke pengguna aktif lain. Mengembalikan username."""
+    sendiri = pengguna["username"]
+    nama_u = {u["username"]: u["nama"] for u in muat_pengguna_ringkas()}
+    nama_u.setdefault(sendiri, pengguna.get("nama", ""))
+    daftar = sorted(nama_u, key=lambda u: (u != sendiri, u.lower()))
+    return wadah.selectbox("Dicatat oleh", daftar, index=0, key=kunci,
+                           format_func=lambda u: f"{u} ({nama_u[u]})" if nama_u.get(u) and nama_u[u] != u else u)
+
 def panel_hak_akses():
     """Atur menu yang tampil dan hak atas data (lihat, input, edit, hapus) untuk tiap pengguna. Khusus admin;
     admin sendiri selalu punya semua menu dan semua hak."""
@@ -2805,6 +2815,7 @@ def bagian_interaksi(r, kunci_r, inter, riwayat):
                 site = a3.selectbox("Jobsite", ids_site, index=ids_site.index(r["id"]),
                                     format_func=lambda i: nama_site[i])
                 lokasi_i = st.text_input("Lokasi interaksi")
+                pencatat_i = pilih_pencatat(st, f"pencatat_i_{n_i}")
                 ringkasan = st.text_area("Ringkasan")
                 hasil = st.text_input("Hasil / tindak lanjut (opsional)")
                 ingat_i = st.date_input("Ingatkan pada (bila ada tindak lanjut)", value=hari_ini() + timedelta(days=3), help="Jika Hasil / tindak lanjut diisi, aplikasi membuat tugas dan pengingat WhatsApp dikirim pada tanggal ini.")
@@ -2826,7 +2837,7 @@ def bagian_interaksi(r, kunci_r, inter, riwayat):
                                 "nama_pic": kanonik(pic_n, opsi_pic), "jabatan_pic": kanonik(pic_j, opsi_jab),
                                 "lokasi": " ".join(lokasi_i.split()),
                                 "lampiran": gabung_lampiran({}, tersimpan_l),
-                                "dicatat_oleh": pengguna["username"]})
+                                "dicatat_oleh": pencatat_i})
                         except Exception:
                             if tersimpan_l:
                                 batalkan_unggahan(sesi_drive(), tersimpan_l)
@@ -2844,7 +2855,7 @@ def bagian_interaksi(r, kunci_r, inter, riwayat):
                                     raise RuntimeError("tugas belum terhubung ke Google Sheets")
                                 tambah_tugas(ws_tl, {"id_pelanggan": site, "nama_customer": r["nama_customer"],
                                                      "judul": "Tindak lanjut: " + hasil.strip(), "jatuh_tempo": ingat_i.isoformat(),
-                                                     "ditugaskan_ke": pengguna["username"], "dibuat_oleh": pengguna["username"]})
+                                                     "ditugaskan_ke": pencatat_i, "dibuat_oleh": pengguna["username"]})
                                 muat_tugas.clear()
                                 pesan = f"Interaksi tersimpan. Pengingat WhatsApp tindak lanjut dijadwalkan {ingat_i.strftime('%d-%m-%Y')}."
                             except Exception as e:
@@ -6340,6 +6351,7 @@ if tab_cepat is not None:
                     jenis_c = f1.selectbox("Jenis", JENIS, index=JENIS.index("Kunjungan"))
                     tgl_c = f2.date_input("Tanggal", value=hari_ini())
                     lokasi_c = st.text_input("Lokasi")
+                    pencatat_c = pilih_pencatat(st, f"pencatat_c_{n_c}")
                     ringkasan_c = st.text_area("Ringkasan", height=100)
                     hasil_c = st.text_input("Hasil / tindak lanjut (opsional)")
                     lamp_c = st.file_uploader(f"Lampiran bukti (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN} file", type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"lamp_c_{n_c}")
@@ -6359,7 +6371,7 @@ if tab_cepat is not None:
                                     "jabatan_pic": kanonik(jab_c, opsi_jab_c), "lokasi": " ".join(lokasi_c.split()),
                                     "ringkasan": ringkasan_c.strip(), "hasil": hasil_c.strip(),
                                     "lampiran": gabung_lampiran({}, tersimpan_l),
-                                    "dicatat_oleh": pengguna["username"]})
+                                    "dicatat_oleh": pencatat_c})
                             except Exception:
                                 if tersimpan_l:
                                     batalkan_unggahan(sesi_drive(), tersimpan_l)
