@@ -5983,7 +5983,7 @@ if tab_beranda is not None:
                 for _u_b, _p_b in (x_ for x_ in RINGKAS_BERANDA if x_[0] != "JTE"):   # grafik harga tanpa unit emulsi
                     for r_ in rekap_penjualan_data(_u_b, _p_b, _adm_b, _kb_b):
                         if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT):
-                            _baris_b.append({"seri": f"{NAMA_UNIT.get(_u_b, _u_b)} · {NAMA_PRODUK.get(_p_b, _p_b)}", "bulan": r_["bulan"],
+                            _baris_b.append({"seri": {("JTC", "CURAH"): "Cilacap", ("JTI", "CURAH"): "JTI-Crbn Curah", ("JTI", "JAP"): "JAP", ("GBU", "CURAH"): "GBU-C"}.get((_u_b, _p_b), f"{_u_b} {_p_b}"), "bulan": r_["bulan"],
                                              "tgl": str(r_.get("tgl") or r_["bulan"] + "-01")[:10], "kategori": r_["kategori"], "nilai": r_["nilai"], "kg": r_["kg"]})
                 _pj_b = pd.DataFrame(_baris_b, columns=["seri", "bulan", "tgl", "kategori", "nilai", "kg"])
                 if len(_pj_b):
@@ -6015,7 +6015,7 @@ if tab_beranda is not None:
                             _grf_b = (_grf_b.encode(x=alt.X("tgl:T", title=None, axis=alt.Axis(format="%Y" if _thn_b else "%b %Y", labelAngle=0 if _thn_b else -45, tickCount="year" if _thn_b else "month")),
                                                    y=alt.Y("harga_ton:Q", title="Rp per ton (termasuk PPN)", scale=alt.Scale(zero=False)),
                                                    color=alt.Color("seri:N", title=None, legend=alt.Legend(orient="bottom")),
-                                                   tooltip=[alt.Tooltip("seri:N", title="Unit · produk"), alt.Tooltip("tgl:T", title=_sb_lbl, format="%Y" if _thn_b else "%B %Y"), alt.Tooltip("harga_ton:Q", title="Harga rata-rata incl. PPN (Rp/ton)", format=",.0f"),
+                                                   tooltip=[alt.Tooltip("seri:N", title="Seri"), alt.Tooltip("tgl:T", title=_sb_lbl, format="%Y" if _thn_b else "%B %Y"), alt.Tooltip("harga_ton:Q", title="Harga rata-rata incl. PPN (Rp/ton)", format=",.0f"),
                                                             alt.Tooltip("ton:Q", title="Volume (ton)", format=",.0f")])
                                       .properties(height=300))
                             st.altair_chart(_grf_b, width="stretch")
@@ -6023,12 +6023,12 @@ if tab_beranda is not None:
                             for _s_b, _x_b in _g_b.groupby("seri"):
                                 _x_b = _x_b.sort_values("tgl")
                                 _t_b = _x_b.iloc[-1]
-                                _ring_b.append({"Unit · produk": _s_b, f"{_sb_lbl} terakhir": f"{_t_b['tgl']:%Y}" if _thn_b else f"{_t_b['tgl']:%m-%Y}",
+                                _ring_b.append({"Seri": _s_b, f"{_sb_lbl} terakhir": f"{_t_b['tgl']:%Y}" if _thn_b else f"{_t_b['tgl']:%m-%Y}",
                                                 "Rp/ton": float(_t_b["harga_ton"]), "Volume (ton)": float(_t_b["ton"]),
-                                                f"Perubahan vs {_sb_lbl.lower()} sebelumnya (%)": (float((_t_b["harga_ton"] / _x_b.iloc[-2]["harga_ton"] - 1) * 100) if len(_x_b) > 1 else None)})
+                                                "Δ vs sebelumnya (%)": (float((_t_b["harga_ton"] / _x_b.iloc[-2]["harga_ton"] - 1) * 100) if len(_x_b) > 1 else None)})
                             st.dataframe(pd.DataFrame(_ring_b), hide_index=True, width="stretch",
                                          column_config={"Rp/ton": st.column_config.NumberColumn(format="localized"), "Volume (ton)": st.column_config.NumberColumn(format="localized"),
-                                                        f"Perubahan vs {_sb_lbl.lower()} sebelumnya (%)": st.column_config.NumberColumn(format="%.1f")})
+                                                        "Δ vs sebelumnya (%)": st.column_config.NumberColumn(format="%.1f")})
                             _tambah_b = " Tahun berjalan baru sampai data terakhir." if _thn_b else ""
                             st.caption("Harga termasuk PPN. Rata-rata tertimbang: total nilai kwitansi dibagi total kg surat jalan yang sudah berkwitansi pada " + ("tahun" if _thn_b else "bulan")
                                        + " itu (tanggal DO), per unit dan produk. Drum/Bag dihitung per kg." + _tambah_b)
