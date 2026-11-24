@@ -566,8 +566,8 @@ def sambung_sj():
     return _sambung_sj(unit_aktif(), produk_aktif())
 
 
-@st.cache_data(ttl=300, max_entries=8)
-def _muat_sj(unit, produk=PRODUK_BAWAAN):
+def _baca_sj(unit, produk=PRODUK_BAWAAN):
+    """Surat jalan unit+produk dibaca langsung (tanpa cache) -- dipakai ringkasan lintas unit agar memori tidak menumpuk."""
     ws = _sambung_sj(unit, produk)
     d = pd.DataFrame(baca_sj(ws)) if ws is not None else pd.DataFrame()
     d = d.reindex(columns=KOLOM_SJ).fillna("").astype(str)
@@ -576,6 +576,11 @@ def _muat_sj(unit, produk=PRODUK_BAWAAN):
     # nomor SJ ganda dihitung sekali: yang ditautkan ke PO didahulukan, lalu yang paling atas
     d = d.assign(_tt=(d["id_po_dok"].str.strip() == "")).sort_values("_tt", kind="stable")
     return d.drop_duplicates("no_do", keep="first").drop(columns="_tt").sort_index()
+
+
+@st.cache_data(ttl=300, max_entries=8)
+def _muat_sj(unit, produk=PRODUK_BAWAAN):
+    return _baca_sj(unit, produk)
 
 
 def muat_sj():
@@ -727,12 +732,16 @@ def intip_nomor(file_id, tahun):
     return nsr.intip(sesi_drive(), file_id, tahun)
 
 
-@st.cache_data(ttl=300, max_entries=24)
-def _muat_pen(jenis, unit, produk=PRODUK_BAWAAN):
+def _baca_pen(jenis, unit, produk=PRODUK_BAWAAN):
     ws = _sambung_pen(jenis, unit, produk)
     d = pd.DataFrame(baca_pen(ws)) if ws is not None else pd.DataFrame()
     d = d.reindex(columns=TABEL_PEN[jenis]["kolom"]).fillna("").astype(str)
     return ke_kg(d, ("qty_keu",), kg_per_satuan(produk)) if jenis == "Permohonan" else d   # jumlah bag/drum -> kg
+
+
+@st.cache_data(ttl=300, max_entries=24)
+def _muat_pen(jenis, unit, produk=PRODUK_BAWAAN):
+    return _baca_pen(jenis, unit, produk)
 
 
 def muat_pen(jenis):
@@ -1536,17 +1545,37 @@ cust = ringkas_customer(df)
 grup = ringkas_grup(cust)
 PLAFON = {"plafon": st.column_config.NumberColumn("Plafon", format="localized")}
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=8)
-def rekap_penjualan_data(unit, produk, admin, kunci_boleh):
-    """Baris dasar volume dan penjualan (tunai/kredit) per surat jalan dan kwitansi; [] bila data belum ada."""
+def _rekap_dasar(unit, produk, admin, kunci_boleh, sj_f, pen_f):
+    """Baris dasar volume dan penjualan (tunai/kredit) per surat jalan dan kwitansi; [] bila data belum ada. sj_f/pen_f = pembaca data."""
     if _sambung_sj(unit, produk) is None:
         return []
-    sj_b = _muat_sj(unit, produk)
+    sj_b = sj_f(unit, produk)
     if not admin:
         sj_b = sj_b[sj_b["n_cus"].map(kunci_nama).isin(set(kunci_boleh))]
     sj_bl = sj_b.to_dict("records")
-    kwt_b, byr_b, ttk_b = (_muat_pen(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
-    return pjl.rekap(bangun_siklus(sj_bl, _muat_pen("Permohonan", unit, produk).to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
+    kwt_b, byr_b, ttk_b = (pen_f(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+    return pjl.rekap(bangun_siklus(sj_bl, pen_f("Permohonan", unit, produk).to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
+
+
+@st.cache_data(ttl=300, show_spinner=False, max_entries=8)
+def rekap_penjualan_data(unit, produk, admin, kunci_boleh):
+    return _rekap_dasar(unit, produk, admin, kunci_boleh, _muat_sj, _muat_pen)
+
+
+@st.cache_data(ttl=900, show_spinner=False, max_entries=8)
+def penjualan_harian(unit, produk, admin, kunci_boleh):
+    """Penjualan tunai/kredit dan volume per tanggal DO, hasilnya kecil. Membaca data tanpa menyimpannya di cache (aman untuk memori),
+    dipakai ringkasan dan grafik harga Beranda lintas unit. [{bulan, tgl, kategori, nilai, kg}]"""
+    agr = {}
+    for r_ in _rekap_dasar(unit, produk, admin, kunci_boleh, _baca_sj, _baca_pen):
+        if r_["kategori"] not in (pjl.TUNAI, pjl.KREDIT):
+            continue
+        tg_ = str(r_.get("tgl") or str(r_["bulan"]) + "-01")[:10]
+        k_ = (tg_, str(r_["bulan"]), r_["kategori"])
+        a_ = agr.setdefault(k_, [0.0, 0.0])
+        a_[0] += r_["nilai"]
+        a_[1] += r_["kg"]
+    return [{"tgl": k_[0], "bulan": k_[1], "kategori": k_[2], "nilai": v_[0], "kg": v_[1]} for k_, v_ in sorted(agr.items())]
 
 
 @st.cache_data(ttl=300, show_spinner=False, max_entries=8)
@@ -1574,18 +1603,18 @@ def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
 RINGKAS_BERANDA = (("JTC", "CURAH"), ("JTI", "CURAH"), ("JTI", "JAP"), ("JTE", "DRUM_EMUL"), ("JTE", "CURAH_EMUL"), ("GBU", "CURAH"))
 
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=24)
+@st.cache_data(ttl=900, show_spinner=False, max_entries=24)
 def piutang_periode_data(unit, produk, admin, kunci_boleh, dari, sampai):
     """Piutang sebuah unit+produk untuk periode dari..sampai (date): saldo awal (posisi akhir hari sebelum `dari`), pembayaran di periode,
     saldo akhir (posisi per `sampai`) dan umurnya (menurut tanggal kwitansi): 0-90, 91-180, 181-365, > 365 hari (rinci per tahun kwitansi).
     Memakai bangun_piutang yang sama dengan menu Piutang; None bila data kwitansi belum ada."""
     if _sambung_sj(unit, produk) is None:
         return None
-    kwt_p, byr_p, ttk_p = (_muat_pen(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+    kwt_p, byr_p, ttk_p = (_baca_pen(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
     if not kwt_p:
         return None
     kwt_p = tambah_piutang_lama(kwt_p, unit, produk)
-    sj_p = _muat_sj(unit, produk)
+    sj_p = _baca_sj(unit, produk)[["k_cus", "n_cus"]]
     nama_p = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_p.to_dict("records") if r_["k_cus"]},
               **dict(zip(df["id"].astype(str), df["nama_customer"]))}
     jt_p = pd.to_numeric(df["jt_tempo"], errors="coerce")
@@ -1649,8 +1678,8 @@ def ringkasan_unit_produk(admin, kunci_boleh, tgl, dari=None, sampai=None):
             pi_ = piutang_periode_data(u_, p_, admin, kunci_boleh, dari, sampai)
             if pi_:
                 d_.update(pi_)
-            for r_ in rekap_penjualan_data(u_, p_, admin, kunci_boleh):
-                tg_ = str(r_.get("tgl") or str(r_["bulan"]) + "-01")[:10]
+            for r_ in penjualan_harian(u_, p_, admin, kunci_boleh):
+                tg_ = r_["tgl"]
                 if tg_ < dari_s or tg_ > sampai_s:
                     continue
                 d_["kg"] += r_["kg"]
@@ -6066,7 +6095,7 @@ if tab_beranda is not None:
                 _adm_b, _kb_b = pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama))))
                 _baris_b = []
                 for _u_b, _p_b in (x_ for x_ in RINGKAS_BERANDA if x_[0] != "JTE"):   # grafik harga tanpa unit emulsi
-                    for r_ in rekap_penjualan_data(_u_b, _p_b, _adm_b, _kb_b):
+                    for r_ in penjualan_harian(_u_b, _p_b, _adm_b, _kb_b):
                         if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT):
                             _baris_b.append({"seri": {("JTC", "CURAH"): "Cilacap", ("JTI", "CURAH"): "JTI-Crbn Curah", ("JTI", "JAP"): "JAP", ("GBU", "CURAH"): "GBU-C"}.get((_u_b, _p_b), f"{_u_b} {_p_b}"), "bulan": r_["bulan"],
                                              "tgl": str(r_.get("tgl") or r_["bulan"] + "-01")[:10], "kategori": r_["kategori"], "nilai": r_["nilai"], "kg": r_["kg"]})
