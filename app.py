@@ -877,19 +877,7 @@ def data_rencana(unit, produk):
     master = muat()
     if "unit" not in master.columns:
         master = master.assign(unit=UNIT_BAWAAN)
-    peta_mk_pm = {}
     peta_mk = {kunci_nama(n_): str(m_ or "").strip() for n_, m_ in zip(master["nama_customer"], master.get("marketing", ""))}
-    try:   # marketing per customer menurut permohonan terbaru (n_mkt; customer = nm_cab / nmcab) lebih diutamakan daripada data customer
-        pm = _muat_pen("Permohonan", unit, produk)
-        nm_c = pm["nm_cab"].where(pm["nm_cab"].str.strip() != "", pm["nmcab"]) if {"nm_cab", "nmcab"} <= set(pm.columns) else None
-        if nm_c is not None:
-            pm = pm.assign(_c=nm_c.map(kunci_nama), _m=pm["n_mkt"].map(lambda v_: mm.baku(v_, _peta_marketing()))).sort_values("tgl_mohon", ascending=False)
-            for c_, m_ in zip(pm["_c"], pm["_m"]):
-                if c_ and m_ and c_ not in peta_mk_pm:
-                    peta_mk_pm[c_] = m_
-            peta_mk.update(peta_mk_pm)
-    except Exception:
-        pass
     nama = {str(n_).strip() for n_ in list(sj["n_cus"]) + list(lim["n_cus"]) if str(n_).strip()}
     nama |= {str(n_).strip() for n_ in master.loc[master["unit"] == unit, "nama_customer"] if str(n_).strip()}
     kc = {**{str(k_): n_ for k_, n_ in zip(lim["k_cus"], lim["n_cus"]) if str(k_).strip()},

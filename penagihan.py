@@ -16,7 +16,7 @@ TAHUN_PIUTANG = TAHUN_AWAL   # kwitansi sebelum tahun ini tidak dihitung: DB tid
 
 # nama tab -> kolom DBF yang disimpan (huruf kecil), ciri kolom untuk mengenali berkas, kolom tanggal untuk penyaring tahun
 TABEL = {
-    "Permohonan": {"kolom": ["nourut", "tgl_mohon", "no_spb", "ref_no", "qty_keu", "n_mkt", "no_kwt", "nm_cab", "nmcab"],
+    "Permohonan": {"kolom": ["nourut", "tgl_mohon", "no_spb", "ref_no", "qty_keu", "n_mkt", "no_kwt"],
                    "kunci": ["no_spb", "nourut"], "angka": ["qty_keu"], "ciri": {"NOURUT", "NO_SPB", "REF_NO"}, "tgl": "tgl_mohon", "nama": "Permohonan kwitansi (DBT002_mhn)"},
     "Kwitansi": {"kolom": ["no_kwt", "tgl_kwt", "k_cus", "nil_kwt", "id_batal", "type_kwt", "nokwt_um"],
                  "kunci": ["no_kwt"], "angka": ["nil_kwt"], "ciri": {"NOKWT_UM", "TYPE_KWT", "NIL_KWT"}, "tgl": "tgl_kwt", "nama": "Kwitansi (DBT003)"},

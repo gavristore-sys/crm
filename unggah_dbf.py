@@ -23,7 +23,7 @@ sys.path.insert(0, FOLDER_SKRIP)
 
 NAMA_DEFAULT = ["dbt002.dbf", "dbt002_mhn.dbf", "dbt003.dbf", "dbt004.dbf", "dbt005.dbf", "dbm001.dbf"]
 BERKAS_STATE = os.path.join(FOLDER_SKRIP, "unggah_state.json")
-VERSI_SKEMA = "5"   # 5 = Permohonan menyimpan nm_cab/nmcab (nama customer); 4 = LimitCus menyimpan u_muka; 3 = kcus_jti (penulisan menurut nama kolom)
+VERSI_SKEMA = "4"   # 4 = LimitCus menyimpan u_muka; 3 = kcus_jti (penulisan menurut nama kolom)
 BULAN_TERAKHIR = 3   # isi tabel yang diunggah dibatasi ke bulan ini + 2 bulan sebelumnya; ubah lewat "bulan_terakhir" di unggah_config.json (0 = semua)
 BERKAS_KUNCI = os.path.join(FOLDER_SKRIP, "unggah_lock.txt")
 
