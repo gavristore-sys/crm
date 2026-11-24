@@ -5975,12 +5975,17 @@ if tab_beranda is not None:
                                "volume dari surat jalan tidak batal, Drum/Bag dalam kg). Total volume mencampur produk berbeda.")
                 except Exception as e_:
                     st.warning(f"Ringkasan per unit gagal dihitung: {type(e_).__name__}: {e_}")
-        if dasar_hdr and "Pelanggan dan Grup" in menu_ok:   # grafik harga jual rata-rata per bulan / per tahun
+        if "Pelanggan dan Grup" in menu_ok:   # grafik harga jual rata-rata per bulan / per tahun, satu garis per unit+produk
             try:
                 import altair as alt
-                _pj_b = pd.DataFrame([{"bulan": r_["bulan"], "tgl": str(r_.get("tgl") or r_["bulan"] + "-01")[:10], "kategori": r_["kategori"],
-                                       "nilai": r_["nilai"], "kg": r_["kg"]} for r_ in dasar_hdr
-                                      if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT)])
+                _adm_b, _kb_b = pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama))))
+                _baris_b = []
+                for _u_b, _p_b in RINGKAS_BERANDA:
+                    for r_ in rekap_penjualan_data(_u_b, _p_b, _adm_b, _kb_b):
+                        if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT):
+                            _baris_b.append({"seri": f"{NAMA_UNIT.get(_u_b, _u_b)} · {NAMA_PRODUK.get(_p_b, _p_b)}", "bulan": r_["bulan"],
+                                             "tgl": str(r_.get("tgl") or r_["bulan"] + "-01")[:10], "kategori": r_["kategori"], "nilai": r_["nilai"], "kg": r_["kg"]})
+                _pj_b = pd.DataFrame(_baris_b, columns=["seri", "bulan", "tgl", "kategori", "nilai", "kg"])
                 if len(_pj_b):
                     with st.expander("📈 Rata-rata harga jual", expanded=True):
                         _c1_b, _c2_b = st.columns(2)
@@ -5999,29 +6004,34 @@ if tab_beranda is not None:
                         if _kat_b != "Semua":
                             _pj_b = _pj_b[_pj_b["kategori"] == (pjl.TUNAI if _kat_b == "Tunai" else pjl.KREDIT)]
                         _pj_b["periode"] = _pj_b["bulan"].str[:4] if _thn_b else _pj_b["bulan"]
-                        _g_b = _pj_b.groupby("periode", as_index=False).agg(nilai=("nilai", "sum"), kg=("kg", "sum"))
-                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values("periode").copy()
+                        _g_b = _pj_b.groupby(["seri", "periode"], as_index=False).agg(nilai=("nilai", "sum"), kg=("kg", "sum"))
+                        _g_b = _g_b[(_g_b["kg"] > 0) & (_g_b["nilai"] > 0)].sort_values(["seri", "periode"]).copy()
                         if len(_g_b):
                             _g_b["harga_ton"] = _g_b["nilai"] / _g_b["kg"] * 1000
                             _g_b["ton"] = _g_b["kg"] / 1000
                             _g_b["tgl"] = pd.to_datetime(_g_b["periode"] + ("-01-01" if _thn_b else "-01"))
                             _sb_lbl = "Tahun" if _thn_b else "Bulan"
-                            _dasar_b = alt.Chart(_g_b)
-                            _grf_b = (_dasar_b.mark_bar(color="#c0392b", size=36) if _thn_b else _dasar_b.mark_line(point=True, color="#c0392b"))
+                            _grf_b = alt.Chart(_g_b).mark_line(point=True)
                             _grf_b = (_grf_b.encode(x=alt.X("tgl:T", title=None, axis=alt.Axis(format="%Y" if _thn_b else "%b %Y", labelAngle=0 if _thn_b else -45, tickCount="year" if _thn_b else "month")),
-                                                   y=alt.Y("harga_ton:Q", title="Rp per ton (termasuk PPN)", scale=alt.Scale(zero=_thn_b)),
-                                                   tooltip=[alt.Tooltip("tgl:T", title=_sb_lbl, format="%Y" if _thn_b else "%B %Y"), alt.Tooltip("harga_ton:Q", title="Harga rata-rata incl. PPN (Rp/ton)", format=",.0f"),
+                                                   y=alt.Y("harga_ton:Q", title="Rp per ton (termasuk PPN)", scale=alt.Scale(zero=False)),
+                                                   color=alt.Color("seri:N", title=None, legend=alt.Legend(orient="bottom")),
+                                                   tooltip=[alt.Tooltip("seri:N", title="Unit · produk"), alt.Tooltip("tgl:T", title=_sb_lbl, format="%Y" if _thn_b else "%B %Y"), alt.Tooltip("harga_ton:Q", title="Harga rata-rata incl. PPN (Rp/ton)", format=",.0f"),
                                                             alt.Tooltip("ton:Q", title="Volume (ton)", format=",.0f")])
-                                      .properties(height=260))
+                                      .properties(height=300))
                             st.altair_chart(_grf_b, width="stretch")
-                            _ak_b = _g_b.iloc[-1]
-                            _lbl_b = f"{_ak_b['tgl']:%Y}" if _thn_b else f"{_ak_b['tgl']:%m-%Y}"
-                            _ket_b = f"{_sb_lbl} terakhir ({_lbl_b}): Rp {_ak_b['harga_ton']:,.0f} per ton (termasuk PPN)".replace(",", ".")
-                            if len(_g_b) > 1:
-                                _sb_b = _g_b.iloc[-2]["harga_ton"]
-                                _ket_b += f", {(_ak_b['harga_ton'] / _sb_b - 1) * 100:+.1f}% dibanding {_sb_lbl.lower()} sebelumnya".replace(".", ",")
+                            _ring_b = []
+                            for _s_b, _x_b in _g_b.groupby("seri"):
+                                _x_b = _x_b.sort_values("tgl")
+                                _t_b = _x_b.iloc[-1]
+                                _ring_b.append({"Unit · produk": _s_b, f"{_sb_lbl} terakhir": f"{_t_b['tgl']:%Y}" if _thn_b else f"{_t_b['tgl']:%m-%Y}",
+                                                "Rp/ton": float(_t_b["harga_ton"]), "Volume (ton)": float(_t_b["ton"]),
+                                                f"Perubahan vs {_sb_lbl.lower()} sebelumnya (%)": (float((_t_b["harga_ton"] / _x_b.iloc[-2]["harga_ton"] - 1) * 100) if len(_x_b) > 1 else None)})
+                            st.dataframe(pd.DataFrame(_ring_b), hide_index=True, width="stretch",
+                                         column_config={"Rp/ton": st.column_config.NumberColumn(format="localized"), "Volume (ton)": st.column_config.NumberColumn(format="localized"),
+                                                        f"Perubahan vs {_sb_lbl.lower()} sebelumnya (%)": st.column_config.NumberColumn(format="%.1f")})
                             _tambah_b = " Tahun berjalan baru sampai data terakhir." if _thn_b else ""
-                            st.caption(_ket_b + ". Rata-rata tertimbang: total nilai kwitansi dibagi total kg surat jalan yang sudah berkwitansi pada " + ("tahun" if _thn_b else "bulan") + " itu (tanggal DO)." + _tambah_b)
+                            st.caption("Harga termasuk PPN. Rata-rata tertimbang: total nilai kwitansi dibagi total kg surat jalan yang sudah berkwitansi pada " + ("tahun" if _thn_b else "bulan")
+                                       + " itu (tanggal DO), per unit dan produk. Drum/Bag dihitung per kg." + _tambah_b)
                         else:
                             st.caption("Belum ada penjualan berkwitansi pada periode ini.")
             except Exception as e_:   # noqa: BLE001  grafik tidak boleh merusak Beranda
