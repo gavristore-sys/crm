@@ -1628,9 +1628,11 @@ def tabel_ringkasan_html(baris, total):
     return gaya + "".join(h)
 
 
-def ringkasan_unit_produk(admin, kunci_boleh, tgl):
-    """[{unit, produk, piutang, p90, nilai, tunai, kredit, kg}] per unit+produk; tahun = tahun tanggal laporan."""
-    thn = str(tgl.year)
+def ringkasan_unit_produk(admin, kunci_boleh, tgl, dari=None, sampai=None):
+    """[{unit, produk, piutang, p90, nilai, tunai, kredit, kg}] per unit+produk. Piutang = posisi per `tgl`;
+    penjualan/volume = baris yang tanggal DO-nya di antara dari..sampai (bawaan: 1 Januari s.d. tgl tahun berjalan)."""
+    dari_s = (dari or date(tgl.year, 1, 1)).isoformat()
+    sampai_s = (sampai or tgl).isoformat()
     hasil = []
     for u_, p_ in RINGKAS_BERANDA:
         d_ = {"unit": u_, "produk": p_, "piutang": 0.0, "p90": 0.0, "nilai": 0.0, "tunai": 0.0, "kredit": 0.0, "kg": 0.0, "ada": False}
@@ -1639,7 +1641,8 @@ def ringkasan_unit_produk(admin, kunci_boleh, tgl):
             if pi_:
                 d_["piutang"], d_["p90"], d_["ada"] = pi_[0], pi_[1], True
             for r_ in rekap_penjualan_data(u_, p_, admin, kunci_boleh):
-                if str(r_["bulan"])[:4] != thn:
+                tg_ = str(r_.get("tgl") or str(r_["bulan"]) + "-01")[:10]
+                if tg_ < dari_s or tg_ > sampai_s:
                     continue
                 d_["ada"] = True
                 d_["kg"] += r_["kg"]
@@ -5978,11 +5981,16 @@ if tab_beranda is not None:
         if "Pelanggan dan Grup" in menu_ok:   # ringkasan per unit dan produk (angka sama dengan kartu di atas bila unit/produk dipilih)
             with st.expander("🏭 Ringkasan per unit & produk", expanded=True):
                 try:
-                    rg_ = ringkasan_unit_produk(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini())
+                    _rg1, _rg2 = st.columns(2)
+                    _rg_a = _rg1.date_input("Periode dari", value=date(hari_ini().year, 1, 1), format="DD/MM/YYYY", key="rg_dari")
+                    _rg_z = _rg2.date_input("Sampai", value=hari_ini(), format="DD/MM/YYYY", key="rg_sampai")
+                    if _rg_a > _rg_z:
+                        _rg_a, _rg_z = _rg_z, _rg_a
+                    rg_ = ringkasan_unit_produk(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini(), _rg_a, _rg_z)
                     baris_rg = []
                     for d_ in rg_:
                         baris_rg.append({"Unit": NAMA_UNIT.get(d_["unit"], d_["unit"]), "Produk": NAMA_PRODUK.get(d_["produk"], d_["produk"]),
-                                         "Piutang terbaru": d_["piutang"], "Piutang > 90 hari": d_["p90"], f"Penjualan {hari_ini().year}": d_["nilai"],
+                                         "Piutang terbaru": d_["piutang"], "Piutang > 90 hari": d_["p90"], "Penjualan": d_["nilai"],
                                          "Tunai": d_["tunai"], "Kredit": d_["kredit"], "Volume (ton)": d_["kg"] / 1000})
                     tot_rg = {"Unit": "TOTAL", "Produk": ""}
                     for k_ in list(baris_rg[0])[2:]:
@@ -5991,8 +5999,8 @@ if tab_beranda is not None:
                     gl_rg = [f"{NAMA_UNIT.get(d_['unit'], d_['unit'])} {NAMA_PRODUK.get(d_['produk'], d_['produk'])}: {d_['galat']}" for d_ in rg_ if d_.get("galat")]
                     if gl_rg:
                         st.warning("Sebagian baris gagal dihitung (bukan berarti nol): " + " | ".join(gl_rg))
-                    st.caption("Rupiah. Piutang = sisa kwitansi belum lunas per hari ini; penjualan dan volume = tahun berjalan (nilai kwitansi tunai + kredit; "
-                               "volume dari surat jalan tidak batal, Drum/Bag dalam kg). Total volume mencampur produk berbeda.")
+                    st.caption("Rupiah. Piutang = sisa kwitansi belum lunas per hari ini (tidak ikut filter periode); penjualan, tunai, kredit, dan volume = surat jalan "
+                               "yang tanggal DO-nya dalam periode (nilai kwitansi tunai + kredit; volume dari surat jalan tidak batal, Drum/Bag dalam kg). Total volume mencampur produk berbeda.")
                 except Exception as e_:
                     st.warning(f"Ringkasan per unit gagal dihitung: {type(e_).__name__}: {e_}")
         if "Pelanggan dan Grup" in menu_ok:   # grafik harga jual rata-rata per bulan / per tahun, satu garis per unit+produk
