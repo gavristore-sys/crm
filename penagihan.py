@@ -441,7 +441,8 @@ LUNAS_MANUAL = {
 }
 
 # Saldo kwitansi lama yang dipaksa mengikuti laporan sistem (pembayaran lamanya tidak cocok dengan data impor). {no_kwt: saldo awal}.
-SALDO_MANUAL = {"KKAC1209015": 213197468.0, "KGAC1808127": 32331403.0}   # KGAC1808127 (GBU, Tindodi): database 94.051.403, laporan sistem 32.331.403
+SALDO_MANUAL = {"KKAC1209015": 213197468.0, "KGAC1808127": 32331403.0,
+                "KJAP1712006": 111221000.0, "KJAP1712014": 121662000.0, "KJAP1712020": 137862000.0, "KJAP1712021": 84726000.0}   # KGAC1808127 (GBU, Tindodi): database 94.051.403, laporan sistem 32.331.403
 #   # Tunas Sentosa: di database terbayar Rp138.133.732, di laporan sistem saldonya Rp213.197.468
 
 
@@ -546,7 +547,7 @@ def bangun_piutang(kwt, byr, ttk, nama_kcus, jt_kcus, sd, toleransi_rp=1000.0, t
         if d and d <= sd and (n not in tgl_tt or d > tgl_tt[n]):
             tgl_tt[n] = d
     abaikan = kwitansi_diabaikan(kwt) | set(LUNAS_MANUAL)
-    aktif = [k for k in kwt if not _s(k.get("id_batal")) and _s(k.get("no_kwt")) not in abaikan]
+    aktif = [k for k in kwt if (not _s(k.get("id_batal")) or _s(k.get("no_kwt")) in SALDO_MANUAL) and _s(k.get("no_kwt")) not in abaikan]
     # Kelebihan bayar (saldo awal negatif) pada sebuah kwitansi dikompensasikan ke kwitansi customer yang sama bernomor berurutan
     # (mis. dibayar Rp200 juta untuk dua kwitansi yang nilainya Rp160 juta: lebihnya mengurangi kwitansi di sebelahnya).
     mentah = {}
