@@ -1597,7 +1597,15 @@ def piutang_periode_data(unit, produk, admin, kunci_boleh, dari, sampai):
         return [p_ for p_ in piu_ if not p_["lunas"]]
 
     akhir_l = posisi(sampai)
-    awal_l = posisi(dari - timedelta(days=1))
+    # saldo awal = posisi akhir hari sebelum `dari`: hanya kwitansi dan pembayaran bertanggal < dari, dihitung per `dari` supaya kwitansi
+    # yang bertanggal persis sehari sebelumnya (mis. 31 Okt) ikut (bangun_piutang tidak menghitung kwitansi belum bayar yang bertanggal persis sd)
+    dari_s_ = dari.isoformat()
+    kwt_aw = [k_ for k_ in kwt_p if str(k_.get("tgl_kwt", "")).strip()[:10] < dari_s_]
+    byr_aw = [b_ for b_ in byr_p if (str(b_.get("tgl_bayar") or b_.get("tgl_rk") or "").strip()[:10] or "0000") < dari_s_]
+    piu_aw, _ = bangun_piutang(kwt_aw, byr_aw, ttk_p, nama_p, jt_kc, dari)
+    if not admin:
+        piu_aw = [p_ for p_ in piu_aw if kunci_nama(p_["customer"]) in boleh]
+    awal_l = [p_ for p_ in piu_aw if not p_["lunas"]]
     y0 = sampai.year
     d_ = {"awal": sum(p_["sisa"] for p_ in awal_l), "akhir": sum(p_["sisa"] for p_ in akhir_l), "b1": 0.0, "b2": 0.0, "b3": 0.0,
           "t1": 0.0, "t2": 0.0, "t3": 0.0, "t4": 0.0, "bayar": 0.0}
