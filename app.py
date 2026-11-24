@@ -1660,13 +1660,13 @@ def tabel_ringkasan_html(rg, thn):
     rg: hasil ringkasan_unit_produk; thn: tahun acuan umur > 365 hari (tahun 'sampai')."""
     def n(x, d=0):
         return f"{x:,.{d}f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    jt = lambda x: n(x / 1e6)
+    jt = lambda x: n(x)   # Rupiah penuh
     kolom = ["awal", "tunai", "kredit", "kg", "bayar", "akhir", "b1", "b2", "b3", "t1", "t2", "t3", "t4"]
     tot = {k_: sum(d_[k_] for d_ in rg) for k_ in kolom}
     warna_unit = {"JTC": "#c0392b", "JTI": "#2471a3", "JTE": "#7d3c98", "GBU": "#1e8449"}
     gaya = (
         "<style>.rgt{width:100%;overflow-x:auto;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.15);margin:.25rem 0 .5rem}"
-        ".rgt table{border-collapse:collapse;width:100%;min-width:1100px;font-size:.84rem;font-family:inherit}"
+        ".rgt table{border-collapse:collapse;width:100%;min-width:1500px;font-size:.84rem;font-family:inherit}"
         ".rgt th{background:linear-gradient(135deg,#c0392b,#e4572e);color:#fff;padding:7px 9px;text-align:right;font-weight:600;white-space:nowrap}"
         ".rgt th.c{text-align:center;border-bottom:1px solid rgba(255,255,255,.45)}"
         ".rgt th.l,.rgt td.l{text-align:left}"
@@ -6045,7 +6045,7 @@ if tab_beranda is not None:
                     gl_rg = [f"{NAMA_UNIT.get(d_['unit'], d_['unit'])} {NAMA_PRODUK.get(d_['produk'], d_['produk'])}: {d_['galat']}" for d_ in rg_ if d_.get("galat")]
                     if gl_rg:
                         st.warning("Sebagian baris gagal dihitung (bukan berarti nol): " + " | ".join(gl_rg))
-                    st.caption("Rupiah juta (volume dalam ton). Saldo awal = piutang per akhir hari sebelum tanggal 'dari'; saldo akhir = piutang per tanggal 'sampai' (sama dengan menu Piutang), "
+                    st.caption("Rupiah penuh (volume dalam ton). Saldo awal = piutang per akhir hari sebelum tanggal 'dari'; saldo akhir = piutang per tanggal 'sampai' (sama dengan menu Piutang), "
                                "dibagi menurut umur sejak tanggal kwitansi; pembayaran = yang diterima dalam periode. Penjualan = surat jalan yang tanggal DO-nya dalam periode "
                                "(nilai kwitansi tunai + kredit), jadi tidak harus pas dengan saldo awal + penjualan − pembayaran = saldo akhir. Total volume mencampur produk berbeda.")
                 except Exception as e_:
