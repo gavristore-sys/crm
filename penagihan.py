@@ -12,7 +12,7 @@ from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
 from unit import PRODUK_BAWAAN, UNIT_BAWAAN, nama_tab, produk_dari, unit_dari
 
 TAHUN_AWAL = 2019   # data yang diimpor ke Sheet: tahun ini dan sesudahnya
-TAHUN_PIUTANG = TAHUN_AWAL   # kwitansi lama yang masih terbuka tetap dihitung (seperti laporan sistem); yang sudah lunas tidak tampil
+TAHUN_PIUTANG = 2000   # kwitansi lama yang masih terbuka tetap dihitung (seperti laporan sistem, mis. kwitansi 2012-2018); yang sudah lunas tidak tampil. Terpisah dari TAHUN_AWAL (batas impor).
 
 # nama tab -> kolom DBF yang disimpan (huruf kecil), ciri kolom untuk mengenali berkas, kolom tanggal untuk penyaring tahun
 TABEL = {
