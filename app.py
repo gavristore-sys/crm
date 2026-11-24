@@ -5980,7 +5980,7 @@ if tab_beranda is not None:
                 import altair as alt
                 _adm_b, _kb_b = pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama))))
                 _baris_b = []
-                for _u_b, _p_b in RINGKAS_BERANDA:
+                for _u_b, _p_b in (x_ for x_ in RINGKAS_BERANDA if x_[0] != "JTE"):   # grafik harga tanpa unit emulsi
                     for r_ in rekap_penjualan_data(_u_b, _p_b, _adm_b, _kb_b):
                         if r_["kategori"] in (pjl.TUNAI, pjl.KREDIT):
                             _baris_b.append({"seri": f"{NAMA_UNIT.get(_u_b, _u_b)} · {NAMA_PRODUK.get(_p_b, _p_b)}", "bulan": r_["bulan"],
