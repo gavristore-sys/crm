@@ -1573,78 +1573,76 @@ def piutang_beranda_data(unit, produk, admin, kunci_boleh, tgl):
 RINGKAS_BERANDA = (("JTC", "CURAH"), ("JTI", "CURAH"), ("JTI", "JAP"), ("JTE", "DRUM_EMUL"), ("JTE", "CURAH_EMUL"), ("GBU", "CURAH"))
 
 
-def tabel_ringkasan_html(baris, total):
-    """Tabel ringkasan Beranda berwarna: header merah perusahaan, batang data penjualan, piutang > 90 hari disorot, baris TOTAL gelap."""
-    def n(x, d=0):
-        return f"{x:,.{d}f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    kunci = list(total)
-    kol_pj = next(k_ for k_ in kunci if k_.startswith("Penjualan"))
-    maks_pj = max([b_[kol_pj] for b_ in baris] + [1])
-    maks_kg = max([b_["Volume (ton)"] for b_ in baris] + [1])
-    warna_unit = {"JTC": "#c0392b", "JTI": "#2471a3", "JTE": "#7d3c98", "GBU": "#1e8449"}
-    gaya = (
-        "<style>.rgt{width:100%;overflow-x:auto;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.15);margin:.25rem 0 .5rem}"
-        ".rgt table{border-collapse:collapse;width:100%;min-width:760px;font-size:.88rem;font-family:inherit}"
-        ".rgt th{background:linear-gradient(135deg,#c0392b,#e4572e);color:#fff;padding:10px 12px;text-align:right;font-weight:600;white-space:nowrap}"
-        ".rgt th.l,.rgt td.l{text-align:left}"
-        ".rgt td{padding:9px 12px;text-align:right;color:#1f2933;background:#fff;border-bottom:1px solid #eceff1;white-space:nowrap}"
-        ".rgt tr:nth-child(even) td{background:#fbf3f1}"
-        ".rgt tr:hover td{background:#fff3cd}"
-        ".rgt td.unit{font-weight:700;text-align:left}"
-        ".rgt .chip{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-weight:600;font-size:.8rem}"
-        ".rgt td.tunai{color:#1e8449;font-weight:600}.rgt td.kredit{color:#b9770e;font-weight:600}"
-        ".rgt td.p90{background:#fdecea!important;color:#b71c1c;font-weight:700}"
-        ".rgt td.p90.nol{background:inherit!important;color:#90a4ae;font-weight:400}"
-        ".rgt tr.tot td{background:#2c3e50!important;color:#fff;font-weight:700;border-bottom:none}"
-        ".rgt tr.tot td.p90{background:#b71c1c!important;color:#fff}"
-        ".rgt tr.tot td.tunai,.rgt tr.tot td.kredit{color:#fff}</style>")
-    h = ['<div class="rgt"><table><thead><tr><th class="l">Unit</th><th class="l">Produk</th>']
-    h += [f"<th>{k_}</th>" for k_ in kunci[2:]] + ["</tr></thead><tbody>"]
-    for b_ in baris:
-        wr = warna_unit.get(next((k_ for k_, v_ in NAMA_UNIT.items() if v_ == b_["Unit"]), ""), "#546e7a")
-        h.append(f'<tr><td class="unit"><span class="chip" style="background:{wr}">{b_["Unit"]}</span></td><td class="l">{b_["Produk"]}</td>')
-        for k_ in kunci[2:]:
-            v_ = b_[k_]
-            if k_ == kol_pj:
-                p_ = max(0, min(100, 100 * v_ / maks_pj))
-                h.append(f'<td style="background:linear-gradient(90deg,#f8c9c1 {p_:.0f}%,transparent {p_:.0f}%)!important;font-weight:600">{n(v_)}</td>')
-            elif k_ == "Volume (ton)":
-                p_ = max(0, min(100, 100 * v_ / maks_kg))
-                h.append(f'<td style="background:linear-gradient(90deg,#d6eaf8 {p_:.0f}%,transparent {p_:.0f}%)!important">{n(v_)}</td>')
-            elif k_ == "Piutang > 90 hari":
-                h.append(f'<td class="p90{"" if v_ else " nol"}">{"⚠ " if v_ else ""}{n(v_)}</td>')
-            elif k_ == "Tunai":
-                h.append(f'<td class="tunai">{n(v_)}</td>')
-            elif k_ == "Kredit":
-                h.append(f'<td class="kredit">{n(v_)}</td>')
-            else:
-                h.append(f"<td>{n(v_)}</td>")
-        h.append("</tr>")
-    h.append('<tr class="tot"><td class="unit">TOTAL</td><td class="l"></td>')
-    for k_ in kunci[2:]:
-        cls = {"Piutang > 90 hari": "p90", "Tunai": "tunai", "Kredit": "kredit"}.get(k_, "")
-        h.append(f'<td class="{cls}">{n(total[k_])}</td>')
-    h.append("</tr></tbody></table></div>")
-    return gaya + "".join(h)
+@st.cache_data(ttl=300, show_spinner=False, max_entries=24)
+def piutang_periode_data(unit, produk, admin, kunci_boleh, dari, sampai):
+    """Piutang sebuah unit+produk untuk periode dari..sampai (date): saldo awal (posisi akhir hari sebelum `dari`), pembayaran di periode,
+    saldo akhir (posisi per `sampai`) dan umurnya (menurut tanggal kwitansi): 0-90, 91-180, 181-365, > 365 hari (rinci per tahun kwitansi).
+    Memakai bangun_piutang yang sama dengan menu Piutang; None bila data kwitansi belum ada."""
+    if _sambung_sj(unit, produk) is None:
+        return None
+    kwt_p, byr_p, ttk_p = (_muat_pen(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
+    if not kwt_p:
+        return None
+    sj_p = _muat_sj(unit, produk)
+    nama_p = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj_p.to_dict("records") if r_["k_cus"]},
+              **dict(zip(df["id"].astype(str), df["nama_customer"]))}
+    jt_p = pd.to_numeric(df["jt_tempo"], errors="coerce")
+    jt_kc = {str(i_): int(j_) for i_, j_ in zip(df["id"], jt_p) if pd.notna(j_) and j_ > 0}
+    boleh = set(kunci_boleh)
+
+    def posisi(tg):
+        piu_, _ = bangun_piutang(kwt_p, byr_p, ttk_p, nama_p, jt_kc, tg)
+        if not admin:
+            piu_ = [p_ for p_ in piu_ if kunci_nama(p_["customer"]) in boleh]
+        return [p_ for p_ in piu_ if not p_["lunas"]]
+
+    akhir_l = posisi(sampai)
+    awal_l = posisi(dari - timedelta(days=1))
+    y0 = sampai.year
+    d_ = {"awal": sum(p_["sisa"] for p_ in awal_l), "akhir": sum(p_["sisa"] for p_ in akhir_l), "b1": 0.0, "b2": 0.0, "b3": 0.0,
+          "t1": 0.0, "t2": 0.0, "t3": 0.0, "t4": 0.0, "bayar": 0.0}
+    for p_ in akhir_l:
+        u_ = p_["umur_kwt"]
+        if u_ <= 90:
+            d_["b1"] += p_["sisa"]
+        elif u_ <= 180:
+            d_["b2"] += p_["sisa"]
+        elif u_ <= 365:
+            d_["b3"] += p_["sisa"]
+        else:
+            thn_k = int(str(p_["tgl_kwt"])[:4])
+            d_["t1" if thn_k >= y0 - 1 else "t2" if thn_k == y0 - 2 else "t3" if thn_k == y0 - 3 else "t4"] += p_["sisa"]
+    # pembayaran yang diterima dalam periode, atas kwitansi normal/realisasi (bukan uang muka 'U') yang tidak batal
+    sah = {str(k_.get("no_kwt", "")).strip() for k_ in kwt_p if str(k_.get("type_kwt", "")).strip().upper() != "U" and not str(k_.get("id_batal", "")).strip()}
+    a_s, z_s = dari.isoformat(), sampai.isoformat()
+    for b_ in byr_p:
+        tg_ = str(b_.get("tgl_bayar") or b_.get("tgl_rk") or "").strip()[:10]
+        if not tg_ or tg_ < a_s or tg_ > z_s or str(b_.get("btl_byr", "")).strip() or str(b_.get("no_kwt", "")).strip() not in sah:
+            continue
+        if not admin and kunci_nama(nama_p.get(str(b_.get("k_cus", "")).strip()) or "") not in boleh:
+            continue
+        d_["bayar"] += angka_sj(b_.get("total_byr"))
+    return d_
 
 
 def ringkasan_unit_produk(admin, kunci_boleh, tgl, dari=None, sampai=None):
-    """[{unit, produk, piutang, p90, nilai, tunai, kredit, kg}] per unit+produk. Piutang = posisi per `tgl`;
-    penjualan/volume = baris yang tanggal DO-nya di antara dari..sampai (bawaan: 1 Januari s.d. tgl tahun berjalan)."""
-    dari_s = (dari or date(tgl.year, 1, 1)).isoformat()
-    sampai_s = (sampai or tgl).isoformat()
+    """Per unit+produk: piutang (saldo awal, pembayaran, saldo akhir, umur) dan penjualan (tunai, kredit, kg).
+    Penjualan/volume = baris yang tanggal DO-nya di antara dari..sampai (bawaan: 1 Januari s.d. tgl tahun berjalan)."""
+    dari = dari or date(tgl.year, 1, 1)
+    sampai = sampai or tgl
+    dari_s, sampai_s = dari.isoformat(), sampai.isoformat()
     hasil = []
     for u_, p_ in RINGKAS_BERANDA:
-        d_ = {"unit": u_, "produk": p_, "piutang": 0.0, "p90": 0.0, "nilai": 0.0, "tunai": 0.0, "kredit": 0.0, "kg": 0.0, "ada": False}
+        d_ = {"unit": u_, "produk": p_, "awal": 0.0, "bayar": 0.0, "akhir": 0.0, "b1": 0.0, "b2": 0.0, "b3": 0.0,
+              "t1": 0.0, "t2": 0.0, "t3": 0.0, "t4": 0.0, "nilai": 0.0, "tunai": 0.0, "kredit": 0.0, "kg": 0.0}
         try:
-            pi_ = piutang_beranda_data(u_, p_, admin, kunci_boleh, tgl)
+            pi_ = piutang_periode_data(u_, p_, admin, kunci_boleh, dari, sampai)
             if pi_:
-                d_["piutang"], d_["p90"], d_["ada"] = pi_[0], pi_[1], True
+                d_.update(pi_)
             for r_ in rekap_penjualan_data(u_, p_, admin, kunci_boleh):
                 tg_ = str(r_.get("tgl") or str(r_["bulan"]) + "-01")[:10]
                 if tg_ < dari_s or tg_ > sampai_s:
                     continue
-                d_["ada"] = True
                 d_["kg"] += r_["kg"]
                 if r_["kategori"] == pjl.TUNAI:
                     d_["tunai"] += r_["nilai"]
@@ -1655,6 +1653,62 @@ def ringkasan_unit_produk(admin, kunci_boleh, tgl, dari=None, sampai=None):
             d_["galat"] = f"{type(e_).__name__}: {e_}"
         hasil.append(d_)
     return hasil
+
+
+def tabel_ringkasan_html(rg, thn):
+    """Tabel ringkasan Beranda berwarna dengan header dua tingkat. Rupiah ditampilkan dalam juta agar muat; volume dalam ton.
+    rg: hasil ringkasan_unit_produk; thn: tahun acuan umur > 365 hari (tahun 'sampai')."""
+    def n(x, d=0):
+        return f"{x:,.{d}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    jt = lambda x: n(x / 1e6)
+    kolom = ["awal", "tunai", "kredit", "kg", "bayar", "akhir", "b1", "b2", "b3", "t1", "t2", "t3", "t4"]
+    tot = {k_: sum(d_[k_] for d_ in rg) for k_ in kolom}
+    warna_unit = {"JTC": "#c0392b", "JTI": "#2471a3", "JTE": "#7d3c98", "GBU": "#1e8449"}
+    gaya = (
+        "<style>.rgt{width:100%;overflow-x:auto;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.15);margin:.25rem 0 .5rem}"
+        ".rgt table{border-collapse:collapse;width:100%;min-width:1100px;font-size:.84rem;font-family:inherit}"
+        ".rgt th{background:linear-gradient(135deg,#c0392b,#e4572e);color:#fff;padding:7px 9px;text-align:right;font-weight:600;white-space:nowrap}"
+        ".rgt th.c{text-align:center;border-bottom:1px solid rgba(255,255,255,.45)}"
+        ".rgt th.l,.rgt td.l{text-align:left}"
+        ".rgt td{padding:8px 9px;text-align:right;color:#1f2933;background:#fff;border-bottom:1px solid #eceff1;white-space:nowrap}"
+        ".rgt tr.b:nth-child(even) td{background:#fbf3f1}"
+        ".rgt tr.b:hover td{background:#fff3cd}"
+        ".rgt td.unit{font-weight:700;text-align:left}"
+        ".rgt .chip{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-weight:600;font-size:.78rem}"
+        ".rgt td.tunai{color:#1e8449;font-weight:600}.rgt td.kredit{color:#b9770e;font-weight:600}"
+        ".rgt td.sk{border-left:2px solid #e4572e}"
+        ".rgt td.tua{background:#fdecea!important;color:#b71c1c;font-weight:700}"
+        ".rgt td.nol{color:#b0bec5;font-weight:400;background:inherit!important}"
+        ".rgt tr.tot td{background:#2c3e50!important;color:#fff;font-weight:700;border-bottom:none}"
+        ".rgt tr.tot td.tua{background:#b71c1c!important;color:#fff}"
+        ".rgt tr.tot td.tunai,.rgt tr.tot td.kredit{color:#fff}</style>")
+    h = ['<div class="rgt"><table><thead>',
+         '<tr><th class="l" rowspan="2">Unit</th><th class="l" rowspan="2">Produk</th><th rowspan="2">Saldo awal</th>'
+         '<th class="c" colspan="3">Penjualan</th><th rowspan="2">Pembayaran</th><th rowspan="2">Saldo akhir</th>'
+         '<th rowspan="2">Piutang 0–90 hari</th><th rowspan="2">Piutang 91–180 hari</th><th rowspan="2">Piutang 181–365 hari</th>'
+         '<th class="c" colspan="4">Piutang &gt; 365 hari (menurut tahun kwitansi)</th></tr>',
+         f'<tr><th>Tunai</th><th>Kredit</th><th>Volume (ton)</th><th>{thn - 1}</th><th>{thn - 2}</th><th>{thn - 3}</th><th>&lt; {thn - 3}</th></tr>',
+         "</thead><tbody>"]
+
+    def sel(v, kls="", rp=True):
+        nol = " nol" if not v else ""
+        return f'<td class="{kls}{nol}">{jt(v) if rp else n(v)}</td>'
+
+    def baris_html(d_, awal_html):
+        r_ = awal_html
+        r_ += sel(d_["awal"]) + sel(d_["tunai"], "tunai sk") + sel(d_["kredit"], "kredit") + sel(d_["kg"] / 1000, "", False)
+        r_ += sel(d_["bayar"], "sk") + sel(d_["akhir"], "sk")
+        r_ += sel(d_["b1"], "sk") + sel(d_["b2"]) + sel(d_["b3"])
+        r_ += sel(d_["t1"], "sk tua") + sel(d_["t2"], "tua") + sel(d_["t3"], "tua") + sel(d_["t4"], "tua")
+        return r_ + "</tr>"
+
+    for d_ in rg:
+        wr = warna_unit.get(d_["unit"], "#546e7a")
+        h.append(baris_html(d_, f'<tr class="b"><td class="unit"><span class="chip" style="background:{wr}">{NAMA_UNIT.get(d_["unit"], d_["unit"])}</span></td>'
+                                f'<td class="l">{NAMA_PRODUK.get(d_["produk"], d_["produk"])}</td>'))
+    h.append(baris_html(tot, '<tr class="tot"><td class="unit">TOTAL</td><td class="l"></td>'))
+    h.append("</tbody></table></div>")
+    return gaya + "".join(h)
 
 
 @st.cache_data(ttl=300, show_spinner=False, max_entries=8)
@@ -5987,20 +6041,13 @@ if tab_beranda is not None:
                     if _rg_a > _rg_z:
                         _rg_a, _rg_z = _rg_z, _rg_a
                     rg_ = ringkasan_unit_produk(pengguna["peran"] == "admin", tuple(sorted(set(df["nama_customer"].map(kunci_nama)))), hari_ini(), _rg_a, _rg_z)
-                    baris_rg = []
-                    for d_ in rg_:
-                        baris_rg.append({"Unit": NAMA_UNIT.get(d_["unit"], d_["unit"]), "Produk": NAMA_PRODUK.get(d_["produk"], d_["produk"]),
-                                         "Piutang terbaru": d_["piutang"], "Piutang > 90 hari": d_["p90"], "Penjualan": d_["nilai"],
-                                         "Tunai": d_["tunai"], "Kredit": d_["kredit"], "Volume (ton)": d_["kg"] / 1000})
-                    tot_rg = {"Unit": "TOTAL", "Produk": ""}
-                    for k_ in list(baris_rg[0])[2:]:
-                        tot_rg[k_] = sum(b_[k_] for b_ in baris_rg)
-                    st.markdown(tabel_ringkasan_html(baris_rg, tot_rg), unsafe_allow_html=True)
+                    st.markdown(tabel_ringkasan_html(rg_, _rg_z.year), unsafe_allow_html=True)
                     gl_rg = [f"{NAMA_UNIT.get(d_['unit'], d_['unit'])} {NAMA_PRODUK.get(d_['produk'], d_['produk'])}: {d_['galat']}" for d_ in rg_ if d_.get("galat")]
                     if gl_rg:
                         st.warning("Sebagian baris gagal dihitung (bukan berarti nol): " + " | ".join(gl_rg))
-                    st.caption("Rupiah. Piutang = sisa kwitansi belum lunas per hari ini (tidak ikut filter periode); penjualan, tunai, kredit, dan volume = surat jalan "
-                               "yang tanggal DO-nya dalam periode (nilai kwitansi tunai + kredit; volume dari surat jalan tidak batal, Drum/Bag dalam kg). Total volume mencampur produk berbeda.")
+                    st.caption("Rupiah juta (volume dalam ton). Saldo awal = piutang per akhir hari sebelum tanggal 'dari'; saldo akhir = piutang per tanggal 'sampai' (sama dengan menu Piutang), "
+                               "dibagi menurut umur sejak tanggal kwitansi; pembayaran = yang diterima dalam periode. Penjualan = surat jalan yang tanggal DO-nya dalam periode "
+                               "(nilai kwitansi tunai + kredit), jadi tidak harus pas dengan saldo awal + penjualan − pembayaran = saldo akhir. Total volume mencampur produk berbeda.")
                 except Exception as e_:
                     st.warning(f"Ringkasan per unit gagal dihitung: {type(e_).__name__}: {e_}")
         if "Pelanggan dan Grup" in menu_ok:   # grafik harga jual rata-rata per bulan / per tahun, satu garis per unit+produk
