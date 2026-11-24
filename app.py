@@ -2754,6 +2754,10 @@ if (MENU_PP in nama_tab and st.session_state["nav_menu"] == MENU_PP) != buka_sub
     st.rerun()
 pilih_menu = st.session_state["nav_menu"]
 st.title("CRM Pelanggan" if pilih_menu == "Beranda" else LABEL_MENU.get(pilih_menu, pilih_menu))   # Beranda: nama aplikasi; menu lain: nama menunya
+if pilih_menu not in ("Beranda", "Wawasan", "Konten", "Asisten", "Pengguna"):   # menu yang datanya mengikuti filter Unit dan Produk di sidebar
+    st.markdown(f'<div style="display:inline-block;margin:-.4rem 0 .6rem;padding:3px 12px;border-radius:999px;background:rgba(228,35,40,.10);'
+                f'border:1px solid rgba(228,35,40,.35);font-size:13px">Unit: <b>{NAMA_UNIT.get(unit_aktif(), unit_aktif())}</b> &nbsp;·&nbsp; '
+                f'Produk: <b>{NAMA_PRODUK.get(produk_aktif(), produk_aktif())}</b></div>', unsafe_allow_html=True)
 if "pesan" in st.session_state:
     st.success(st.session_state.pop("pesan"))
 # hanya menu yang dipilih yang dijalankan (yang lain bernilai None dan blok kodenya dilewati)
