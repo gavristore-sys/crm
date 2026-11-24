@@ -2605,12 +2605,13 @@ def bagian_kontak(kunci_c, nama_c, riwayat, kp, sites):
             with st.form(f"kt_baru_{kp}_{n_k}"):
                 hp_n = st.text_input("Nomor HP / WhatsApp (contoh: 0812xxxxxxx)")
                 cat_n = st.text_input("Catatan (opsional, misalnya: hubungi sebelum jam 3 sore)")
+                pencatat_kt = pilih_pencatat(st, f"pencatat_kt_{kp}_{n_k}")
                 if st.form_submit_button("Simpan kontak", type="primary"):
                     try:
                         tambah_kontak(ws_k, {"nama_customer": nama_c, "nama_pic": kanonik(nama_n or "", opsi_semua),
                                              "jabatan": kanonik(jab_n or "", opsi_jab), "no_hp": hp_n, "catatan": cat_n,
                                              "cakupan": cak_n, "kd_group": kd_n, "customer_lain": lain_n,
-                                             "dibuat_oleh": pengguna["username"]})
+                                             "dibuat_oleh": pencatat_kt})
                     except ValueError as e:
                         st.error(str(e))
                     except Exception as e:
@@ -3145,12 +3146,13 @@ def bagian_peluang(r, kunci_r):
                 nilai_d = e1.number_input("Nilai (Rp)", min_value=0, step=1_000_000)
                 tahap_d = e2.selectbox("Tahap", [t for t in TAHAP if t not in TERTUTUP])
                 tempo_d = e3.date_input("Perkiraan closing", value=hari_ini() + timedelta(days=30))
+                pencatat_d = pilih_pencatat(st, f"pencatat_d_{st.session_state.get('n_deal', 0)}")
                 if st.form_submit_button("Simpan peluang"):
                     try:
                         tambah_deal(ws_d, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
                                            "nama_deal": nama_d.strip(), "tahap": tahap_d,
                                            "nilai": int(nilai_d), "tgl_closing_perkiraan": tempo_d.isoformat(),
-                                           "dibuat_oleh": pengguna["username"]})
+                                           "dibuat_oleh": pencatat_d})
                     except ValueError as e:
                         st.error(str(e))
                     except Exception as e:
