@@ -380,6 +380,7 @@ def _harga_kompetitor():
             sumber = c10.selectbox("Sumber info", hkp.SUMBER, key=f"hk_sumber_{n_}")
             yakin = c11.selectbox("Tingkat keyakinan", hkp.KEYAKINAN, index=1, key=f"hk_yakin_{n_}")
             cat = st.text_area("Catatan", key=f"hk_cat_{n_}", height=80)
+            pencatat_h = pilih_pencatat(st, f"hk_pencatat_{n_}")
             lamp_h = st.file_uploader(f"Lampiran bukti (opsional): foto/screenshot penawaran, PO, atau PDF. PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN} file",
                                       type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"hk_lamp_{n_}")
             if st.button("Simpan harga kompetitor", key=f"hk_simpan_{n_}"):
@@ -400,7 +401,7 @@ def _harga_kompetitor():
                         "nama_customer": peta[kc], "kompetitor": komp.strip(), "produk": produk.strip(), "harga": harga, "satuan": satuan,
                         "ppn": ppn, "syarat_kirim": syarat, "term_bayar": term.strip(), "volume_ton": vol.strip(), "sumber_info": sumber,
                         "keyakinan": yakin, "catatan": cat.strip(), "lampiran": gabung_lampiran({}, tersimpan_h),
-                        "dibuat_oleh": pengguna.get("username", "")})
+                        "dibuat_oleh": pencatat_h})
                 except ValueError as e_:
                     st.error(str(e_))
                 except Exception as e_:
@@ -2458,12 +2459,13 @@ def form_keluhan_baru(nama_c, sites, riwayat, kp):
         tgl = c1.date_input("Tanggal keluhan", value=hari_ini())
         site = c2.selectbox("Jobsite terkait", ids_s, format_func=lambda i: nama_s.get(i, "Umum / semua jobsite")) \
             if banyak else ids_s[0]
+        pencatat_k = pilih_pencatat(st, f"pencatat_kl_{kp}_{n_l}")
         if st.form_submit_button("Simpan keluhan", type="primary"):
             try:
                 tambah_keluhan(ws_l, {"tanggal": tgl.isoformat(), "id_pelanggan": site, "nama_customer": nama_c,
                                       "judul": judul.strip(), "uraian": uraian.strip(), "kategori": kategori,
                                       "prioritas": prioritas, "nama_pic": kanonik(pelapor or "", opsi_pic),
-                                      "penanggung_jawab": pj, "dibuat_oleh": pengguna["username"]})
+                                      "penanggung_jawab": pj, "dibuat_oleh": pencatat_k})
             except ValueError as e:
                 st.error(str(e))
             except Exception as e:
@@ -3053,6 +3055,7 @@ def bagian_tugas(r, kunci_r):
                 pemilik = b2.selectbox("Ditugaskan ke", opsi_user,
                                        index=opsi_user.index(pemilik_awal)
                                        if pemilik_awal in opsi_user else 0)
+                pencatat_t = pilih_pencatat(st, f"pencatat_t_{st.session_state.get('n_tugas', 0)}")
                 lamp_t = st.file_uploader(f"Lampiran (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN_TUGAS} file",
                                           type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True,
                                           key=f"lamp_t_{st.session_state.get('n_tugas', 0)}")
@@ -3069,7 +3072,7 @@ def bagian_tugas(r, kunci_r):
                             tersimpan_t = unggah_lampiran(files_t, tempo_t.isoformat(), "tugas", r["nama_customer"], kategori="Tugas")
                         tambah_tugas(ws_t, {"id_pelanggan": r["id"], "nama_customer": r["nama_customer"],
                                             "judul": judul_t.strip(), "jatuh_tempo": tempo_t.isoformat(),
-                                            "ditugaskan_ke": pemilik, "dibuat_oleh": pengguna["username"],
+                                            "ditugaskan_ke": pemilik, "dibuat_oleh": pencatat_t,
                                             "lampiran": gabung_lampiran({}, tersimpan_t)})
                     except ValueError as e:
                         st.error(str(e))
@@ -3809,6 +3812,7 @@ if tab_tugas is not None:
                         tempo_i = i2_.date_input("Jatuh tempo", value=hari_ini() + timedelta(days=3))
                         pemilik_i = i3_.selectbox("Ditugaskan ke", opsi_user_i,
                                                   index=opsi_user_i.index(pengguna["username"]) if pengguna["username"] in opsi_user_i else 0)
+                        pencatat_ti = pilih_pencatat(st, f"pencatat_ti_{n_ti}")
                         lamp_i = st.file_uploader(f"Lampiran (opsional): PDF, JPG, atau PNG, maks. {MAKS_MB} MB dan {MAKS_HALAMAN} halaman per file, hingga {MAKS_LAMPIRAN_TUGAS} file",
                                                   type=["pdf", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"lamp_ti_{n_ti}")
                         if st.form_submit_button("Simpan tugas internal"):
@@ -3823,7 +3827,7 @@ if tab_tugas is not None:
                                 if files_i:
                                     tersimpan_i = unggah_lampiran(files_i, tempo_i.isoformat(), "tugas", f"Internal {kat_i}", kategori="Tugas")
                                 tambah_tugas(ws_t, {"id_pelanggan": "", "nama_customer": "", "kategori": kat_i, "judul": judul_i.strip(),
-                                                    "jatuh_tempo": tempo_i.isoformat(), "ditugaskan_ke": pemilik_i, "dibuat_oleh": pengguna["username"],
+                                                    "jatuh_tempo": tempo_i.isoformat(), "ditugaskan_ke": pemilik_i, "dibuat_oleh": pencatat_ti,
                                                     "lampiran": gabung_lampiran({}, tersimpan_i)})
                             except ValueError as e:
                                 st.error(str(e))
