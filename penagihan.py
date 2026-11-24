@@ -441,7 +441,8 @@ LUNAS_MANUAL = {
 }
 
 # Saldo kwitansi lama yang dipaksa mengikuti laporan sistem (pembayaran lamanya tidak cocok dengan data impor). {no_kwt: saldo awal}.
-SALDO_MANUAL = {"KKAC1209015": 213197468.0}   # Tunas Sentosa: di database terbayar Rp138.133.732, di laporan sistem saldonya Rp213.197.468
+SALDO_MANUAL = {"KKAC1209015": 213197468.0, "KGAC1808127": 32331403.0}   # KGAC1808127 (GBU, Tindodi): database 94.051.403, laporan sistem 32.331.403
+#   # Tunas Sentosa: di database terbayar Rp138.133.732, di laporan sistem saldonya Rp213.197.468
 
 
 # Piutang lama (sebelum TAHUN_AWAL) yang masih terbuka menurut laporan sistem. Pembayaran lama tidak ada di database, jadi kwitansi
