@@ -926,7 +926,11 @@ def tampil_rencana_unit(unit_r, produk_r, dt):
     tersimpan = rcu.ambil(semua, bulan_k, unit_r, produk_r, jenis_k)
     master = sorted(set(dt["nama"]) | {r_["customer"] for r_ in tersimpan})
     peta_mk_master = dt["peta_mk"]
-    opsi_mk = sorted({m_ for m_ in peta_mk_master.values() if m_} | {r_["marketing"] for r_ in tersimpan if r_["marketing"]})
+    try:   # pengguna aktif ikut jadi pilihan Marketing (kolom marketing pengguna; bila kosong, nama pengguna)
+        _mk_user = {(u_["marketing"].strip() or u_["nama"].strip()) for u_ in muat_pengguna_ringkas() if u_["peran"] != "admin"} - {""}
+    except Exception:
+        _mk_user = set()
+    opsi_mk = sorted({m_ for m_ in peta_mk_master.values() if m_} | _mk_user | {r_["marketing"] for r_ in tersimpan if r_["marketing"]})
     satuan = "kg" if vol_mode else "Rp"
     awal = pd.DataFrame([{"Customer": r_["customer"], "Marketing": r_["marketing"] or peta_mk_master.get(kunci_nama(r_["customer"]), ""),
                           **{f"M{i}": r_[f"m{i}"] for i in rcu.MINGGU}} for r_ in tersimpan],
@@ -1350,7 +1354,8 @@ def muat_pengguna_ringkas():
     ws = sambung_pengguna()
     if ws is None:
         return []
-    return [{"username": str(u["username"]), "nama": str(u.get("nama", "")), "peran": str(u.get("peran", ""))}
+    return [{"username": str(u["username"]), "nama": str(u.get("nama", "")), "peran": str(u.get("peran", "")),
+             "marketing": str(u.get("marketing", ""))}
             for u in baca(ws) if str(u["aktif"]).strip().lower() == "ya"]
 
 
