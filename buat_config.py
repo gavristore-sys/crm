@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sumber import SUMBER  # noqa: E402
 from unit import NAMA_PRODUK, NAMA_UNIT  # noqa: E402
 
-KEUANGAN_BERKAS = ["dbt002.dbf", "dbt003.dbf", "dbt004.dbf", "dbt005.dbf", "dbm001.dbf"]
+KEUANGAN_BERKAS = ["dbt002.dbf", "dbt003.dbf", "dbt004.dbf", "dbt005.dbf", "dbm001.dbf", "tb_po.dbf", "tb_do.dbf"]
 # Surat jalan Emulsi Solution sementara tidak diunggah: arsipnya sama persis dengan Curah Emulsi.
 LEWATI = {("JTE", "EMUL_SOLUTION", "surat_jalan")}
 

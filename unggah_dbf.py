@@ -21,9 +21,9 @@ from datetime import date, datetime
 FOLDER_SKRIP = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, FOLDER_SKRIP)
 
-NAMA_DEFAULT = ["dbt002.dbf", "dbt002_mhn.dbf", "dbt003.dbf", "dbt004.dbf", "dbt005.dbf", "dbm001.dbf"]
+NAMA_DEFAULT = ["dbt002.dbf", "dbt002_mhn.dbf", "dbt003.dbf", "dbt004.dbf", "dbt005.dbf", "dbm001.dbf", "tb_po.dbf", "tb_do.dbf"]
 BERKAS_STATE = os.path.join(FOLDER_SKRIP, "unggah_state.json")
-VERSI_SKEMA = "5"   # 5 = berkas PO (tb_po) dan SPM (tb_do), kolom id_do di surat jalan; 4 = LimitCus menyimpan u_muka; 3 = kcus_jti (penulisan menurut nama kolom)
+VERSI_SKEMA = "6"   # 6 = tb_po/tb_do masuk daftar berkas; 5 = berkas PO (tb_po) dan SPM (tb_do), kolom id_do di surat jalan; 4 = LimitCus menyimpan u_muka; 3 = kcus_jti (penulisan menurut nama kolom)
 BULAN_TERAKHIR = 3   # isi tabel yang diunggah dibatasi ke bulan ini + 2 bulan sebelumnya; ubah lewat "bulan_terakhir" di unggah_config.json (0 = semua)
 BERKAS_KUNCI = os.path.join(FOLDER_SKRIP, "unggah_lock.txt")
 
@@ -98,6 +98,16 @@ def bulan_data(path_dbf, hari, kolom="tgl_do"):
     return f"{hari.year:04d}{hari.month:02d}"
 
 
+def tambah_po_spm(daftar):
+    """Lokasi keuangan (ada dbm001.dbf) juga membaca tb_po dan tb_do, walau config lama belum mencantumkannya."""
+    daftar = list(daftar)
+    if "dbm001.dbf" in [n.lower() for n in daftar]:
+        for n in ("tb_po.dbf", "tb_do.dbf"):
+            if n not in [x.lower() for x in daftar]:
+                daftar.append(n)
+    return daftar
+
+
 def cari_berkas_lokal(folder, nama_dicari):
     ada = {}
     if not os.path.isdir(folder):
@@ -128,7 +138,7 @@ def daftar_lokasi(config):
     if config.get("lokasi"):
         return config["lokasi"]
     return [{"nama": "utama", "folder_induk": config["folder_induk"], "berkas_langsung": config.get("berkas_langsung") or ["dbt002.dbf"],
-             "berkas_bulanan": config.get("berkas_bulanan") or NAMA_DEFAULT}]
+             "berkas_bulanan": tambah_po_spm(config.get("berkas_bulanan") or NAMA_DEFAULT)}]
 
 
 def rencana(lok, config, hari):
@@ -139,8 +149,8 @@ def rencana(lok, config, hari):
     bulan_ada = folder_bulan_lokal(induk)
     hasil = []
     for bulan in bulan_ada[-int(config.get("folder_bulan_terakhir", 1)):]:
-        hasil.append((bulan, os.path.join(induk, bulan), lok.get("berkas_bulanan") or NAMA_DEFAULT))
-    langsung = lok.get("berkas_langsung") or []
+        hasil.append((bulan, os.path.join(induk, bulan), tambah_po_spm(lok.get("berkas_bulanan") or NAMA_DEFAULT)))
+    langsung = tambah_po_spm(lok.get("berkas_langsung") or [])
     if langsung:
         acuan = lok.get("bulan_dari") or {"berkas": "dbt002.dbf", "kolom": "tgl_do"}
         acuan_berkas = acuan.get("berkas", "dbt002.dbf")
