@@ -92,6 +92,7 @@ from penagihan import baca as baca_pen
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
 import marketing_map as mm
+import kinerja as kn
 from selisih_tonase import TOLERANSI_PERSEN, baris_susut, rekap_supir
 from suratjalan import ke_kg, kg_hitung, ringkas_po, saran_massal, selisih_persen, terkirim_per_po, angka as angka_sj
 from suratjalan import baca as baca_sj, baris_ganda as baris_ganda_sj, rapikan_ganda as rapikan_ganda_sj
@@ -880,6 +881,84 @@ def nama_marketing_permohonan():
         except Exception:
             continue
     return sorted(hasil - {""})
+
+
+@st.cache_data(ttl=300, max_entries=10, show_spinner=False)
+def hitung_kinerja(unit, produk, thn, bln, sd_iso):
+    """Kinerja per marketing satu unit+produk (data dibaca tanpa cache; hanya hasil ringkas yang disimpan)."""
+    sj = _baca_sj(unit, produk).to_dict("records")
+    mhn, kwt, byr, ttk = (_baca_pen(j_, unit, produk).to_dict("records") for j_ in ("Permohonan", "Kwitansi", "Pembayaran", "TandaTerima"))
+    kwt = tambah_piutang_lama(kwt, unit, produk)
+    master = muat()
+    nama_kc = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj if r_["k_cus"]}, **dict(zip(master["id"].astype(str), master["nama_customer"]))}
+    jt_n = pd.to_numeric(master["jt_tempo"], errors="coerce")
+    jt_kc = {str(i_): int(j_) for i_, j_ in zip(master["id"], jt_n) if pd.notna(j_) and j_ > 0}
+    mk_cust = {kunci_nama(n_): str(m_).strip() for n_, m_ in zip(master["nama_customer"], master["marketing"]) if str(m_).strip()}
+    _, pc, tanpa = kn.susun(sj, mhn, kwt, byr, ttk, nama_kc, jt_kc, thn, bln, date.fromisoformat(sd_iso), hari_ini(), _peta_marketing(), mk_cust)
+    return pc, tanpa
+
+
+def tampil_kinerja_marketing():
+    """Volume kirim, penjualan, cash in, dan piutang per marketing (n_mkt di permohonan kwitansi; kwitansi ikut permohonan pertama)."""
+    hr = hari_ini()
+    c1, c2, c3 = st.columns([2, 2, 2])
+    unit_k = c1.selectbox("Unit", ["SEMUA"] + list(NAMA_UNIT), key="km_unit", format_func=lambda k_: "Semua unit" if k_ == "SEMUA" else NAMA_UNIT.get(k_, k_))
+    pasang = list(dict.fromkeys((u_, p_) for u_, p_, j_, _ in SUMBER if j_ == "keuangan" and (unit_k == "SEMUA" or u_ == unit_k)))
+    prod_opsi = ["SEMUA"] + list(dict.fromkeys(p_ for _, p_ in pasang))
+    if st.session_state.get("km_produk") not in prod_opsi:
+        st.session_state["km_produk"] = "SEMUA"
+    produk_k = c2.selectbox("Produk", prod_opsi, key="km_produk", format_func=lambda k_: "Semua produk" if k_ == "SEMUA" else NAMA_PRODUK.get(k_, k_))
+    bulan_pil = [(hr.year + (hr.month - 1 - d_) // 12, (hr.month - 1 - d_) % 12 + 1) for d_ in range(12)]
+    thn_k, bln_k = bulan_pil[c3.selectbox("Bulan", range(12), key="km_bulan", format_func=lambda i_: f"{_BLN_ID[bulan_pil[i_][1] - 1]} {bulan_pil[i_][0]}")]
+    akhir = (date(thn_k + (bln_k == 12), bln_k % 12 + 1, 1) - timedelta(days=1))
+    sd = min(hr, akhir)
+    pasang = [(u_, p_) for u_, p_ in pasang if produk_k == "SEMUA" or p_ == produk_k]
+    gabung, tanpa_kg = {}, 0.0
+    with st.spinner("Menghitung..."):
+        for u_, p_ in pasang:
+            try:
+                pc_, tg_ = hitung_kinerja(u_, p_, thn_k, bln_k, sd.isoformat())
+            except Exception as e:
+                st.warning(f"{NAMA_UNIT.get(u_, u_)} / {NAMA_PRODUK.get(p_, p_)} dilewati: {e}")
+                continue
+            tanpa_kg += tg_
+            for k_, v_ in pc_.items():
+                g_ = gabung.setdefault(k_, {c_: 0.0 for c_ in v_})
+                for c_, x_ in v_.items():
+                    g_[c_] += x_
+    if pengguna["peran"] != "admin":   # non-admin: hanya customer miliknya (marketing sama, atau customer yang belum punya marketing)
+        master = muat()
+        mk_s = str(pengguna.get("marketing", "")).strip().lower()
+        mk_m = master["marketing"].astype(str).str.strip().str.lower()
+        boleh = set(master.loc[(mk_m == mk_s) | (mk_m == ""), "nama_customer"].map(kunci_nama)) | set(df["nama_customer"].map(kunci_nama))
+        gabung = {k_: v_ for k_, v_ in gabung.items() if kunci_nama(k_[1]) in boleh}
+        tanpa_kg = 0.0
+    if not gabung:
+        st.info("Belum ada data untuk pilihan ini.")
+        return
+    dk = pd.DataFrame([{"Marketing": m_, "Customer": c_, **v_} for (m_, c_), v_ in gabung.items()])
+    per_m = dk.groupby("Marketing")[["kg", "sj", "penjualan", "cash_in", "piutang", "lewat_tempo"]].sum().sort_values("penjualan", ascending=False)
+    tm = pd.DataFrame({"Marketing": per_m.index, "Volume (ton)": per_m["kg"].values / 1000, "Surat jalan": per_m["sj"].astype(int).values,
+                       "Penjualan (Rp)": per_m["penjualan"].values, "Cash in (Rp)": per_m["cash_in"].values,
+                       "Piutang (Rp)": per_m["piutang"].values, "Piutang lewat tempo (Rp)": per_m["lewat_tempo"].values})
+    tot = {"Marketing": "TOTAL", **{c_: tm[c_].sum() for c_ in tm.columns[1:]}}
+    tm = pd.concat([pd.DataFrame([tot]), tm], ignore_index=True)
+    fmt_r = st.column_config.NumberColumn(format="localized")
+    cfg = {c_: fmt_r for c_ in tm.columns if c_.endswith("(Rp)")}
+    cfg["Volume (ton)"] = st.column_config.NumberColumn(format="%.1f")
+    st.dataframe(tm, hide_index=True, width="stretch", column_config=cfg)
+    st.download_button("Unduh CSV", tm.to_csv(index=False).encode("utf-8-sig"), f"kinerja_marketing_{thn_k}-{bln_k:02d}.csv", "text/csv")
+    pilih_m = st.selectbox("Rincian per customer", ["(pilih marketing)"] + list(per_m.index), key="km_rinci")
+    if pilih_m != "(pilih marketing)":
+        r_ = dk[dk["Marketing"] == pilih_m].sort_values("penjualan", ascending=False)
+        tr = pd.DataFrame({"Customer": r_["Customer"], "Volume (ton)": r_["kg"] / 1000, "Surat jalan": r_["sj"].astype(int),
+                           "Penjualan (Rp)": r_["penjualan"], "Cash in (Rp)": r_["cash_in"], "Piutang (Rp)": r_["piutang"],
+                           "Piutang lewat tempo (Rp)": r_["lewat_tempo"]})
+        st.dataframe(tr, hide_index=True, width="stretch", column_config=cfg)
+    st.caption("Marketing = n_mkt di permohonan kwitansi (nama baku menurut pemetaan di menu Pengguna). Surat jalan dan kwitansi ikut n_mkt permohonan "
+               "pertama; bila kosong, memakai marketing di data customer. Volume dan penjualan sama dengan menu Penjualan tunai & kredit (menurut "
+               f"tanggal surat jalan bulan ini); cash in = pembayaran bulan ini; piutang per {sd.strftime('%d-%m-%Y')} sama dengan menu Piutang."
+               + (f" Surat jalan tanpa n_mkt di permohonan (belum ditagih): {fmt_angka_id(round(tanpa_kg / 1000, 1))} ton, dimasukkan ke marketing customer." if tanpa_kg else ""))
 
 
 def data_rencana(unit, produk):
@@ -2967,12 +3046,12 @@ _MENU_LEBUR = ("Tugas Internal", "Catat Cepat Interaksi", "Keluhan")   # tidak l
 nama_tab = (["Beranda"] + [m for m in MENU_APLIKASI if (m in menu_ok and m not in _MENU_LEBUR) or (m == "Aktivitas" and any(x in menu_ok for x in _MENU_LEBUR))]
             + (["Wawasan", "Konten", "Asisten", "Pengguna"] if pengguna["peran"] == "admin" else []))
 # Piutang dan Rencana vs realisasi: menu sendiri (hak aksesnya ikut menu Penjualan & Pengiriman); isinya tetap dari blok Penjualan & Pengiriman
-MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi", "Stok harian", "Isi Kilang")
+MENU_PISAH = ("Piutang", "Rekap Hutang", "Rencana vs realisasi", "Kinerja marketing", "Stok harian", "Isi Kilang")
 if "Penjualan & Pengiriman" in nama_tab:
     _ip = nama_tab.index("Penjualan & Pengiriman") + 1
     nama_tab[_ip:_ip] = list(MENU_PISAH)
 # urutan sidebar: bagian atas tetap, sisanya di bawahnya menurut urutan semula
-_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Rekap Hutang", "Piutang", "Rencana vs realisasi", "Stok harian", "Isi Kilang",
+_MENU_ATAS = ["Beranda", "Aktivitas", "Dokumen", "Kalkulasi Harga", "Surat Keluar", "Rekap Hutang", "Piutang", "Rencana vs realisasi", "Kinerja marketing", "Stok harian", "Isi Kilang",
               "Data Biaya", "Asisten", "Konten", "Wawasan", "Pelanggan dan Grup", "Penjualan & Pengiriman", "Pengguna", "Kendaraan & Supir - Kernet"]
 nama_tab = [m for m in _MENU_ATAS if m in nama_tab] + [m for m in nama_tab if m not in _MENU_ATAS]
 if not menu_ok and pengguna["peran"] != "admin":
@@ -2980,7 +3059,7 @@ if not menu_ok and pengguna["peran"] != "admin":
 IKON_MENU = {"Konten": ":material/campaign:", "Wawasan": ":material/insights:", "Asisten": ":material/smart_toy:", "Beranda": ":material/home:", "Catat Cepat Interaksi": ":material/bolt:", "Pelanggan dan Grup": ":material/group:", "Aktivitas": ":material/assignment_turned_in:",
              "Grup": ":material/account_tree:", "Tambah pelanggan": ":material/person_add:", "Tugas Internal": ":material/check_box:", "Keluhan": ":material/warning:",
              "Dokumen": ":material/folder_open:", "Penjualan & Pengiriman": ":material/local_shipping:", "Pipeline": ":material/filter_alt:",
-             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Stok harian": ":material/warehouse:", "Isi Kilang": ":material/oil_barrel:", "Pengguna": ":material/admin_panel_settings:"}
+             "Surat Keluar": ":material/mail:", "Kalkulasi Harga": ":material/calculate:", "Kendaraan & Supir - Kernet": ":material/directions_car:", "Data Biaya": ":material/request_quote:", "Piutang": ":material/payments:", "Rencana vs realisasi": ":material/bar_chart:", "Kinerja marketing": ":material/leaderboard:", "Stok harian": ":material/warehouse:", "Isi Kilang": ":material/oil_barrel:", "Pengguna": ":material/admin_panel_settings:"}
 MENU_PP = "Penjualan & Pengiriman"
 # nama tampilan menu; kunci asli tetap dipakai untuk hak akses yang sudah tersimpan
 LABEL_MENU = {"Piutang": "Piutang & Pemakaian Plafon", "Isi Kilang": "Data pengisian Kilang & AMU Cilacap"}
@@ -3062,7 +3141,7 @@ if (MENU_PP in nama_tab and st.session_state["nav_menu"] == MENU_PP) != buka_sub
     st.rerun()
 pilih_menu = st.session_state["nav_menu"]
 _judul_menu = "CRM Pelanggan" if pilih_menu == "Beranda" else LABEL_MENU.get(pilih_menu, pilih_menu)   # Beranda: nama aplikasi; menu lain: nama menunya
-if pilih_menu not in ("Beranda", "Wawasan", "Konten", "Asisten", "Pengguna", "Rencana vs realisasi"):   # (Rencana vs realisasi punya pilihan Unit/Produk sendiri) menu yang datanya mengikuti filter Unit dan Produk (di dasar sidebar): tampilkan di samping judul
+if pilih_menu not in ("Beranda", "Wawasan", "Konten", "Asisten", "Pengguna", "Rencana vs realisasi", "Kinerja marketing"):   # (Rencana vs realisasi punya pilihan Unit/Produk sendiri) menu yang datanya mengikuti filter Unit dan Produk (di dasar sidebar): tampilkan di samping judul
     st.markdown(f'# {_judul_menu} <span style="display:inline-block;margin-left:14px;padding:2px 12px;border-radius:999px;background:rgba(228,35,40,.10);'
                 f'border:1px solid rgba(228,35,40,.35);font-size:13px;font-weight:400;letter-spacing:0;vertical-align:middle;white-space:nowrap">'
                 f'Unit: <b>{NAMA_UNIT.get(unit_aktif(), unit_aktif())}</b> &nbsp;·&nbsp; Produk: <b>{NAMA_PRODUK.get(produk_aktif(), produk_aktif())}</b></span>',
@@ -4289,7 +4368,7 @@ if tab_sj is not None:
             n_belum = sum(1 for s in sj_list if not s["id_po_dok"].strip() and not sj_batal(s))
             tombol_muat_ulang("sj_muat_ulang")
             tampil = pilih_menu if pilih_menu in MENU_PISAH else st.session_state["nav_sub"]   # dipilih lewat submenu di sidebar
-            if tampil not in ("Piutang", "Rekap Hutang", "Stok harian", "Isi Kilang", "Rencana vs realisasi"):
+            if tampil not in ("Piutang", "Rekap Hutang", "Stok harian", "Isi Kilang", "Rencana vs realisasi", "Kinerja marketing"):
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("Surat jalan", len(sj_list) - n_batal)
                 m2.metric("Belum dicocokkan", n_belum)
@@ -4671,6 +4750,9 @@ if tab_sj is not None:
                         else:
                             st.dataframe(tum, hide_index=True, width="stretch",
                                          column_config={c_: st.column_config.NumberColumn(format="localized") for c_ in ("Nilai", "Direalisasi", "Sisa")})
+
+            elif tampil == "Kinerja marketing":
+                tampil_kinerja_marketing()
 
             elif tampil == "Rencana vs realisasi":
                 _ru1, _ru2 = st.columns([2, 2])
