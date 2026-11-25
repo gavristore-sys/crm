@@ -50,7 +50,13 @@ def test_marketing_surat_jalan_dari_spm_dan_po():
            {"id_do": "D3", "id_po": "P1", "no_do": "003/DO", "n_mkt": "RIDWAN", "no_spb": "", "status_do": "BATAL"}]
     sj = [{"no_do": "S1", "id_do": "D1", "nomor_do": ""}, {"no_do": "S2", "id_do": "", "nomor_do": ""},
           {"no_do": "S3", "id_do": "D3", "nomor_do": ""}, {"no_do": "S4", "id_do": "", "nomor_do": "001/DO"}]
-    assert P.marketing_surat_jalan(sj, spm, po) == {"S1": "AKMAL", "S2": "DINAR", "S4": "AKMAL"}
+    assert P.marketing_surat_jalan(sj, spm, po) == {"S1": "AKMAL", "S2": "DINAR"}
+    # permohonan didahulukan: SPM hanya dipakai bila permohonan tidak punya n_mkt
+    sj2 = [{"no_do": "S1", "id_do": "D1", "n_cus": "A", "tgl_do": "2026-11-03", "qbersih_m": "1000"},
+           {"no_do": "S2", "id_do": "", "n_cus": "B", "tgl_do": "2026-11-04", "qbersih_m": "1000"}]
+    mhn = [{"nourut": "1", "no_spb": "S1", "n_mkt": "SARI", "no_kwt": ""}]
+    sik = P.bangun_siklus(sj2, mhn, [], [], [], date(2026, 11, 24), mkt_sj=P.marketing_surat_jalan(sj2, spm, po))
+    assert {r["no_do"]: r["n_mkt"] for r in sik} == {"S1": "SARI", "S2": "DINAR"}
 
 
 def test_jenis_berkas_po_dan_spm():

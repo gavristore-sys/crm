@@ -1,7 +1,7 @@
 """Kinerja per marketing (n_mkt di permohonan kwitansi): volume kirim, penjualan, cash in, piutang.
 Aturan sama dengan menu lain supaya angkanya cocok:
 - Marketing kwitansi = n_mkt permohonan pertama (nourut terkecil) yang terisi; bila kosong, marketing di data customer.
-- Marketing surat jalan = n_mkt SPM (tb_do), bila kosong n_mkt PO (tb_po), bila kosong n_mkt permohonan pertama; bila kosong, marketing di data customer.
+- Marketing surat jalan = n_mkt permohonan pertama; bila tidak ada, n_mkt SPM (tb_do; PO bila kosong); bila tidak ada, marketing di data customer.
 - Volume dan penjualan: penjualan.rekap (sama dengan menu Penjualan tunai & kredit), menurut bulan tanggal surat jalan.
 - Cash in: pembayaran bulan itu (tanggal bayar; tgl_rk bila kosong), batal diabaikan, total_byr.
 - Piutang: penagihan.bangun_piutang pada tanggal `sd` (sama dengan menu Piutang)."""

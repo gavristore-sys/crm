@@ -247,19 +247,17 @@ def _s(x):
 
 
 def marketing_surat_jalan(sj_list, spm, po):
-    """{no_do surat jalan: n_mkt} dari SPM (tb_do), bila kosong dari PO (tb_po) induknya.
-    Pencocokan SPM: (1) id_do surat jalan = id_do SPM; (2) bila id_do surat jalan kosong (SPM online), no_spb SPM = no_do surat jalan;
-    (3) nomor_do surat jalan (nomor SPM) = no_do SPM. SPM berstatus BATAL dilewati. Surat jalan tanpa SPM cocok tidak masuk hasil."""
+    """{no_do surat jalan: n_mkt} dari SPM (tb_do), bila kosong dari PO (tb_po) induknya. Dipakai hanya bila surat jalan belum punya
+    n_mkt dari permohonan kwitansi. Pencocokan SPM: id_do surat jalan = id_do SPM; bila id_do surat jalan kosong (SPM online),
+    no_spb SPM = no_do surat jalan. SPM berstatus BATAL dilewati. Surat jalan tanpa SPM yang cocok tidak masuk hasil."""
     po_mkt = {_s(p.get("id_po")): _s(p.get("n_mkt")) for p in po if _s(p.get("n_mkt"))}
     aktif = [d for d in spm if _s(d.get("status_do")).upper() != "BATAL"]
     per_id = {_s(d.get("id_do")): d for d in aktif if _s(d.get("id_do"))}
     per_spb = {_s(d.get("no_spb")): d for d in aktif if _s(d.get("no_spb"))}
-    per_nomor = {_s(d.get("no_do")): d for d in aktif if _s(d.get("no_do"))}
     hasil = {}
     for s in sj_list:
         no = _s(s.get("no_do"))
-        d = per_id.get(_s(s.get("id_do"))) if _s(s.get("id_do")) else None
-        d = d or per_spb.get(no) or per_nomor.get(_s(s.get("nomor_do")))
+        d = per_id.get(_s(s.get("id_do"))) if _s(s.get("id_do")) else per_spb.get(no)
         if not d:
             continue
         mk = _s(d.get("n_mkt")) or po_mkt.get(_s(d.get("id_po")), "")
@@ -310,7 +308,7 @@ def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0, mk
             if k:
                 kwts[_s(k["no_kwt"])] = k
         kp = [k for k in kwts.values() if _s(k.get("type_kwt")).upper() != "U"] or list(kwts.values())
-        r["n_mkt"] = (mkt_sj or {}).get(no) or next((_s(m.get("n_mkt")) for m in ms if _s(m.get("n_mkt"))), "")
+        r["n_mkt"] = next((_s(m.get("n_mkt")) for m in ms if _s(m.get("n_mkt"))), "") or (mkt_sj or {}).get(no, "")   # permohonan dulu; bila tidak ada, dari SPM/PO
         r["bongkar"] = real(s)
         r["permohonan"] = bool(ms)
         r["kwitansi"] = bool(kp)
