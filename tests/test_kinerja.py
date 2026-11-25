@@ -40,3 +40,22 @@ def test_susun_per_marketing():
     assert ("SARI", "PT A") in pc
     pm2, *_ = K.susun(sj, mhn, kwt, byr, [], {"A": "PT A", "B": "PT B"}, {}, 2026, 11, date(2026, 11, 24), date(2026, 11, 24), {}, {}, boleh={K.kunci_nama("PT B")})
     assert "SARI" not in pm2 and pm2["(tanpa marketing)"]["kg"] == 8000
+
+
+def test_marketing_surat_jalan_dari_spm_dan_po():
+    import penagihan as P
+    po = [{"id_po": "P1", "n_mkt": "AKMAL"}, {"id_po": "P2", "n_mkt": "PUTRI"}]
+    spm = [{"id_do": "D1", "id_po": "P1", "no_do": "001/DO", "n_mkt": "", "no_spb": "", "status_do": "CLOSE"},      # n_mkt SPM kosong -> dari PO
+           {"id_do": "D2", "id_po": "P2", "no_do": "002/DO", "n_mkt": "DINAR", "no_spb": "S2", "status_do": "CLOSE"},  # SPM online tak ada id_do di SJ -> lewat no_spb
+           {"id_do": "D3", "id_po": "P1", "no_do": "003/DO", "n_mkt": "RIDWAN", "no_spb": "", "status_do": "BATAL"}]
+    sj = [{"no_do": "S1", "id_do": "D1", "nomor_do": ""}, {"no_do": "S2", "id_do": "", "nomor_do": ""},
+          {"no_do": "S3", "id_do": "D3", "nomor_do": ""}, {"no_do": "S4", "id_do": "", "nomor_do": "001/DO"}]
+    assert P.marketing_surat_jalan(sj, spm, po) == {"S1": "AKMAL", "S2": "DINAR", "S4": "AKMAL"}
+
+
+def test_jenis_berkas_po_dan_spm():
+    import penagihan as P
+    kol_po = ["ID_PO", "ID_KONTRAK", "JNS_PO", "NO_PO", "TGL_PO", "N_MKT"]
+    kol_do = ["ID_DO", "URUT_DO", "ID_PO", "NO_DO", "JNS_DO", "TGL_DO", "N_MKT", "NO_SPB"]
+    assert P.jenis_berkas(kol_po) == "PO" and P.jenis_berkas(kol_do) == "SPM"
+    assert P.jenis_berkas(["NO_DO", "NO_MOBIL", "ID_DO"]) == "SuratJalan"

@@ -28,6 +28,11 @@ TABEL = {
     "LimitCus": {"kolom": ["bulan", "k_cus", "n_cus", "limit", "kcus_jti", "u_muka"], "sumber": ["k_cus", "n_cus", "limit", "kcus_jti", "u_muka"],
                  "kunci": ["bulan", "k_cus"], "angka": ["limit", "u_muka"], "ciri": {"K_CUS", "N_CUS", "LIMIT", "LMT_KCB", "KCUS_JTI"}, "tgl": "bulan",
                  "nama": "Master customer / limit kredit (DBM001)"},
+    # PO customer (tb_po) dan SPM / surat perintah muat (tb_do): sumber n_mkt paling awal, sebelum permohonan kwitansi. Letaknya satu folder dengan DBM001/DBT002.
+    "PO": {"kolom": ["id_po", "no_po", "tgl_po", "k_cus", "n_cus", "n_mkt", "status_po"],
+           "kunci": ["id_po"], "ciri": {"ID_PO", "JNS_PO", "NO_PO"}, "tgl": "tgl_po", "nama": "PO customer (tb_po)"},
+    "SPM": {"kolom": ["id_do", "id_po", "no_do", "tgl_do", "k_cus", "n_cus", "n_mkt", "status_do", "no_spb"],
+            "kunci": ["id_do"], "ciri": {"ID_DO", "URUT_DO", "ID_PO"}, "tgl": "tgl_do", "nama": "SPM / surat perintah muat (tb_do)"},
 }
 CIRI_SJ = {"NO_DO", "NO_MOBIL"}
 
@@ -241,7 +246,29 @@ def _s(x):
     return str(x or "").strip()
 
 
-def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0):
+def marketing_surat_jalan(sj_list, spm, po):
+    """{no_do surat jalan: n_mkt} dari SPM (tb_do), bila kosong dari PO (tb_po) induknya.
+    Pencocokan SPM: (1) id_do surat jalan = id_do SPM; (2) bila id_do surat jalan kosong (SPM online), no_spb SPM = no_do surat jalan;
+    (3) nomor_do surat jalan (nomor SPM) = no_do SPM. SPM berstatus BATAL dilewati. Surat jalan tanpa SPM cocok tidak masuk hasil."""
+    po_mkt = {_s(p.get("id_po")): _s(p.get("n_mkt")) for p in po if _s(p.get("n_mkt"))}
+    aktif = [d for d in spm if _s(d.get("status_do")).upper() != "BATAL"]
+    per_id = {_s(d.get("id_do")): d for d in aktif if _s(d.get("id_do"))}
+    per_spb = {_s(d.get("no_spb")): d for d in aktif if _s(d.get("no_spb"))}
+    per_nomor = {_s(d.get("no_do")): d for d in aktif if _s(d.get("no_do"))}
+    hasil = {}
+    for s in sj_list:
+        no = _s(s.get("no_do"))
+        d = per_id.get(_s(s.get("id_do"))) if _s(s.get("id_do")) else None
+        d = d or per_spb.get(no) or per_nomor.get(_s(s.get("nomor_do")))
+        if not d:
+            continue
+        mk = _s(d.get("n_mkt")) or po_mkt.get(_s(d.get("id_po")), "")
+        if mk:
+            hasil[no] = mk
+    return hasil
+
+
+def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0, mkt_sj=None):
     """Satu baris per surat jalan (yang tidak batal): tahap mana yang sudah/belum, tahap yang sedang ditunggu, dan berapa
     hari tertahan. Tahap: bongkar (flag_real), permohonan (no_spb = no_do), kwitansi (no_kwt pada permohonan ada dan tidak
     batal), tanda terima (no_kwt ada di tanda terima), pembayaran (total_byr tidak batal >= nil_kwt).
@@ -283,7 +310,7 @@ def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0):
             if k:
                 kwts[_s(k["no_kwt"])] = k
         kp = [k for k in kwts.values() if _s(k.get("type_kwt")).upper() != "U"] or list(kwts.values())
-        r["n_mkt"] = next((_s(m.get("n_mkt")) for m in ms if _s(m.get("n_mkt"))), "")
+        r["n_mkt"] = (mkt_sj or {}).get(no) or next((_s(m.get("n_mkt")) for m in ms if _s(m.get("n_mkt"))), "")
         r["bongkar"] = real(s)
         r["permohonan"] = bool(ms)
         r["kwitansi"] = bool(kp)

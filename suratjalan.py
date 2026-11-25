@@ -16,7 +16,7 @@ KOLOM_DBF = ["no_do", "tgl_do", "k_cus", "n_cus", "no_mobil", "n_brg", "k_sales"
              "fee_kenek", "asal_brg", "tgl_terima", "tgl_balik", "flag_real", "qkotor_b", "qtera_b", "qbersih_b",
              "qkotor_m", "qtera_m", "qbersih_m", "jml_km", "tglinput", "flagkirim", "tglbatal", "jam_brg", "jam_balik",
              "eks_brg", "n_sales", "n_kenek", "njobsite", "temperatur", "segel_stat", "no_segel", "no_segel2",
-             "user_timb", "n_kepala", "jns_spb", "nomor_do", "satpam", "gm", "user_kend", "tdk_kwt", "harga_po"]
+             "user_timb", "n_kepala", "jns_spb", "nomor_do", "satpam", "gm", "user_kend", "tdk_kwt", "harga_po", "id_do"]
 SUMBER_DBF = [("n_kernet" if k == "n_kenek" else k) for k in KOLOM_DBF]  # nama kolom di berkas DBF
 TAUTAN = ["id_po_dok", "ditautkan_oleh", "ditautkan_pada"]
 KOLOM = KOLOM_DBF + TAUTAN

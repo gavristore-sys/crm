@@ -88,7 +88,7 @@ from penagihan import TABEL as TABEL_PEN, TAHAP as TAHAP_SIKLUS, TAHUN_AWAL, TAH
 from penagihan import jenis_berkas, limit_pada, siapkan as siapkan_pen, siapkan_limit, ws_tabel
 from penagihan import BEDA as BUKTI_BEDA, COCOK as BUKTI_COCOK, cocokkan_bukti, tagihan_per_po
 from penagihan import BUCKET as BUCKET_UMUR, BELUM_TTK as BELUM_TTK_UMUR, bangun_piutang, ringkas_umur_piutang
-from penagihan import baca as baca_pen
+from penagihan import baca as baca_pen, marketing_surat_jalan
 from suratjalan import KOLOM as KOLOM_SJ, KOLOM_DBF as KOLOM_SJ_DBF, SUMBER_DBF as SUMBER_SJ, ws_suratjalan
 from suratjalan import atur_tautan, bandingkan, batal as sj_batal, dari_dbf, daftar_po, impor as impor_sj
 import marketing_map as mm
@@ -888,13 +888,17 @@ def hitung_kinerja(unit, produk, thn, bln, sd_iso):
     """Kinerja per marketing satu unit+produk (data dibaca tanpa cache; hanya hasil ringkas yang disimpan)."""
     sj = _baca_sj(unit, produk).to_dict("records")
     mhn, kwt, byr, ttk = (_baca_pen(j_, unit, produk).to_dict("records") for j_ in ("Permohonan", "Kwitansi", "Pembayaran", "TandaTerima"))
+    try:
+        spm, po = (_baca_pen(j_, unit, produk).to_dict("records") for j_ in ("SPM", "PO"))
+    except Exception:
+        spm, po = [], []
     kwt = tambah_piutang_lama(kwt, unit, produk)
     master = muat()
     nama_kc = {**{str(r_["k_cus"]): r_["n_cus"] for r_ in sj if r_["k_cus"]}, **dict(zip(master["id"].astype(str), master["nama_customer"]))}
     jt_n = pd.to_numeric(master["jt_tempo"], errors="coerce")
     jt_kc = {str(i_): int(j_) for i_, j_ in zip(master["id"], jt_n) if pd.notna(j_) and j_ > 0}
     mk_cust = {kunci_nama(n_): str(m_).strip() for n_, m_ in zip(master["nama_customer"], master["marketing"]) if str(m_).strip()}
-    _, pc, tanpa = kn.susun(sj, mhn, kwt, byr, ttk, nama_kc, jt_kc, thn, bln, date.fromisoformat(sd_iso), hari_ini(), _peta_marketing(), mk_cust)
+    _, pc, tanpa = kn.susun(sj, mhn, kwt, byr, ttk, nama_kc, jt_kc, thn, bln, date.fromisoformat(sd_iso), hari_ini(), _peta_marketing(), mk_cust, spm=spm, po=po)
     return pc, tanpa
 
 
@@ -1124,6 +1128,15 @@ def _baca_pen(jenis, unit, produk=PRODUK_BAWAAN):
 @st.cache_data(ttl=300, max_entries=24)
 def _muat_pen(jenis, unit, produk=PRODUK_BAWAAN):
     return _baca_pen(jenis, unit, produk)
+
+
+def mkt_sj_dari(sj_records, unit, produk, baca=None):
+    """{no_do: n_mkt} dari SPM (tb_do) / PO (tb_po) untuk unit+produk; {} bila kedua tabel belum diunggah atau tidak terbaca."""
+    baca = baca or _muat_pen
+    try:
+        return marketing_surat_jalan(sj_records, baca("SPM", unit, produk).to_dict("records"), baca("PO", unit, produk).to_dict("records"))
+    except Exception:
+        return {}
 
 
 def muat_pen(jenis):
@@ -1947,7 +1960,7 @@ def _rekap_dasar(unit, produk, admin, kunci_boleh, sj_f, pen_f):
         sj_b = sj_b[sj_b["n_cus"].map(kunci_nama).isin(set(kunci_boleh))]
     sj_bl = sj_b.to_dict("records")
     kwt_b, byr_b, ttk_b = (pen_f(j_, unit, produk).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
-    return pjl.rekap(bangun_siklus(sj_bl, pen_f("Permohonan", unit, produk).to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini()), sj_bl, kwt_b, byr_b)
+    return pjl.rekap(bangun_siklus(sj_bl, pen_f("Permohonan", unit, produk).to_dict("records"), kwt_b, byr_b, ttk_b, hari_ini(), mkt_sj=mkt_sj_dari(sj_bl, unit, produk, pen_f)), sj_bl, kwt_b, byr_b)
 
 
 @st.cache_data(ttl=300, show_spinner=False, max_entries=8)
@@ -4450,7 +4463,7 @@ if tab_sj is not None:
                 if not (mhn_l or kwt_l):
                     st.info("Data permohonan kwitansi, kwitansi, pembayaran, dan tanda terima belum diimpor. Buka tampilan Impor "
                             "dan unggah DBT002_mhn, DBT003, DBT004, dan DBT005.")
-                sik = bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini())
+                sik = bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini(), mkt_sj=mkt_sj_dari(sj_list, unit_aktif(), produk_aktif()))
                 if not sik:
                     st.info("Belum ada surat jalan. Buka tampilan Impor.")
                 else:
@@ -4496,7 +4509,7 @@ if tab_sj is not None:
             elif tampil == "Rekap Hutang":
                 import rekap_hutang as rh_
                 kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
-                sik_rh = bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini())
+                sik_rh = bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini(), mkt_sj=mkt_sj_dari(sj_list, unit_aktif(), produk_aktif()))
                 plf_rh = dict(zip(df["nama_customer"].map(kunci_nama), df["plafon"]))
                 # limit dari DBM001 unit+produk ini menang, termasuk limit 0 (customer uang muka); data pelanggan hanya cadangan
                 limit_rh, _ = limit_pada(muat_pen("LimitCus").to_dict("records"), hari_ini())
@@ -5002,7 +5015,7 @@ if tab_sj is not None:
 
             elif tampil == "Penjualan tunai & kredit":
                 kwt_l, byr_l, ttk_l = (muat_pen(j_).to_dict("records") for j_ in ("Kwitansi", "Pembayaran", "TandaTerima"))
-                dasar_pj = pjl.rekap(bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini()), sj_list, kwt_l, byr_l)
+                dasar_pj = pjl.rekap(bangun_siklus(sj_list, mhn_l, kwt_l, byr_l, ttk_l, hari_ini(), mkt_sj=mkt_sj_dari(sj_list, unit_aktif(), produk_aktif())), sj_list, kwt_l, byr_l)
                 if not dasar_pj:
                     st.info("Belum ada surat jalan yang bisa direkap. Buka tampilan Impor.")
                 else:

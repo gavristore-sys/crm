@@ -1,14 +1,14 @@
 """Kinerja per marketing (n_mkt di permohonan kwitansi): volume kirim, penjualan, cash in, piutang.
 Aturan sama dengan menu lain supaya angkanya cocok:
 - Marketing kwitansi = n_mkt permohonan pertama (nourut terkecil) yang terisi; bila kosong, marketing di data customer.
-- Marketing surat jalan = n_mkt permohonan pertama surat jalan itu (bangun_siklus); bila kosong, marketing di data customer.
+- Marketing surat jalan = n_mkt SPM (tb_do), bila kosong n_mkt PO (tb_po), bila kosong n_mkt permohonan pertama; bila kosong, marketing di data customer.
 - Volume dan penjualan: penjualan.rekap (sama dengan menu Penjualan tunai & kredit), menurut bulan tanggal surat jalan.
 - Cash in: pembayaran bulan itu (tanggal bayar; tgl_rk bila kosong), batal diabaikan, total_byr.
 - Piutang: penagihan.bangun_piutang pada tanggal `sd` (sama dengan menu Piutang)."""
 import marketing_map as mm
 import penjualan as pjl
 from crm_data import kunci_nama
-from penagihan import _s, angka, bangun_piutang, bangun_siklus
+from penagihan import _s, angka, bangun_piutang, bangun_siklus, marketing_surat_jalan
 
 TANPA = "(tanpa marketing)"
 
@@ -27,7 +27,7 @@ def _nama(mk, customer, peta_mkt, mk_cust):
     return mm.baku(mk, peta_mkt) or mm.baku(mk_cust.get(kunci_nama(customer), ""), peta_mkt) or TANPA
 
 
-def susun(sj_list, mhn, kwt, byr, ttk, nama_kcus, jt_kcus, thn, bln, sd, hari_ini, peta_mkt, mk_cust, boleh=None):
+def susun(sj_list, mhn, kwt, byr, ttk, nama_kcus, jt_kcus, thn, bln, sd, hari_ini, peta_mkt, mk_cust, boleh=None, spm=None, po=None):
     """Mengembalikan (per_marketing, per_customer, tanpa_permohonan):
     per_marketing: {marketing: {kg, sj, penjualan, cash_in, piutang, lewat_tempo}}
     per_customer : {(marketing, customer): {kg, penjualan, cash_in, piutang}}
@@ -42,7 +42,7 @@ def susun(sj_list, mhn, kwt, byr, ttk, nama_kcus, jt_kcus, thn, bln, sd, hari_in
             d.setdefault(kunci, {"kg": 0.0, "sj": 0, "penjualan": 0.0, "cash_in": 0.0, "piutang": 0.0, "lewat_tempo": 0.0})[kolom] += nilai
 
     mhn = sorted(mhn, key=lambda x: (_s(x.get("no_spb")), _s(x.get("nourut")).zfill(8)))   # 'pertama' = nourut terkecil
-    siklus = bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini)
+    siklus = bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, mkt_sj=marketing_surat_jalan(sj_list, spm or [], po or []))
     tanpa_kg = 0.0
     for r in siklus:
         if str(r.get("tgl_do", ""))[:7] != bulan or not ok(r["n_cus"]):
