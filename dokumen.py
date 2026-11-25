@@ -20,7 +20,7 @@ KOLOM = ["id", "jenis", "nama_customer", "no_dokumen", "tanggal_dokumen", "nilai
          "nama_file", "ukuran_kb", "sha256", "folder", "drive_file_id", "drive_url", "diunggah_oleh", "diunggah_pada",
          "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber", "jenis_transaksi", "berkas",
          "kuantitas", "satuan", "cara_bayar", "diubah_oleh", "diubah_pada", "dihapus_oleh", "dihapus_pada",
-         "jenis_aspal", "tautan_publik", "harga_per_kg", "wa_terkirim"]
+         "jenis_aspal", "tautan_publik", "harga_per_kg", "wa_terkirim", "penanggung_jawab"]
 _TERLARANG = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 # Batas unggahan
@@ -219,7 +219,8 @@ def _cek(rec):
             "jenis_aspal": teks("jenis_aspal"), "harga_per_kg": harga if harga is not None else "",
             "bank_tujuan": teks("bank_tujuan"), "no_rekening_tujuan": teks("no_rekening_tujuan"),
             "biaya_admin": angka(rec.get("biaya_admin", ""), "Biaya admin"),
-            "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi")}
+            "rekening_sumber": teks("rekening_sumber"), "jenis_transaksi": teks("jenis_transaksi"),
+            "penanggung_jawab": teks("penanggung_jawab")}
 
 
 def cek_isian(rec):
@@ -245,7 +246,7 @@ def tambah_dokumen(ws, rec):
 # kolom yang boleh diubah lewat ubah_dokumen (jenis tidak bisa diubah: hapus lalu unggah ulang bila salah jenis)
 _BISA_DIUBAH = ["nama_customer", "no_dokumen", "tanggal_dokumen", "nilai", "no_referensi", "keterangan", "kuantitas",
                 "satuan", "cara_bayar", "jenis_aspal", "harga_per_kg", "bank_tujuan", "no_rekening_tujuan", "biaya_admin", "rekening_sumber",
-                "jenis_transaksi"]
+                "jenis_transaksi", "penanggung_jawab"]
 _TEKNIS = ["nama_file", "folder", "berkas", "drive_file_id", "drive_url", "tautan_publik"]  # diubah saat nama/folder di Drive disesuaikan
 
 

@@ -2371,7 +2371,8 @@ def tombol_unduh_dokumen(d, kp):
 def ringkas_dokumen(d):
     teks = (f"{d['tanggal_dokumen']} · {d['nama_customer']}"
             + (f" · {rp(d['nilai'])}" if str(d["nilai"]).isdigit() else "")
-            + (f" · ref. {d['no_referensi']}" if d["no_referensi"] else ""))
+            + (f" · ref. {d['no_referensi']}" if d["no_referensi"] else "")
+            + (f" · PJ {d['penanggung_jawab']}" if d.get("penanggung_jawab") else ""))
     if d["jenis"] == "PO":
         teks += f" · {d['jenis_aspal']}" if d["jenis_aspal"] else ""
         teks += (f" · {fmt_kuantitas(d['kuantitas'], d['satuan'])}" if fmt_kuantitas(d["kuantitas"], d["satuan"]) else "")
@@ -2473,6 +2474,9 @@ def panel_ubah_dokumen(d, sesi, ws, nama_opsi, unik_c):
                                     step=500, format="%d", key=f"ub_ba_{id_d}")
             jtrx = f2.text_input("Jenis transaksi", value=d["jenis_transaksi"], key=f"ub_jt_{id_d}")
             sumber = st.text_input("Rekening sumber", value=d["rekening_sumber"], key=f"ub_rs_{id_d}")
+        _, opsi_pj_u = _opsi_pj(d.get("penanggung_jawab", ""))
+        pj_u = st.selectbox("Penanggung jawab", [""] + opsi_pj_u, index=_idx([""] + opsi_pj_u, d.get("penanggung_jawab", "")),
+                            key=f"ub_pj_{id_d}")
         ket = st.text_area("Keterangan", value=d["keterangan"], height=120, key=f"ub_k_{id_d}")
         simpan = st.form_submit_button("Simpan perubahan dokumen", type="primary")
     if not simpan:
@@ -2494,7 +2498,8 @@ def panel_ubah_dokumen(d, sesi, ws, nama_opsi, unik_c):
     isi = {"nama_customer": cust_final, "no_dokumen": no, "tanggal_dokumen": tgl.isoformat(),
            "nilai": int(nilai) if nilai else "", "no_referensi": ref, "keterangan": ket, "kuantitas": kuantitas,
            "satuan": satuan, "cara_bayar": cara, "jenis_aspal": jenis_aspal, "harga_per_kg": harga, "bank_tujuan": bank, "no_rekening_tujuan": rek,
-           "biaya_admin": int(biaya) if biaya else "", "rekening_sumber": sumber, "jenis_transaksi": jtrx}
+           "biaya_admin": int(biaya) if biaya else "", "rekening_sumber": sumber, "jenis_transaksi": jtrx,
+           "penanggung_jawab": pj_u}
     try:
         bersih = cek_isian({**isi, "jenis": jenis})  # periksa dulu sebelum menyentuh Google Drive
     except ValueError as e:
@@ -6712,8 +6717,8 @@ def siapkan_ai():
 
 
 def dasar_dokumen(jenis, cust, no, tgl_iso, nilai, ref, ket, kuantitas="", satuan="", cara="", bank="", rek="",
-                  biaya=0, sumber="", jtrx="", jenis_aspal="", harga_per_kg=""):
-    return {"jenis": jenis, "nama_customer": cust, "no_dokumen": no, "tanggal_dokumen": tgl_iso,
+                  biaya=0, sumber="", jtrx="", jenis_aspal="", harga_per_kg="", pj=""):
+    return {"penanggung_jawab": pj, "jenis": jenis, "nama_customer": cust, "no_dokumen": no, "tanggal_dokumen": tgl_iso,
             "nilai": int(nilai) if nilai else "", "no_referensi": ref.strip(), "keterangan": ket.strip(),
             "kuantitas": kuantitas, "satuan": satuan, "cara_bayar": cara, "bank_tujuan": bank.strip(),
             "no_rekening_tujuan": rek.strip(), "biaya_admin": int(biaya) if biaya else "",
@@ -6802,6 +6807,13 @@ if tab_dokumen is not None:
                                        + ("" if awal_c else " · tidak ada yang cocok di daftar customer, pilih manual"))
                         cust_final = (unik_c.get(kunci_nama(cust_f)) or " ".join(str(cust_f).split())) if cust_f else ""
                         kc_final = kunci_nama(cust_final)
+                        peta_pj_d, opsi_pj_d = _opsi_pj()
+                        _mk_c = next(iter(df.loc[df["nama_customer"].map(kunci_nama) == kc_final, "marketing"]), "") if kc_final else ""
+                        _awal_pj = next((u_ for u_, m_ in peta_pj_d.items() if _mk_c and m_.strip().lower() == str(_mk_c).strip().lower()),
+                                        pengguna["username"])
+                        pj_f = st.selectbox("Penanggung jawab", opsi_pj_d, index=_idx(opsi_pj_d, _awal_pj),
+                                            key=f"dok_pj_{tk}_{kc_final}",
+                                            help="Default: marketing customer ini; admin bisa memilih pengguna lain.")
 
                         bank_f = rek_f = sumber_f = jtrx_f = satuan_f = cara_f = aspal_f = ""
                         biaya_f, kuantitas_f, kuantitas_ok, harga_f = 0, "", True, ""
@@ -6987,7 +6999,7 @@ if tab_dokumen is not None:
                                 try:
                                     id_utama = catat_dokumen(ws_dk, dasar_dokumen(jenis_f, cust_final, no_f.strip() or "-", tgl_f.isoformat(),
                                                                                   nilai_f, ref_f, ket_f, kuantitas_f, satuan_f, cara_f,
-                                                                                  bank_f, rek_f, biaya_f, sumber_f, jtrx_f, aspal_f, harga_f or ""),
+                                                                                  bank_f, rek_f, biaya_f, sumber_f, jtrx_f, aspal_f, harga_f or "", pj_f),
                                                              tersimpan, folder)
                                 except Exception as e:
                                     batalkan_dok = "File sudah tersimpan di Google Drive (" + ", ".join(b_["drive_url"] for b_ in tersimpan)
@@ -7000,7 +7012,7 @@ if tab_dokumen is not None:
                                             id_bukti = catat_dokumen(ws_dk, dasar_dokumen(
                                                 BUKTI, cust_final, hb["no"].strip() or "-", hb["tgl"].isoformat(), hb["nilai"],
                                                 no_f.strip(), hb["ket"], bank=hb["bank"], rek=hb["rek"], biaya=hb["biaya"],
-                                                sumber=hb["sumber"], jtrx=hb["jtrx"]), tersimpan_b, folder_b)
+                                                sumber=hb["sumber"], jtrx=hb["jtrx"], pj=pj_f), tersimpan_b, folder_b)
                                             pesan += f" Bukti pembayaran ({len(tersimpan_b)} file) juga tersimpan."
                                         except Exception as e:
                                             pesan += (" PERHATIAN: bukti pembayaran sudah di Google Drive ("
@@ -7056,7 +7068,7 @@ if tab_dokumen is not None:
                         nilai=pd.to_numeric(v["nilai"], errors="coerce"),
                         jenis_aspal=v["jenis_aspal"], harga_per_kg=[fmt_angka_id(h) for h in v["harga_per_kg"]],
                         kuantitas=[fmt_kuantitas(k, s) for k, s in zip(v["kuantitas"], v["satuan"])],
-                        cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], diunggah_oleh=v["diunggah_oleh"])
+                        cara_bayar=v["cara_bayar"], no_referensi=v["no_referensi"], penanggung_jawab=v["penanggung_jawab"], diunggah_oleh=v["diunggah_oleh"])
                     sel_d = st.dataframe(tampil, hide_index=True, width="stretch", on_select="rerun",
                                          selection_mode="single-row", key="tabel_dokumen",
                                          column_config={"nilai": st.column_config.NumberColumn("Nilai", format="localized")})
