@@ -898,8 +898,11 @@ def hitung_kinerja(unit, produk, thn, bln, sd_iso):
     jt_n = pd.to_numeric(master["jt_tempo"], errors="coerce")
     jt_kc = {str(i_): int(j_) for i_, j_ in zip(master["id"], jt_n) if pd.notna(j_) and j_ > 0}
     mk_cust = {kunci_nama(n_): str(m_).strip() for n_, m_ in zip(master["nama_customer"], master["marketing"]) if str(m_).strip()}
-    _, pc, tanpa = kn.susun(sj, mhn, kwt, byr, ttk, nama_kc, jt_kc, thn, bln, date.fromisoformat(sd_iso), hari_ini(), _peta_marketing(), mk_cust, spm=spm, po=po)
-    return pc, tanpa
+    diag = []
+    _, pc, tanpa = kn.susun(sj, mhn, kwt, byr, ttk, nama_kc, jt_kc, thn, bln, date.fromisoformat(sd_iso), hari_ini(), _peta_marketing(), mk_cust, spm=spm, po=po, diag=diag)
+    for d_ in diag:
+        d_["unit"], d_["produk"] = unit, produk
+    return pc, tanpa, diag
 
 
 def tampil_kinerja_marketing():
@@ -917,15 +920,16 @@ def tampil_kinerja_marketing():
     akhir = (date(thn_k + (bln_k == 12), bln_k % 12 + 1, 1) - timedelta(days=1))
     sd = min(hr, akhir)
     pasang = [(u_, p_) for u_, p_ in pasang if produk_k == "SEMUA" or p_ == produk_k]
-    gabung, tanpa_kg = {}, 0.0
+    gabung, tanpa_kg, diag_all = {}, 0.0, []
     with st.spinner("Menghitung..."):
         for u_, p_ in pasang:
             try:
-                pc_, tg_ = hitung_kinerja(u_, p_, thn_k, bln_k, sd.isoformat())
+                pc_, tg_, dg_ = hitung_kinerja(u_, p_, thn_k, bln_k, sd.isoformat())
             except Exception as e:
                 st.warning(f"{NAMA_UNIT.get(u_, u_)} / {NAMA_PRODUK.get(p_, p_)} dilewati: {e}")
                 continue
             tanpa_kg += tg_
+            diag_all += dg_
             for k_, v_ in pc_.items():
                 g_ = gabung.setdefault(k_, {c_: 0.0 for c_ in v_})
                 for c_, x_ in v_.items():
@@ -959,6 +963,16 @@ def tampil_kinerja_marketing():
                            "Penjualan (Rp)": r_["penjualan"], "Cash in (Rp)": r_["cash_in"], "Piutang (Rp)": r_["piutang"],
                            "Piutang lewat tempo (Rp)": r_["lewat_tempo"]})
         st.dataframe(tr, hide_index=True, width="stretch", column_config=cfg)
+    if pengguna["peran"] == "admin" and diag_all:
+        with st.expander("Diagnosa asal marketing surat jalan (admin)"):
+            dd = pd.DataFrame(diag_all)
+            st.caption("Asal: Permohonan = n_mkt permohonan; SPM/PO = dari tb_do/tb_po; Customer = dari data customer; - = tidak ada sama sekali. "
+                       "n_mkt mentah = tulisan asli sebelum dipetakan ke nama baku.")
+            pil_d = st.selectbox("Tampilkan marketing", ["(tanpa marketing) dan JUNIOR S"] + sorted(dd["marketing"].unique()), key="km_diag")
+            tampil_d = dd[dd["marketing"].isin([kn.TANPA, "JUNIOR S"])] if pil_d.startswith("(tanpa") else dd[dd["marketing"] == pil_d]
+            ring = tampil_d.groupby(["marketing", "asal", "n_mkt_mentah", "alasan"], dropna=False).agg(surat_jalan=("no_do", "count"), ton=("kg", lambda s_: round(s_.sum() / 1000, 1))).reset_index()
+            st.dataframe(ring, hide_index=True, width="stretch")
+            st.dataframe(tampil_d[["unit", "produk", "no_do", "customer", "marketing", "asal", "n_mkt_mentah", "alasan", "kg"]], hide_index=True, width="stretch")
     st.caption("Marketing = n_mkt di permohonan kwitansi (nama baku menurut pemetaan di menu Pengguna). Surat jalan dan kwitansi ikut n_mkt permohonan "
                "pertama; bila kosong, memakai marketing di data customer. Volume dan penjualan sama dengan menu Penjualan tunai & kredit (menurut "
                f"tanggal surat jalan bulan ini); cash in = pembayaran bulan ini; piutang per {sd.strftime('%d-%m-%Y')} sama dengan menu Piutang."

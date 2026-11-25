@@ -27,7 +27,27 @@ def _nama(mk, customer, peta_mkt, mk_cust):
     return mm.baku(mk, peta_mkt) or mm.baku(mk_cust.get(kunci_nama(customer), ""), peta_mkt) or TANPA
 
 
-def susun(sj_list, mhn, kwt, byr, ttk, nama_kcus, jt_kcus, thn, bln, sd, hari_ini, peta_mkt, mk_cust, boleh=None, spm=None, po=None):
+def alasan_kosong(s, spm, po):
+    """Alasan surat jalan s tidak mendapat n_mkt dari SPM/PO (untuk diagnosa)."""
+    idd, no = _s(s.get("id_do")), _s(s.get("no_do"))
+    if idd:
+        d = [x for x in spm if _s(x.get("id_do")) == idd]
+        cara = f"id_do {idd}"
+    else:
+        d = [x for x in spm if _s(x.get("no_spb")) == no]
+        cara = "no_spb = no_do (id_do SJ kosong)"
+    if not d:
+        return f"tidak ada di tb_do: {cara}"
+    d = d[0]
+    if _s(d.get("status_do")).upper() == "BATAL":
+        return "SPM berstatus BATAL"
+    if not _s(d.get("n_mkt")):
+        ada_po = any(_s(x.get("id_po")) == _s(d.get("id_po")) for x in po)
+        return "n_mkt di tb_do dan tb_po kosong" if ada_po else "n_mkt di tb_do kosong, PO (id_po) tidak ditemukan"
+    return ""
+
+
+def susun(sj_list, mhn, kwt, byr, ttk, nama_kcus, jt_kcus, thn, bln, sd, hari_ini, peta_mkt, mk_cust, boleh=None, spm=None, po=None, diag=None):
     """Mengembalikan (per_marketing, per_customer, tanpa_permohonan):
     per_marketing: {marketing: {kg, sj, penjualan, cash_in, piutang, lewat_tempo}}
     per_customer : {(marketing, customer): {kg, penjualan, cash_in, piutang}}
@@ -44,12 +64,19 @@ def susun(sj_list, mhn, kwt, byr, ttk, nama_kcus, jt_kcus, thn, bln, sd, hari_in
     mhn = sorted(mhn, key=lambda x: (_s(x.get("no_spb")), _s(x.get("nourut")).zfill(8)))   # 'pertama' = nourut terkecil
     siklus = bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, mkt_sj=marketing_surat_jalan(sj_list, spm or [], po or []))
     tanpa_kg = 0.0
+    sj_per_no = {_s(s.get("no_do")): s for s in sj_list}
     for r in siklus:
         if str(r.get("tgl_do", ""))[:7] != bulan or not ok(r["n_cus"]):
             continue
         mk = _nama(r.get("n_mkt"), r["n_cus"], peta_mkt, mk_cust)
         if not mm.baku(r.get("n_mkt"), peta_mkt):
             tanpa_kg += r["kg"]
+        if diag is not None:
+            sj_r = sj_per_no.get(_s(r.get("no_do")), {})
+            asal = r.get("n_mkt_asal") or ("Customer" if mk != TANPA else "-")
+            diag.append({"marketing": mk, "customer": r["n_cus"], "no_do": r.get("no_do"), "kg": r["kg"], "asal": asal,
+                         "n_mkt_mentah": _s(r.get("n_mkt")),
+                         "alasan": "" if r.get("n_mkt") else alasan_kosong(sj_r, spm or [], po or [])})
         tambah(mk, r["n_cus"], "sj", 1)
     for r in pjl.rekap(siklus, sj_list, kwt, byr):
         if r["bulan"] != bulan or not ok(r["customer"]):

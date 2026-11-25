@@ -308,7 +308,10 @@ def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0, mk
             if k:
                 kwts[_s(k["no_kwt"])] = k
         kp = [k for k in kwts.values() if _s(k.get("type_kwt")).upper() != "U"] or list(kwts.values())
-        r["n_mkt"] = next((_s(m.get("n_mkt")) for m in ms if _s(m.get("n_mkt"))), "") or (mkt_sj or {}).get(no, "")   # permohonan dulu; bila tidak ada, dari SPM/PO
+        r["n_mkt"] = next((_s(m.get("n_mkt")) for m in ms if _s(m.get("n_mkt"))), "")   # permohonan dulu; bila tidak ada, dari SPM/PO
+        r["n_mkt_asal"] = "Permohonan" if r["n_mkt"] else ""
+        if not r["n_mkt"] and (mkt_sj or {}).get(no):
+            r["n_mkt"], r["n_mkt_asal"] = mkt_sj[no], "SPM/PO"
         r["bongkar"] = real(s)
         r["permohonan"] = bool(ms)
         r["kwitansi"] = bool(kp)
