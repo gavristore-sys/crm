@@ -5500,12 +5500,8 @@ if tab_sj is not None:
                                        "Akun aplikasi (service account) harus berstatus Editor di Sheet ini.")
                 if pengguna["peran"] == "admin" and _rahasia("sheet_kilang_id"):
                     with st.expander("Bagikan tautan baca-saja (tanpa login)"):
-                        _host = ""
-                        try:
-                            _host = st.context.headers.get("Host", "")
-                        except Exception:
-                            pass
-                        st.code(f"https://{_host or 'alamat-aplikasi'}/?kilang={_token_kilang()}", language=None)
+                        _alamat = str(_rahasia("alamat_aplikasi", "https://crm-cilacap.streamlit.app")).rstrip("/")
+                        st.code(f"{_alamat}/?kilang={_token_kilang()}", language=None)
                         st.caption("Siapa pun yang memegang tautan ini bisa melihat (bukan mengubah) data Isi Kilang saja, tanpa menu lain. "
                                    "Untuk mencabut tautan lama: ubah nilai `tautan_kilang_versi` di Secrets (mis. dari 1 menjadi 2), lalu bagikan tautan baru.")
                 tampil_data_isi_kilang(daftar_ik)
