@@ -1803,6 +1803,85 @@ def halaman_masuk(ws_p):
     st.stop()
 
 
+def tampil_data_isi_kilang(daftar_ik, boleh_unduh=True):
+    """Tampilan baca-saja data Isi Kilang & AMU (dipakai menu Isi Kilang dan tautan bagi tanpa login)."""
+    if not daftar_ik:
+        return
+    fk_ik = lambda v_: f"{int(round(v_)):,}".replace(",", ".")
+    tgl_id = lambda iso_: f"{iso_[8:10]}-{iso_[5:7]}-{iso_[:4]}" if len(iso_) == 10 else ""
+    urut_ik = sorted(daftar_ik, key=lambda t_: t_["mulai"] or "9999", reverse=True)
+    tahun_ik = sorted({t_["mulai"][:4] for t_ in daftar_ik if t_["mulai"]}, reverse=True)
+    pil_th = st.radio("Tahun", ["Semua"] + tahun_ik, horizontal=True, key="ik_tahun")
+    urut_f = [t_ for t_ in urut_ik if pil_th == "Semua" or t_["mulai"][:4] == pil_th]
+    t1_, t2_, t3_, t4_ = st.columns(4)
+    t1_.metric("Nota / SO", len(urut_f))
+    t2_.metric("Total terisi", fk_ik(sum(t_["total_isi"] for t_ in urut_f)) + " kg")
+    t3_.metric("Rit", sum(len(t_["baris"]) for t_ in urut_f))
+    t4_.metric("Rata-rata per rit", fk_ik(sum(t_["total_isi"] for t_ in urut_f) / max(1, sum(len(t_["baris"]) for t_ in urut_f))) + " kg")
+    bln_ik = {k_: v_ for k_, v_ in isi_kilang.per_bulan(urut_f).items()}
+    if bln_ik:
+        st.markdown("**Volume isi per bulan (ton)**")
+        st.bar_chart(pd.DataFrame({"Ton": [round(v_["kg"] / 1000, 1) for v_ in bln_ik.values()]}, index=list(bln_ik.keys())))
+    st.markdown("**Rekap per nota / SO**")
+    rek_ik = pd.DataFrame([{"Nota / SO": t_["judul"], "Mulai": tgl_id(t_["mulai"]), "Selesai": tgl_id(t_["selesai"]),
+                            "Volume SO (kg)": t_["total_so"], "Terisi (kg)": t_["total_isi"],
+                            "Sisa / (lebih) (kg)": t_["selisih"], "Rit": len(t_["baris"])} for t_ in urut_f])
+    st.dataframe(rek_ik.style.format({c_: fk_ik for c_ in ("Volume SO (kg)", "Terisi (kg)", "Sisa / (lebih) (kg)")}),
+                 hide_index=True, width="stretch")
+    st.markdown("**Rincian per nota**")
+    pil_ik = st.selectbox("Nota / SO", [t_["id"] for t_ in urut_f], key="ik_nota",
+                          format_func=lambda n_: next(f"{t_['tab']} · {t_['judul']} ({fk_ik(t_['total_so'])} kg)" for t_ in urut_f if t_["id"] == n_))
+    tk = next(t_ for t_ in urut_f if t_["id"] == pil_ik)
+    st.caption(tk["judul"])
+    d1_, d2_, d3_, d4_ = st.columns(4)
+    d1_.metric("Volume SO", fk_ik(tk["total_so"]) + " kg")
+    d2_.metric("Terisi", fk_ik(tk["total_isi"]) + " kg")
+    d3_.metric("Sisa" if tk["selisih"] >= 0 else "Lebih ambil", fk_ik(abs(tk["selisih"])) + " kg")
+    d4_.metric("Rit", len(tk["baris"]))
+    tabel_ik = pd.DataFrame([{"No": i_ + 1, "Tanggal isi": tgl_id(b_["tanggal"]), "No. mobil": b_["mobil"], "Supir": b_["supir"],
+                              "Volume (kg)": b_["kg"], "Stok masuk ke / unit": b_["stok_masuk"] or b_["unit"],
+                              "Tujuan": b_["tujuan"], "Lokasi isi": b_.get("lokasi", ""), "Sisa (kg)": b_["sisa"]} for i_, b_ in enumerate(tk["baris"])])
+    lok_ik = {}
+    for b_ in tk["baris"]:
+        lok_ik[b_.get("lokasi") or "Belum dicatat"] = lok_ik.get(b_.get("lokasi") or "Belum dicatat", 0) + b_["kg"]
+    if any(k_ != "Belum dicatat" for k_ in lok_ik):
+        st.caption("Per lokasi isi: " + " · ".join(f"{k_} {fk_ik(v_)} kg" for k_, v_ in sorted(lok_ik.items())))
+    st.dataframe(tabel_ik.style.format({"Volume (kg)": fk_ik, "Sisa (kg)": fk_ik}), hide_index=True, width="stretch")
+    st.download_button("Unduh CSV rincian", tabel_ik.to_csv(index=False).encode("utf-8-sig"), f"isi_kilang_{pil_ik.replace(' ', '_').replace('#', '_')}.csv", "text/csv")
+    st.caption("Sumber: Google Sheet Data Isi Kilang & AMU Pertamina Cilacap (satu tab = satu nota/SO), diperbarui otomatis tiap 5 menit "
+               "atau klik Segarkan. Sisa dihitung berurutan dari volume SO dan tambahan nota.")
+
+
+def _token_kilang():
+    """Token tautan baca-saja Isi Kilang; berubah bila 'tautan_kilang_versi' di Secrets diganti (mencabut tautan lama)."""
+    return hmac.new(_rahasia_cookie(), f"kilang|{_rahasia('tautan_kilang_versi', '1')}".encode(), "sha256").hexdigest()[:32]
+
+
+@st.cache_data(ttl=300, show_spinner="Membaca data isi kilang...")
+def _muat_isi_kilang_bersama(sid):
+    return isi_kilang.baca_semua(drive_io.buat_sesi(st.secrets), sid)
+
+
+def halaman_kilang_publik():
+    st.title("Data pengisian Kilang & AMU Cilacap")
+    try:
+        daftar = _muat_isi_kilang_bersama(skh.id_sheet(_rahasia("sheet_kilang_id")))
+    except Exception:
+        st.warning("Data belum bisa dibaca. Coba lagi beberapa saat.")
+        st.stop()
+    tampil_data_isi_kilang(daftar)
+    st.stop()
+
+
+_tk_url = st.query_params.get("kilang")
+if _tk_url:
+    if hmac.compare_digest(str(_tk_url), _token_kilang()):
+        halaman_kilang_publik()
+    else:
+        st.error("Tautan tidak berlaku. Minta tautan baru ke admin.")
+        st.stop()
+
+
 # ---- gerbang login: semua data di bawah baris ini hanya untuk pengguna yang sudah masuk ----
 ws_p = sambung_pengguna() if sambung() is not None else None
 if ws_p is None:  # mode lokal (tanpa Google Sheets): tanpa login
@@ -5419,50 +5498,17 @@ if tab_sj is not None:
                                                                                isi_kilang.judul_nota(tglmulai_ik, nota_baru, kgso_ik), kgso_ik))
                             st.caption("Baris ditulis di bawah data terakhir tab, dengan rumus No dan Sisa seperti kebiasaan di Sheet. "
                                        "Akun aplikasi (service account) harus berstatus Editor di Sheet ini.")
-                if daftar_ik:
-                    fk_ik = lambda v_: f"{int(round(v_)):,}".replace(",", ".")
-                    tgl_id = lambda iso_: f"{iso_[8:10]}-{iso_[5:7]}-{iso_[:4]}" if len(iso_) == 10 else ""
-                    urut_ik = sorted(daftar_ik, key=lambda t_: t_["mulai"] or "9999", reverse=True)
-                    tahun_ik = sorted({t_["mulai"][:4] for t_ in daftar_ik if t_["mulai"]}, reverse=True)
-                    pil_th = st.radio("Tahun", ["Semua"] + tahun_ik, horizontal=True, key="ik_tahun")
-                    urut_f = [t_ for t_ in urut_ik if pil_th == "Semua" or t_["mulai"][:4] == pil_th]
-                    t1_, t2_, t3_, t4_ = st.columns(4)
-                    t1_.metric("Nota / SO", len(urut_f))
-                    t2_.metric("Total terisi", fk_ik(sum(t_["total_isi"] for t_ in urut_f)) + " kg")
-                    t3_.metric("Rit", sum(len(t_["baris"]) for t_ in urut_f))
-                    t4_.metric("Rata-rata per rit", fk_ik(sum(t_["total_isi"] for t_ in urut_f) / max(1, sum(len(t_["baris"]) for t_ in urut_f))) + " kg")
-                    bln_ik = {k_: v_ for k_, v_ in isi_kilang.per_bulan(urut_f).items()}
-                    if bln_ik:
-                        st.markdown("**Volume isi per bulan (ton)**")
-                        st.bar_chart(pd.DataFrame({"Ton": [round(v_["kg"] / 1000, 1) for v_ in bln_ik.values()]}, index=list(bln_ik.keys())))
-                    st.markdown("**Rekap per nota / SO**")
-                    rek_ik = pd.DataFrame([{"Nota / SO": t_["judul"], "Mulai": tgl_id(t_["mulai"]), "Selesai": tgl_id(t_["selesai"]),
-                                            "Volume SO (kg)": t_["total_so"], "Terisi (kg)": t_["total_isi"],
-                                            "Sisa / (lebih) (kg)": t_["selisih"], "Rit": len(t_["baris"])} for t_ in urut_f])
-                    st.dataframe(rek_ik.style.format({c_: fk_ik for c_ in ("Volume SO (kg)", "Terisi (kg)", "Sisa / (lebih) (kg)")}),
-                                 hide_index=True, width="stretch")
-                    st.markdown("**Rincian per nota**")
-                    pil_ik = st.selectbox("Nota / SO", [t_["id"] for t_ in urut_f], key="ik_nota",
-                                          format_func=lambda n_: next(f"{t_['tab']} · {t_['judul']} ({fk_ik(t_['total_so'])} kg)" for t_ in urut_f if t_["id"] == n_))
-                    tk = next(t_ for t_ in urut_f if t_["id"] == pil_ik)
-                    st.caption(tk["judul"])
-                    d1_, d2_, d3_, d4_ = st.columns(4)
-                    d1_.metric("Volume SO", fk_ik(tk["total_so"]) + " kg")
-                    d2_.metric("Terisi", fk_ik(tk["total_isi"]) + " kg")
-                    d3_.metric("Sisa" if tk["selisih"] >= 0 else "Lebih ambil", fk_ik(abs(tk["selisih"])) + " kg")
-                    d4_.metric("Rit", len(tk["baris"]))
-                    tabel_ik = pd.DataFrame([{"No": i_ + 1, "Tanggal isi": tgl_id(b_["tanggal"]), "No. mobil": b_["mobil"], "Supir": b_["supir"],
-                                              "Volume (kg)": b_["kg"], "Stok masuk ke / unit": b_["stok_masuk"] or b_["unit"],
-                                              "Tujuan": b_["tujuan"], "Lokasi isi": b_.get("lokasi", ""), "Sisa (kg)": b_["sisa"]} for i_, b_ in enumerate(tk["baris"])])
-                    lok_ik = {}
-                    for b_ in tk["baris"]:
-                        lok_ik[b_.get("lokasi") or "Belum dicatat"] = lok_ik.get(b_.get("lokasi") or "Belum dicatat", 0) + b_["kg"]
-                    if any(k_ != "Belum dicatat" for k_ in lok_ik):
-                        st.caption("Per lokasi isi: " + " · ".join(f"{k_} {fk_ik(v_)} kg" for k_, v_ in sorted(lok_ik.items())))
-                    st.dataframe(tabel_ik.style.format({"Volume (kg)": fk_ik, "Sisa (kg)": fk_ik}), hide_index=True, width="stretch")
-                    st.download_button("Unduh CSV rincian", tabel_ik.to_csv(index=False).encode("utf-8-sig"), f"isi_kilang_{pil_ik.replace(' ', '_').replace('#', '_')}.csv", "text/csv")
-                    st.caption("Sumber: Google Sheet Data Isi Kilang & AMU Pertamina Cilacap (satu tab = satu nota/SO), diperbarui otomatis tiap 5 menit "
-                               "atau klik Segarkan. Sisa dihitung berurutan dari volume SO dan tambahan nota.")
+                if pengguna["peran"] == "admin" and _rahasia("sheet_kilang_id"):
+                    with st.expander("Bagikan tautan baca-saja (tanpa login)"):
+                        _host = ""
+                        try:
+                            _host = st.context.headers.get("Host", "")
+                        except Exception:
+                            pass
+                        st.code(f"https://{_host or 'alamat-aplikasi'}/?kilang={_token_kilang()}", language=None)
+                        st.caption("Siapa pun yang memegang tautan ini bisa melihat (bukan mengubah) data Isi Kilang saja, tanpa menu lain. "
+                                   "Untuk mencabut tautan lama: ubah nilai `tautan_kilang_versi` di Secrets (mis. dari 1 menjadi 2), lalu bagikan tautan baru.")
+                tampil_data_isi_kilang(daftar_ik)
 
             elif tampil == "Selisih tonase bongkar":
                 st.caption("Selisih = tonase muat (kirim) dikurangi tonase bongkar; persen dihitung dari tonase muat. Hanya surat jalan yang sudah "
