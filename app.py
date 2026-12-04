@@ -815,6 +815,7 @@ def tampil_rencana_banding(data_r, real_r, real_tunai_r, vol_mode, thn_r, bln_r,
     fmt_k = "%d kg" if vol_mode else "Rp %d"
     cfg_r = {c_: st.column_config.NumberColumn(format=fmt_k) for c_ in tr_.columns if c_ not in ("Customer", "Marketing", "Capaian (%)", "Keterangan")}
     cfg_r["Capaian (%)"] = st.column_config.NumberColumn(format="%d%%")
+    cfg_r["Customer"] = st.column_config.TextColumn(pinned=True, width="medium")   # nama customer tetap terlihat saat tabel digeser ke kanan
     _palet_r = ["#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#ffedd5", "#cffafe"]   # satu warna per minggu; Total realisasi: hijau tua lembut
     _warna_r = {f"{lab_r[m_]} realisasi": _palet_r[i_ % len(_palet_r)] for i_, m_ in enumerate(mg_r)}
     _warna_r["Total realisasi"] = "#bbf7d0"
