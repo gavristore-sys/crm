@@ -143,6 +143,7 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
         inf = info_sj.get(no, {})
         po = ref.get(no) or (label_po(s.get("id_po_dok")) if label_po else "")
         dasar = {"po": po, "no_do": no, "tgl_do": _tgl(s.get("tgl_do")), "kg": s.get("kg") or s.get("kg_tagih") or 0.0,
+                 "kg_kirim": s.get("kg_kirim") or None, "kg_bongkar": s.get("kg_bongkar"), "kg_kwt": None,
                  "jenis": _s(inf.get("jenis")), "no_cek": _s(inf.get("no_cek")), "tgl_cek": _tgl(inf.get("tgl_cek")),
                  "nilai_cek": _n(inf.get("nilai_cek")), "paket": _s(inf.get("paket"))}
         rinci = s.get("kwt_rinci") or []
@@ -167,7 +168,7 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
             jt = tk + timedelta(days=top) if tk else None
             lewat = piutang > 1000 and umur is not None and umur >= top
             habis = dasar["tgl_cek"] + timedelta(days=cek_hari) if dasar["tgl_cek"] else None
-            hasil.append({**dasar, "po": ref.get((no, nk)) or dasar["po"], "no_kwt": nk, "tgl_kwt": tk, "nilai_kwt": nilai_sj, "tgl_bayar": tb, "bayar": bayar_sj,
+            hasil.append({**dasar, "kg_kwt": qty.get((no, nk)), "po": ref.get((no, nk)) or dasar["po"], "no_kwt": nk, "tgl_kwt": tk, "nilai_kwt": nilai_sj, "tgl_bayar": tb, "bayar": bayar_sj,
                           "piutang": piutang, "umur": umur, "jatuh_tempo": jt,
                           "piutang_jt": piutang if lewat else 0.0,
                           "sisa_cek": (habis - hari_ini).days if habis and piutang > 1000 else None, "habis_cek": habis,
@@ -205,6 +206,7 @@ def bangun_rekap(siklus, mhn, kwt, byr, info_sj, top, cek_hari, hari_ini, label_
         lewat = umur >= top
         habis = _tgl(inf.get("tgl_cek")) + timedelta(days=cek_hari) if _tgl(inf.get("tgl_cek")) else None
         hasil.append({"po": ref.get((no, nk)) or ref.get(no) or "", "no_do": no, "tgl_do": None, "kg": sum(peta.values()),
+                      "kg_kirim": None, "kg_bongkar": None, "kg_kwt": sum(peta.values()) or None,
                       "jenis": _s(inf.get("jenis")), "no_cek": _s(inf.get("no_cek")), "tgl_cek": _tgl(inf.get("tgl_cek")),
                       "nilai_cek": _n(inf.get("nilai_cek")), "paket": _s(inf.get("paket")),
                       "no_kwt": nk, "tgl_kwt": tk, "nilai_kwt": nilai, "tgl_bayar": tb, "bayar": nilai - piutang,
@@ -596,6 +598,7 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     st.caption("Penjualan dan pembayaran mengikuti filter tahun kwitansi; piutang dihitung dari semua kwitansi customer.")
 
     df = pd.DataFrame([{"No": i_ + 1, "PO": r["po"], "No SJ": r["no_do"], "Tgl kirim": r["tgl_do"], "Kg": r["kg"],
+                        "Qty kirim": r.get("kg_kirim"), "Qty bongkar": r.get("kg_bongkar"), "Qty kwitansi": r.get("kg_kwt"),
                         "Tgl kwt": r["tgl_kwt"], "No kwt": r["no_kwt"], "Nilai kwt": r["nilai_kwt"],
                         "Tgl bayar": r["tgl_bayar"], "Nilai bayar": r["bayar"], "Piutang": r["piutang"],
                         "Umur": r["umur"], "Jatuh tempo": r["jatuh_tempo"], "Piutang JT": r["piutang_jt"],
@@ -607,7 +610,11 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
     rpf = dict(format="localized", width=140)
     tg_ = dict(format="DD-MM-YYYY", width=110)
     cfg_kol = {"No": kc.NumberColumn(format="%d", width=55), "PO": kc.TextColumn(width=190), "No SJ": kc.TextColumn(width=100), "Tgl kirim": kc.DateColumn(**tg_),
-               "Kg": kc.NumberColumn(format="localized", width=90), "Tgl kwt": kc.DateColumn(**tg_),
+               "Kg": kc.NumberColumn(format="localized", width=90, help="Tonase yang dihitung: hasil bongkar bila sudah direalisasi, selain itu tonase kirim."),
+               "Qty kirim": kc.NumberColumn(format="localized", width=100, help="Tonase saat kirim (qty bersih muat) di surat jalan."),
+               "Qty bongkar": kc.NumberColumn(format="localized", width=110, help="Tonase hasil bongkar di surat jalan; kosong bila belum direalisasi."),
+               "Qty kwitansi": kc.NumberColumn(format="localized", width=115, help="Qty yang ditagihkan di kwitansi (qty keuangan pada permohonan kwitansi) untuk surat jalan ini."),
+               "Tgl kwt": kc.DateColumn(**tg_),
                "No kwt": kc.TextColumn(width=200), "Nilai kwt": kc.NumberColumn(**rpf), "Tgl bayar": kc.DateColumn(**tg_),
                "Nilai bayar": kc.NumberColumn(**rpf), "Piutang": kc.NumberColumn(**rpf), "Umur": kc.NumberColumn(width=70),
                "Jatuh tempo": kc.DateColumn(**tg_), "Piutang JT": kc.NumberColumn(**rpf),
@@ -620,6 +627,9 @@ def tampil(st, pd, sh, siklus, mhn, kwt, byr, kunci_nama, label_po, plafon_dari,
         disabled=True if not bisa_edit else [c for c in df.columns if c not in ("Jenis", "No cek", "Tgl cek", "Nilai cek", "Nama paket")],
         column_config=cfg_kol)
     gt = pd.DataFrame([{"PO": "GRAND TOTAL", "Kg": sum(r["kg"] for r in tampil_b if r["nilai_kwt"]),
+                        "Qty kirim": sum(r.get("kg_kirim") or 0 for r in tampil_b if r["nilai_kwt"]),
+                        "Qty bongkar": sum(r.get("kg_bongkar") or 0 for r in tampil_b if r["nilai_kwt"]),
+                        "Qty kwitansi": sum(r.get("kg_kwt") or 0 for r in tampil_b),
                         "Nilai kwt": sum(r["nilai_kwt"] for r in tampil_b), "Nilai bayar": sum(r["bayar"] for r in tampil_b),
                         "Piutang": sum(r["piutang"] for r in tampil_b), "Piutang JT": sum(r["piutang_jt"] for r in tampil_b)}]).reindex(columns=df.columns)
     st.dataframe(gt.style.apply(lambda r_: ["background-color:#fde68a;color:#111827;font-weight:bold"] * len(r_), axis=1)

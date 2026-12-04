@@ -8,7 +8,7 @@ import re
 
 from pgsheet import WorksheetNotFound   # tanpa modul gspread (PC uploader) tetap jalan
 from crm_data import kunci_nama
-from suratjalan import _sama_customer, _teks, angka, batal, kg_hitung, real
+from suratjalan import _sama_customer, _teks, angka, batal, kg_bongkar, kg_hitung, kg_kirim, real
 from unit import PRODUK_BAWAAN, UNIT_BAWAAN, nama_tab, produk_dari, unit_dari
 
 TAHUN_AWAL = 2019   # data yang diimpor ke Sheet: tahun ini dan sesudahnya
@@ -293,7 +293,8 @@ def bangun_siklus(sj_list, mhn, kwt, byr, ttk, hari_ini, toleransi_rp=1000.0, mk
             continue
         no = _s(s.get("no_do"))
         r = {"no_do": no, "n_cus": _s(s.get("n_cus")), "njobsite": _s(s.get("njobsite")), "tgl_do": _s(s.get("tgl_do")),
-             "kg": kg_hitung(s), "id_po_dok": _s(s.get("id_po_dok")), "no_kwt": "", "nilai_kwt": 0.0, "terbayar": 0.0,
+             "kg": kg_hitung(s), "kg_kirim": kg_kirim(s), "kg_bongkar": kg_bongkar(s) if real(s) and kg_bongkar(s) > 0 else None,
+             "id_po_dok": _s(s.get("id_po_dok")), "no_kwt": "", "nilai_kwt": 0.0, "terbayar": 0.0,
              "n_mkt": "", "kg_tagih": 0.0, "kwt_rinci": [], "bongkar": False, "permohonan": False, "kwitansi": False, "tanda_terima": False,
              "bayar": "Belum", "menunggu": "", "hari": None, "tgl_ref": ""}
         if _s(s.get("tdk_kwt")).upper() == "Y":
