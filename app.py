@@ -1912,6 +1912,118 @@ def tampil_data_isi_kilang(daftar_ik, boleh_unduh=True):
                "atau klik Segarkan. Sisa dihitung berurutan dari volume SO dan tambahan nota.")
 
 
+def _perangkat_dari_ua(ua):
+    """Ringkas User-Agent menjadi 'Android · Chrome' dst. (cukup untuk membedakan pengunjung)."""
+    u_ = (ua or "").lower()
+    os_ = next((n_ for k_, n_ in (("android", "Android"), ("iphone", "iPhone"), ("ipad", "iPad"), ("windows", "Windows"), ("mac os", "Mac"), ("linux", "Linux")) if k_ in u_), "Lainnya")
+    br_ = next((n_ for k_, n_ in (("edg/", "Edge"), ("opr/", "Opera"), ("firefox", "Firefox"), ("chrome", "Chrome"), ("safari", "Safari")) if k_ in u_), "Lainnya")
+    return f"{os_} · {br_}"
+
+
+def _koneksi_pg():
+    import psycopg2
+    from pgsheet import bersihkan_dsn
+    return psycopg2.connect(bersihkan_dsn(st.secrets["database_url"]), connect_timeout=10)
+
+
+def _model_dari_ua(ua):
+    """Model perangkat bila tertera di User-Agent (Android lama, iPhone/iPad); Chrome terbaru menyembunyikan model Android, hasilnya kosong."""
+    m_ = re.search(r"Android [\d.]+; ([^;)]+)", ua or "")
+    if m_ and m_.group(1).strip() not in ("K", "Mobile"):
+        return m_.group(1).strip()
+    return next((n_ for k_, n_ in (("iPhone", "iPhone"), ("iPad", "iPad")) if k_ in (ua or "")), "")
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def _lokasi_dari_ip(ip):
+    """Perkiraan lokasi dan penyedia jaringan dari IP (layanan ipwho.is); ('', '') bila IP kosong/privat atau layanan tidak menjawab."""
+    try:
+        if not ip or re.match(r"^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|fe80)", ip):
+            return "", ""
+        import requests
+        r_ = requests.get(f"https://ipwho.is/{ip}", params={"fields": "success,city,region,country,connection"}, timeout=3).json()
+        if not r_.get("success"):
+            return "", ""
+        lok_ = ", ".join(x_ for x_ in (r_.get("city"), r_.get("region"), r_.get("country")) if x_)
+        return lok_, str((r_.get("connection") or {}).get("isp") or "")
+    except Exception:
+        return "", ""
+
+
+def catat_akses_publik(halaman, detail=""):
+    """Catat satu baris tiap kali tautan publik dibuka (sekali per sesi browser): waktu, ID pengunjung (cookie), perkiraan lokasi dari IP,
+    jaringan, perangkat, model, bahasa. Gagal mencatat tidak boleh mengganggu halaman."""
+    try:
+        if "database_url" not in st.secrets or st.session_state.get("_akses_" + halaman):
+            return
+        st.session_state["_akses_" + halaman] = True
+        import uuid
+        import streamlit.components.v1 as komponen
+        h_ = st.context.headers
+        ip_ = str(h_.get("X-Forwarded-For", "") or "").split(",")[0].strip()
+        ua_ = str(h_.get("User-Agent", "") or "")[:300]
+        bahasa_ = str(h_.get("Accept-Language", "") or "").split(",")[0].split(";")[0].strip()
+        id_ = str(st.context.cookies.get("jti_pengunjung", "") or "")
+        if not re.fullmatch(r"[0-9a-f]{12}", id_):
+            id_ = uuid.uuid4().hex[:12]
+        # ID pengunjung disimpan di cookie browser (bukan ID perangkat keras): pengunjung yang sama di browser yang sama dikenali saat membuka lagi
+        komponen.html(f"<script>try{{parent.document.cookie='jti_pengunjung={id_}; max-age=31536000; path=/; SameSite=Lax';}}catch(e){{}}</script>", height=0)
+        lokasi_, isp_ = _lokasi_dari_ip(ip_)
+        con = _koneksi_pg()
+        try:
+            cur = con.cursor()
+            cur.execute("CREATE SCHEMA IF NOT EXISTS pasar")
+            cur.execute("CREATE TABLE IF NOT EXISTS pasar.akses_publik (id bigserial PRIMARY KEY, waktu timestamptz NOT NULL DEFAULT now(), "
+                        "halaman text NOT NULL, detail text, ip text, perangkat text, user_agent text)")
+            for kol_ in ("id_pengunjung", "lokasi", "jaringan", "model", "bahasa"):
+                cur.execute(f"ALTER TABLE pasar.akses_publik ADD COLUMN IF NOT EXISTS {kol_} text")
+            cur.execute("INSERT INTO pasar.akses_publik (halaman, detail, ip, perangkat, user_agent, id_pengunjung, lokasi, jaringan, model, bahasa) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        (halaman, detail, ip_, _perangkat_dari_ua(ua_), ua_, id_, lokasi_, isp_, _model_dari_ua(ua_), bahasa_))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:
+        pass
+
+
+def baca_akses_publik(halaman, batas=300):
+    """Riwayat pembukaan tautan publik (terbaru dulu, waktu WIB); [] bila belum ada atau tidak terbaca."""
+    try:
+        con = _koneksi_pg()
+        try:
+            cur = con.cursor()
+            cur.execute("SELECT to_char(waktu AT TIME ZONE 'Asia/Jakarta', 'DD-MM-YYYY HH24:MI'), COALESCE(id_pengunjung, ''), COALESCE(lokasi, ''), "
+                        "COALESCE(jaringan, ''), COALESCE(perangkat, ''), COALESCE(model, ''), COALESCE(bahasa, ''), COALESCE(ip, ''), COALESCE(detail, '') "
+                        "FROM pasar.akses_publik WHERE halaman = %s ORDER BY waktu DESC LIMIT %s", (halaman, batas))
+            return cur.fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return []
+
+
+def tampil_riwayat_akses(halaman, kunci):
+    """Admin: tabel riwayat siapa (ID pengunjung, lokasi, perangkat) yang membuka tautan publik dan kapan."""
+    if not st.toggle("Tampilkan riwayat yang membuka tautan", key=f"akses_{kunci}"):
+        return
+    rw_ = baca_akses_publik(halaman)
+    if not rw_:
+        st.info("Belum ada yang membuka tautan ini sejak pencatatan dipasang.")
+        return
+    d_ = pd.DataFrame(rw_, columns=["Waktu (WIB)", "ID pengunjung", "Perkiraan lokasi", "Jaringan", "Perangkat", "Model", "Bahasa", "IP", "Halaman dibuka"])
+    d_.insert(2, "Kunjungan ke", d_.groupby("ID pengunjung").cumcount(ascending=False).add(1).where(d_["ID pengunjung"] != "", None))
+    unik_ = d_["ID pengunjung"].where(d_["ID pengunjung"] != "", d_["IP"] + d_["Perangkat"]).nunique()
+    m1_, m2_ = st.columns(2)
+    m1_.metric("Total dibuka", len(d_))
+    m2_.metric("Pengunjung unik", int(unik_))
+    st.dataframe(d_, hide_index=True, width="stretch")
+    st.download_button("Unduh CSV riwayat", d_.to_csv(index=False).encode("utf-8-sig"), f"riwayat_akses_{halaman}.csv", "text/csv", key=f"akses_unduh_{kunci}")
+    st.caption("Pengunjung tautan tidak login, jadi tidak ada nama. ID pengunjung = kode acak yang disimpan di cookie browser (browser/perangkat yang sama dikenali "
+               "saat membuka lagi; ganti browser, mode penyamaran, atau hapus cookie = ID baru). Lokasi adalah perkiraan dari IP (kota/wilayah, bukan alamat; "
+               "lewat data seluler bisa meleset jauh). Model kosong bila browser menyembunyikannya. Satu catatan per sesi browser, maksimal 300 terbaru.")
+
+
 def _token_kilang():
     """Token tautan baca-saja Isi Kilang; berubah bila 'tautan_kilang_versi' di Secrets diganti (mencabut tautan lama)."""
     return hmac.new(_rahasia_cookie(), f"kilang|{_rahasia('tautan_kilang_versi', '1')}".encode(), "sha256").hexdigest()[:32]
@@ -1924,6 +2036,8 @@ def _muat_isi_kilang_bersama(sid):
 
 def halaman_kilang_publik():
     st.title("Data pengisian Kilang & AMU Cilacap")
+    catat_akses_publik("kilang")
+    st.caption("Halaman ini hanya untuk dilihat. Pembukaan halaman dicatat (waktu, perkiraan lokasi, jenis perangkat) untuk keperluan internal Jaya Trade Indonesia.")
     try:
         daftar = _muat_isi_kilang_bersama(skh.id_sheet(_rahasia("sheet_kilang_id")))
     except Exception:
@@ -1957,6 +2071,8 @@ def halaman_rencana_publik():
     if st.session_state.get("rvp_produk") not in prod_p:
         st.session_state["rvp_produk"] = PRODUK_BAWAAN if PRODUK_BAWAAN in prod_p else prod_p[0]
     produk_p = u2_.selectbox("Produk", prod_p, key="rvp_produk", format_func=lambda k_: NAMA_PRODUK.get(k_, k_))
+    catat_akses_publik("rencana", f"{NAMA_UNIT.get(unit_p, unit_p)} / {NAMA_PRODUK.get(produk_p, produk_p)}")
+    st.caption("Halaman ini hanya untuk dilihat. Pembukaan halaman dicatat (waktu, perkiraan lokasi, jenis perangkat) untuk keperluan internal Jaya Trade Indonesia.")
     try:
         dt_p = data_rencana(unit_p, produk_p, semua=True)
         tampil_rencana_pilihan(unit_p, produk_p, dt_p, baca_saja=True, awalan="rvp")
@@ -4969,6 +5085,7 @@ if tab_sj is not None:
                         st.caption("Siapa pun yang memegang tautan ini bisa melihat (bukan mengubah) Rencana vs realisasi semua unit dan produk, "
                                    "tanpa menu lain dan tanpa editor rencana/keterangan. "
                                    "Untuk mencabut tautan lama: ubah nilai `tautan_rencana_versi` di Secrets (mis. dari 1 menjadi 2), lalu bagikan tautan baru.")
+                        tampil_riwayat_akses("rencana", "rencana")
             elif tampil == "Cek bukti bayar":
                 byr_l = muat_pen("Pembayaran").to_dict("records")
                 bukti_l = [b_ for b_ in dok_po[dok_po["jenis"] == BUKTI].to_dict("records")
@@ -5558,6 +5675,7 @@ if tab_sj is not None:
                         st.code(f"{_alamat}/?kilang={_token_kilang()}", language=None)
                         st.caption("Siapa pun yang memegang tautan ini bisa melihat (bukan mengubah) data Isi Kilang saja, tanpa menu lain. "
                                    "Untuk mencabut tautan lama: ubah nilai `tautan_kilang_versi` di Secrets (mis. dari 1 menjadi 2), lalu bagikan tautan baru.")
+                        tampil_riwayat_akses("kilang", "kilang")
                 tampil_data_isi_kilang(daftar_ik)
 
             elif tampil == "Selisih tonase bongkar":
