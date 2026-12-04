@@ -850,7 +850,7 @@ def tampil_rencana_banding(data_r, real_r, real_tunai_r, vol_mode, thn_r, bln_r,
                         st.session_state["pesan"] = f"Keterangan {n_ket} customer disimpan."
                         st.rerun()
     st.caption(f"Sumber rencana: {sumber_r}. Realisasi "
-               + ("= tonase surat jalan (hasil bongkar bila sudah direalisasi, selain itu tonase kirim) menurut tanggal DO, surat jalan batal tidak dihitung."
+               + ("= tonase kirim surat jalan (bukan hasil bongkar) menurut tanggal DO, surat jalan batal tidak dihitung."
                   if vol_mode else "= total bayar (nilai + adm) menurut tanggal bayar, tanpa pembelian tunai; pembayaran batal tidak dihitung.")
                + " Nama customer di rencana dicocokkan ke data internal tanpa memperhatikan PT/CV dan keterangan dalam kurung; "
                  "bila beberapa baris rencana bernama sama, rencananya dijumlahkan.")
