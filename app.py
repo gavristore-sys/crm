@@ -1858,7 +1858,9 @@ def halaman_masuk(ws_p):
                                                 "marketing": p.get("marketing", "")}
                 st.session_state.pop("_keluar", None)
                 st.session_state["_pasang_cookie"] = _buat_token(p)
+                st.session_state["_riw_cara"] = "kata sandi"
                 st.rerun()
+            catat_riwayat_web("gagal", detail=str(pesan)[:200], username=str(u).strip().lower()[:60])
             st.error(pesan)
     st.stop()
 
@@ -2024,6 +2026,99 @@ def tampil_riwayat_akses(halaman, kunci):
                "lewat data seluler bisa meleset jauh). Model kosong bila browser menyembunyikannya. Satu catatan per sesi browser, maksimal 300 terbaru.")
 
 
+def _info_klien():
+    """IP, perkiraan lokasi, jaringan, perangkat, model, bahasa dari permintaan browser saat ini."""
+    h_ = st.context.headers
+    ip_ = str(h_.get("X-Forwarded-For", "") or "").split(",")[0].strip()
+    ua_ = str(h_.get("User-Agent", "") or "")[:300]
+    lokasi_, isp_ = _lokasi_dari_ip(ip_)
+    return {"ip": ip_, "lokasi": lokasi_, "jaringan": isp_, "perangkat": _perangkat_dari_ua(ua_), "model": _model_dari_ua(ua_),
+            "bahasa": str(h_.get("Accept-Language", "") or "").split(",")[0].split(";")[0].strip()}
+
+
+def catat_riwayat_web(jenis, menu="", detail="", username=None):
+    """Riwayat pemakaian CRM (tabel pasar.riwayat_web): jenis 'masuk' (sesi baru, sekali per sesi), 'menu' (tiap pindah menu), 'gagal' (login salah).
+    Gagal mencatat tidak boleh mengganggu aplikasi."""
+    try:
+        if "database_url" not in st.secrets:
+            return
+        pg_ = st.session_state.get("pengguna") or {}
+        if jenis == "masuk":
+            if st.session_state.get("_riw_masuk"):
+                return
+            st.session_state["_riw_masuk"] = True
+            detail = detail or st.session_state.pop("_riw_cara", "ingat-login")
+        k_ = _info_klien()
+        con = _koneksi_pg()
+        try:
+            cur = con.cursor()
+            if not st.session_state.get("_riw_tabel"):
+                cur.execute("CREATE SCHEMA IF NOT EXISTS pasar")
+                cur.execute("CREATE TABLE IF NOT EXISTS pasar.riwayat_web (id bigserial PRIMARY KEY, waktu timestamptz NOT NULL DEFAULT now(), "
+                            "username text, nama text, peran text, jenis text NOT NULL, menu text, detail text, ip text, lokasi text, jaringan text, "
+                            "perangkat text, model text, bahasa text)")
+                cur.execute("CREATE INDEX IF NOT EXISTS riwayat_web_waktu ON pasar.riwayat_web (waktu DESC)")
+                st.session_state["_riw_tabel"] = True
+            cur.execute("INSERT INTO pasar.riwayat_web (username, nama, peran, jenis, menu, detail, ip, lokasi, jaringan, perangkat, model, bahasa) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        (username if username is not None else pg_.get("username", ""), pg_.get("nama", ""), pg_.get("peran", ""), jenis, menu, detail,
+                         k_["ip"], k_["lokasi"], k_["jaringan"], k_["perangkat"], k_["model"], k_["bahasa"]))
+            if jenis == "masuk":
+                cur.execute("DELETE FROM pasar.riwayat_web WHERE waktu < now() - interval '180 days'")   # simpan 6 bulan terakhir
+            con.commit()
+        finally:
+            con.close()
+    except Exception:
+        pass
+
+
+def tampil_riwayat_web():
+    """Admin: siapa yang login dan memakai CRM (ringkasan per pengguna + rincian)."""
+    try:
+        con = _koneksi_pg()
+        try:
+            cur = con.cursor()
+            cur.execute("SELECT username, max(nama), to_char(max(waktu) AT TIME ZONE 'Asia/Jakarta', 'DD-MM-YYYY HH24:MI'), "
+                        "count(*) FILTER (WHERE jenis = 'masuk' AND waktu > now() - interval '30 days'), "
+                        "count(*) FILTER (WHERE jenis = 'menu' AND waktu > now() - interval '30 days'), "
+                        "(array_agg(COALESCE(lokasi, '') ORDER BY waktu DESC))[1], (array_agg(COALESCE(perangkat, '') ORDER BY waktu DESC))[1] "
+                        "FROM pasar.riwayat_web WHERE jenis IN ('masuk', 'menu') GROUP BY username ORDER BY max(waktu) DESC")
+            ring_ = cur.fetchall()
+        finally:
+            con.close()
+    except Exception:
+        ring_ = []
+    if not ring_:
+        st.info("Belum ada riwayat sejak pencatatan dipasang. Riwayat terisi saat pengguna masuk dan berpindah menu.")
+        return
+    st.markdown("**Ringkasan per pengguna**")
+    st.dataframe(pd.DataFrame(ring_, columns=["Username", "Nama", "Terakhir aktif (WIB)", "Sesi 30 hari", "Menu dibuka 30 hari", "Lokasi terakhir", "Perangkat terakhir"]),
+                 hide_index=True, width="stretch")
+    c1_, c2_ = st.columns(2)
+    f_user_ = c1_.selectbox("Rincian untuk", ["Semua"] + [r_[0] for r_ in ring_], key="riw_user")
+    f_jenis_ = c2_.radio("Jenis", ["Semua", "Masuk", "Menu", "Gagal login"], horizontal=True, key="riw_jenis")
+    kode_ = {"Masuk": "masuk", "Menu": "menu", "Gagal login": "gagal"}.get(f_jenis_)
+    try:
+        con = _koneksi_pg()
+        try:
+            cur = con.cursor()
+            cur.execute("SELECT to_char(waktu AT TIME ZONE 'Asia/Jakarta', 'DD-MM-YYYY HH24:MI:SS'), COALESCE(username, ''), COALESCE(peran, ''), jenis, "
+                        "COALESCE(menu, ''), COALESCE(detail, ''), COALESCE(lokasi, ''), COALESCE(jaringan, ''), COALESCE(perangkat, ''), COALESCE(model, ''), "
+                        "COALESCE(ip, '') FROM pasar.riwayat_web WHERE (%s = 'Semua' OR username = %s) AND (%s::text IS NULL OR jenis = %s) "
+                        "ORDER BY waktu DESC LIMIT 500", (f_user_, f_user_, kode_, kode_))
+            rin_ = cur.fetchall()
+        finally:
+            con.close()
+    except Exception:
+        rin_ = []
+    d_ = pd.DataFrame(rin_, columns=["Waktu (WIB)", "Username", "Peran", "Jenis", "Menu", "Keterangan", "Perkiraan lokasi", "Jaringan", "Perangkat", "Model", "IP"])
+    d_["Jenis"] = d_["Jenis"].map({"masuk": "Masuk", "menu": "Buka menu", "gagal": "Gagal login"}).fillna(d_["Jenis"])
+    st.dataframe(d_, hide_index=True, width="stretch")
+    st.download_button("Unduh CSV rincian", d_.to_csv(index=False).encode("utf-8-sig"), "riwayat_web_crm.csv", "text/csv", key="riw_unduh")
+    st.caption("Masuk = sesi baru (Keterangan: kata sandi = login manual, ingat-login = otomatis dari cookie; membuka tab/browser baru dihitung sesi baru). "
+               "Lokasi adalah perkiraan dari IP. 500 catatan terbaru; riwayat disimpan 6 bulan.")
+
+
 def _token_kilang():
     """Token tautan baca-saja Isi Kilang; berubah bila 'tautan_kilang_versi' di Secrets diganti (mencabut tautan lama)."""
     return hmac.new(_rahasia_cookie(), f"kilang|{_rahasia('tautan_kilang_versi', '1')}".encode(), "sha256").hexdigest()[:32]
@@ -2127,6 +2222,7 @@ def catat_aktivitas(username):
 
 if ws_p is not None:
     catat_aktivitas(pengguna["username"])
+catat_riwayat_web("masuk")
 hak = hak_efektif(pengguna["peran"], muat_hak().get(pengguna["username"].strip().lower()))
 menu_ok = [m for m in MENU_APLIKASI if m in hak["menu"]]  # menu yang boleh ditampilkan
 bisa_input, bisa_edit = hak["input"], hak["edit"]
@@ -2181,6 +2277,8 @@ with st.sidebar:
         if st.button("Keluar"):
             st.session_state.clear()
             st.session_state["_keluar"] = True
+            st.session_state.pop("_riw_masuk", None)   # login berikutnya di tab yang sama dicatat sebagai sesi baru
+            st.session_state.pop("_riw_menu", None)
             st.rerun()
 
 # Sementara: semua marketing melihat semua customer. Matikan dengan mengisi di Secrets:  marketing_lihat_semua = false
@@ -3454,6 +3552,10 @@ else:
 if (MENU_PP in nama_tab and st.session_state["nav_menu"] == MENU_PP) != buka_sub:
     st.rerun()
 pilih_menu = st.session_state["nav_menu"]
+_nama_log = pilih_menu if pilih_menu != MENU_PP else f"{pilih_menu} › {st.session_state.get('nav_sub', '')}"
+if st.session_state.get("_riw_menu") != _nama_log:   # catat tiap pindah menu (bukan tiap interaksi di menu yang sama)
+    st.session_state["_riw_menu"] = _nama_log
+    catat_riwayat_web("menu", menu=_nama_log)
 _judul_menu = "CRM Pelanggan" if pilih_menu == "Beranda" else LABEL_MENU.get(pilih_menu, pilih_menu)   # Beranda: nama aplikasi; menu lain: nama menunya
 if pilih_menu not in ("Beranda", "Wawasan", "Konten", "Asisten", "Pengguna", "Rencana vs realisasi", "Kinerja marketing"):   # (Rencana vs realisasi punya pilihan Unit/Produk sendiri) menu yang datanya mengikuti filter Unit dan Produk (di dasar sidebar): tampilkan di samping judul
     st.markdown(f'# {_judul_menu} <span style="display:inline-block;margin-left:14px;padding:2px 12px;border-radius:999px;background:rgba(228,35,40,.10);'
@@ -4425,6 +4527,9 @@ if tab3 is not None:
 
 if tab_pengguna is not None:  # tab khusus admin
     with tab_pengguna:
+        if st.toggle("Tampilkan riwayat login dan pemakaian CRM", key="riw_tampil"):
+            tampil_riwayat_web()
+            st.divider()
         if ws_p is None:
             st.info("Manajemen pengguna aktif setelah aplikasi terhubung ke Google Sheets.")
         else:
