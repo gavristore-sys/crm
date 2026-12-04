@@ -271,7 +271,7 @@ def realisasi_cashin(byr, nama_kcus, tahun, bulan, tgl_kwt=None, bagian="piutang
     return hasil
 
 
-def susun(rencana, real):
+def susun(rencana, real, minggu_bawaan=None):
     """Gabungkan rencana (hasil parse_tab) dengan realisasi {kunci: {hari: nilai}}.
     Mengembalikan (baris, tanpa_rencana, tanpa_realisasi):
       baris: [{customer, kunci, minggu, dari, sampai, rencana, realisasi, saldo}] (nama rencana yang cocok ke customer aktual yang sama digabung)
@@ -293,6 +293,8 @@ def susun(rencana, real):
             g["saldo"] += r.get("saldo", 0.0)
             g["nama"].add(r["customer"])
     minggu_pola = {m: (v["dari"], v["sampai"]) for (_, m), v in gabung.items()}
+    if not minggu_pola and minggu_bawaan:   # belum ada rencana sama sekali: realisasi tetap ditampilkan memakai pembagian minggu bawaan
+        minggu_pola = dict(minggu_bawaan)
     baris = []
     for (k, m), g in sorted(gabung.items(), key=lambda x: (nama_tampil[x[0][0]].upper(), x[0][1])):
         hari = real.get(k, {})

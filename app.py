@@ -754,12 +754,15 @@ def editor_rencana_sheet(file_id, judul_tab, vol_mode, thn_r, bln_r):
                     st.rerun()
 
 
-def tampil_rencana_banding(data_r, real_r, real_tunai_r, vol_mode, thn_r, bln_r, bulan_ket, jenis_ket, sumber_r, mk_peta=None, boleh=None, peta_mk=None, baca_saja=False):
+def tampil_rencana_banding(data_r, real_r, real_tunai_r, vol_mode, thn_r, bln_r, bulan_ket, jenis_ket, sumber_r, mk_peta=None, boleh=None, peta_mk=None, baca_saja=False, minggu_bawaan=None):
     """Tabel rencana vs realisasi (KPI, tabel per customer + Marketing, keterangan, tunai). Dipakai Cilacap (rencana dari Drive) dan unit lain (input di aplikasi)."""
     mk_peta = mk_peta or {}
-    baris_r, tanpa_rc, tanpa_rl = rcn.susun(data_r, real_r)
+    baris_r, tanpa_rc, tanpa_rl = rcn.susun(data_r, real_r, minggu_bawaan)
     if boleh is not None:
         baris_r = [b_ for b_ in baris_r if b_["kunci"] in boleh]
+    if not baris_r:
+        st.info("Belum ada rencana maupun realisasi untuk bulan ini.")
+        return
     satuan = "kg" if vol_mode else "Rp"
     fm = (lambda v_: f"{int(round(v_)):,}".replace(",", ".") + " kg") if vol_mode else rp
     tot_rc = sum(b_["rencana"] for b_ in baris_r)
@@ -1082,9 +1085,9 @@ def tampil_rencana_unit(unit_r, produk_r, dt, baca_saja=False, awalan="rvu"):
                     st.session_state["pesan"] = f"Rencana {n_} customer disimpan." if n_ else "Tidak ada perubahan."
                     st.rerun()
     data_r = rcu.ke_data(tersimpan)
-    if not data_r:
-        st.info(f"Belum ada rencana {jenis_rv} untuk {unit_r} / {produk_r} bulan ini. Isi di bagian Input rencana di atas.")
-        return
+    if not data_r:   # realisasi tetap ditampilkan walau rencana belum ada
+        st.info(f"Belum ada rencana {jenis_rv} untuk {unit_r} / {produk_r} bulan ini"
+                + ("; realisasi tetap ditampilkan di bawah." if baca_saja else ". Isi di bagian Input rencana di atas; realisasi tetap ditampilkan di bawah."))
     if vol_mode:
         real_r, real_tunai_r = rcn.realisasi_volume(dt["sj"], thn_r, bln_r), None
     else:
@@ -1093,7 +1096,8 @@ def tampil_rencana_unit(unit_r, produk_r, dt, baca_saja=False, awalan="rvu"):
         real_r = rcn.realisasi_cashin(byr_r, dt["nama_kc"], thn_r, bln_r, tunai_r, "piutang")
         real_tunai_r = rcn.realisasi_cashin(byr_r, dt["nama_kc"], thn_r, bln_r, tunai_r, "tunai")
     tampil_rencana_banding(data_r, real_r, real_tunai_r, vol_mode, thn_r, bln_r, f"{bulan_k}|{unit_r}|{produk_r}", jenis_k,
-                           f"input di aplikasi ({unit_r} / {produk_r})", rcu.peta_marketing(tersimpan), dt["boleh"], dt["peta_mk"], baca_saja=baca_saja)
+                           f"input di aplikasi ({unit_r} / {produk_r})", rcu.peta_marketing(tersimpan), dt["boleh"], dt["peta_mk"], baca_saja=baca_saja,
+                           minggu_bawaan={m_: v_ for m_, v_ in rcu.MINGGU.items()})
 
 
 def tampil_rencana_pilihan(unit, produk, dt, baca_saja=False, awalan="rv"):
@@ -1130,10 +1134,10 @@ def tampil_rencana_pilihan(unit, produk, dt, baca_saja=False, awalan="rv"):
             tab_r = rc_["tab_vol" if vol_mode else "tab_cash"]
             if not data_r and not vol_mode and thn_r <= 2025:
                 st.info("Rencana Cash in tahun 2025 diabaikan. Pilih bulan 2026 untuk melihat Cash in.")
-            elif not data_r:
-                st.warning(f"Tab {'Vol' if vol_mode else 'Cash in'} untuk {f_pilih['name']} tidak ditemukan atau kosong"
-                           + (f" (dicari: {tab_r})." if tab_r else "."))
             else:
+                if not data_r:   # realisasi tetap ditampilkan walau rencana belum ada
+                    st.warning(f"Tab {'Vol' if vol_mode else 'Cash in'} untuk {f_pilih['name']} tidak ditemukan atau kosong"
+                               + (f" (dicari: {tab_r})" if tab_r else "") + "; realisasi tetap ditampilkan di bawah.")
                 if vol_mode:
                     real_r = rcn.realisasi_volume(dt["sj"], thn_r, bln_r)
                 else:
@@ -1142,11 +1146,11 @@ def tampil_rencana_pilihan(unit, produk, dt, baca_saja=False, awalan="rv"):
                     tunai_r = rcn.tanggal_kwitansi(dt["pen"]("Kwitansi").to_dict("records"))
                     real_r = rcn.realisasi_cashin(byr_r, nama_kc_r, thn_r, bln_r, tunai_r, "piutang")
                     real_tunai_r = rcn.realisasi_cashin(byr_r, nama_kc_r, thn_r, bln_r, tunai_r, "tunai")
-                if not baca_saja:
+                if not baca_saja and data_r:
                     editor_rencana_sheet(f_pilih["id"], tab_r, vol_mode, thn_r, bln_r)
                 tampil_rencana_banding(data_r, real_r, None if vol_mode else real_tunai_r, vol_mode, thn_r, bln_r,
                                        f"{thn_r}-{bln_r:02d}", "Volume" if vol_mode else "CashIn", f"{f_pilih['name']} / tab {tab_r}",
-                                       None, dt["boleh"], dt["peta_mk"], baca_saja=baca_saja)
+                                       None, dt["boleh"], dt["peta_mk"], baca_saja=baca_saja, minggu_bawaan=dict(rcu.MINGGU))
 
 
 def sambung_surat():
